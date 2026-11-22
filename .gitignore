@@ -1,0 +1,15 @@
+# Foundry
+contracts/out/
+contracts/cache/
+contracts/broadcast/*/31337/
+# Env / secrets
+.env
+.env.*
+!.env.example
+# Node
+node_modules/
+dist/
+# OS / editor
+.DS_Store
+.idea/
+.vscode/

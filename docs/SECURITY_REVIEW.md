@@ -91,9 +91,13 @@ Correction to the Phase 1.1 report: it stated the absolute error was "< 1 raw to
 
 **Remaining uncertainty:** the vectors sample 5 amounts × 18 timings. Input combinations outside these samples are covered only by the asserted tolerance.
 
-## 4. Invariant harness flake (found during closeout)
+## 4. Invariant harness flake — fixed (Phase 1.2)
 
-See `TEST_MATRIX.md` → "Known harness flake". The non-vacuity guard fails in about half of fresh-seed default-profile runs because of a legitimate `OwnerCapExceeded` sequence. The CI profile passed 5/5 and no safety invariant ever failed. This is unresolved and needs a scoped test-harness fix (it is not a contract defect).
+The Phase 1.1 non-vacuity guard ("≥ 3 honest attempts ⇒ ≥ 1 success") produced false failures: `--fuzz-seed 9` reproduced it deterministically through `setOwnerCap(headroom 0)` followed by legitimate `OwnerCapExceeded` rejections. **No safety invariant ever failed; it was a harness defect, not a contract defect.**
+
+The honest fuzz payer now only attempts services within the exact affordability limit (OwnerCap, perTx and session headroom, velocity headroom at the effective tier, vault balance). Otherwise it records a skip. `afterInvariant` requires `successfulFuzzPays > 0` whenever an affordable attempt occurred, and `unexpectedHonestReverts == 0`. A setUp seed payment exists as a baseline but never counts as a fuzzed success.
+
+Stress results: 40/40 default-profile seeds and 10/10 CI-profile seeds pass. That includes seed 9 and three random seeds that fail the old harness. Details are in `TEST_MATRIX.md`. No production contract, interface, script or Foundry setting was changed.
 
 ## 5. Remaining known limitations (unchanged)
 - tUSD8 on Aevum is an upgradeable proxy. Non-standard behaviour makes transfers revert rather than mis-account.

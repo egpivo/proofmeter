@@ -1,12 +1,8 @@
 # Test Matrix
 
-Files: `contracts/test/PolicyVault.t.sol` (PV), `PolicyVaultInvariant.t.sol` (INV, handler in `test/handlers/PolicyVaultHandler.sol`), `ServiceRegistry.t.sol` (SR), `DeployPreflight.t.sol` (DP), `DecayDifferential.t.sol` (DD).
+Files: `contracts/test/PolicyVault.t.sol` (PV), `PolicyVaultInvariant.t.sol` (INV, fixture in `PolicyVaultInvariantFixture.sol`, handler in `test/handlers/PolicyVaultHandler.sol`), `PolicyVaultHarness.t.sol` (HAR), `ServiceRegistry.t.sol` (SR), `DeployPreflight.t.sol` (DP), `DecayDifferential.t.sol` (DD).
 
-Total: **84 tests**.
-
-**Known harness flake (found 2026-11-23, unresolved):** with fresh random seeds, the default profile failed **5 of 10** runs of `PolicyVaultInvariantTest`; the CI profile passed **5 of 5**. Every failure across 12 classified runs is the non-vacuity guard in `afterInvariant` (`no successful payments in run: 0 <= 0`). Foundry attributes it to whichever invariant is running, so it shows up e.g. as `invariant_sessionSpentNeverExceedsSessionCap`. **No safety invariant has failed.**
-
-The shrunk counterexample: the handler's `setOwnerCap` leaves 4 tUSD8 of headroom, `updatePrice` raises prices to 7–9.76 tUSD8, and all three honest payments are correctly rejected with `OwnerCapExceeded`. The guard's assumption ("≥ 3 honest attempts ⇒ ≥ 1 success") is too strong. The vault is behaving correctly. Earlier "all passing" reports for the default profile reflected lucky seeds. Fixing the guard or handler bounds is a test-harness change and is tracked as a blocker in issue #3.
+Total: **95 tests** (6 suites), all passing locally on 2026-11-23 in both profiles. Invariant stability was stress-tested across 50 seeded campaigns (see "Invariant harness flake — fixed" below).
 
 ## Mandatory
 
@@ -66,6 +62,20 @@ The shrunk counterexample: the handler's `setOwnerCap` leaves 4 tUSD8 of headroo
 | Deploy: env cannot override chain/token | DP `test_EnvCannotOverrideChainOrToken`, `test_ConstantsAreFixed` |
 | Decay vs independent high-precision reference (tolerance 1e-17 rel + 1 UD60x18 unit; measured max ≈ 1.0002e-18; never below reference) | DD `test_DecayMatchesHighPrecisionReference` (90 vectors), `test_DecayExactlyHalvesAtOneHalfLife`, `test_DecayFullyDrainsAtExp2Bound` |
 
+## Phase 1.2: invariant harness self-tests (HAR)
+
+| Requirement | Test |
+|---|---|
+| Affordable honest payment succeeds (real `pay()`) | `test_AffordableHonestPaymentSucceeds` |
+| Fuzzed success updates real balances and ghost accounting | `test_FuzzedSuccessUpdatesBalancesAndGhostAccounting` |
+| No affordable service ⇒ skip, not false failure | `test_NoAffordableServiceSkipsInsteadOfFailing` |
+| OwnerCap exhaustion ⇒ legitimate skipping (the seed-9 counterexample) | `test_OwnerCapExhaustionCausesLegitimateSkipping` |
+| Velocity exhaustion ⇒ legitimate skipping; vault itself rejects; decay restores | `test_VelocityExhaustionCausesLegitimateSkipping` |
+| Hostile-but-legal campaign with no fuzzed successes does not falsely fail | `test_CampaignWithNoFurtherSuccessesDoesNotFalselyFail` |
+| setUp seed excluded from fuzz-success counters and from the fuzzer | `test_SetupSeedIsExcludedFromFuzzCounters`, `test_SeedSelectorIsExcludedFromFuzzing`, `test_RevertWhen_SeedCalledTwice` |
+| Guard still bites: an affordable honest revert is flagged | `test_AffordableHonestRevertIsFlagged` |
+| Safety checks still detect accounting drift | `test_SafetyChecksStillDetectAccountingDrift` |
+
 ## Invariant configuration
 
 From `contracts/foundry.toml`. `runs` = independent campaigns (fresh `setUp` state each); `depth` = handler calls per campaign.
@@ -77,8 +87,35 @@ From `contracts/foundry.toml`. `runs` = independent campaigns (fresh `setUp` sta
 
 The five invariants (in `PolicyVaultInvariant.t.sol`) are `invariant_ownerSpentNeverExceedsOwnerCap`, `invariant_sessionSpentNeverExceedsSessionCap`, `invariant_tokenConservation`, `invariant_noDuplicateOrUnauthorizedPayment` and `invariant_accumulatorWithinHighestReachableCap`. Foundry reports each one separately, e.g. `(runs: 512, calls: 65536, reverts: 0)`.
 
+## Invariant harness flake — fixed (Phase 1.2, 2026-11-23)
+
+**Original failure.** `afterInvariant` asserted "≥ 3 honest attempts ⇒ ≥ 1 successful payment". With `forge test --mc PolicyVaultInvariantTest --fuzz-seed 9` (default profile) it failed deterministically. The shrunk sequence: `setOwnerCap(headroom 0)` followed by three `payHonest` calls; the replay showed 15 reverts, all `OwnerCapExceeded()`. All five invariants reported the same guard message (`no successful payments in run`), and no safety assertion failed. The vault was right to reject those payments, so this was a **harness false positive**: legitimate policy limits can reject every attempt.
+
+**Fix (test-harness only; no production contract changed):**
+1. `payHonest` computes the exact affordability limit:
+   `min(ownerCap − ownerSpent, perTxCap, sessionCap − spent, floor((velocityCap(tier)·1e18 − acc)/1e18), vault balance)`.
+   It uses the tier the vault would actually apply (`effectiveTier`). Only services that are active, allowed for the session's current generation and priced within the limit are eligible.
+2. If no service is eligible, the attempt is skipped and `ghostHonestSkipped++`. Otherwise `ghostHonestAffordable++`, a random eligible service is picked, and a real `PolicyVault.pay()` runs with a fresh request id. `successfulFuzzPays++` happens only when the payment actually succeeded. All ghost accounting goes through the same `_execute` path as before.
+3. `afterInvariant`:
+   - if `ghostHonestAffordable > 0`, then `successfulFuzzPays > 0`;
+   - `unexpectedHonestReverts == 0`, i.e. any revert of an affordable honest payment fails the run;
+   - the seed request id is consumed on-chain.
+4. Optional baseline: `setUp` runs one real seed payment (cheapest service, tier 0, no attestation) through `seedHonestPayment()`. That selector is excluded from fuzzing, and the seed **never** counts toward `successfulFuzzPays` or `ghostHonestAffordable`.
+
+Unchanged: all adversarial actions (`payAdversarial`, `setOwnerCap` including headroom 0, `updatePrice`, `revoke`, `recreate`, `setMaxTier`, `deposit`, `withdraw`, `warp`), the five safety invariants, `fail_on_revert = true`, runs and depth.
+
+**Stress validation** (each run with a fresh `FOUNDRY_INVARIANT_FAILURE_PERSIST_DIR`, so no cached counterexample is replayed):
+
+| Profile | Seeds (`--fuzz-seed`) | Result |
+|---|---|---|
+| default (256 × 64) | 1–20 | 20/20 exit 0, 5/5 invariants each, 0 reverts |
+| default (256 × 64) | 801355761, 852624533, 52940362, 909476163, 767818819, 262650496, 486809136, 845002354, 1053144766, 227247992, 771742919, 371295920, 480179570, 233321037, 149318258, 987091838, 297706029, 961071177, 633509411, 885720220 | 20/20 exit 0, 5/5 invariants each, 0 reverts |
+| ci (512 × 128) | 1–10 | 10/10 exit 0, 5/5 invariants each, 0 reverts |
+
+A/B check on the same random seeds against the old harness (commit `44c85d1`, separate git worktree): the old harness failed on **3/20** (480179570, 233321037, 297706029) and on seed 9; the fixed harness passes all of them.
+
 ## Invariant harness notes
 - Handler actions: `payHonest`, `payAdversarial` (wrong price/version, replayed ids, forged/expired/foreign/stale-generation/wrong-signer attestations), `revoke`, `recreate`, `setOwnerCap`, `setMaxTier`, `deposit`, `withdraw`, `updatePrice`, `warp`.
 - Ghost state is derived only from successful calls and token balances.
 - `fail_on_revert = true`: vault calls are wrapped in try/catch, so any revert is a handler bug.
-- `afterInvariant` asserts honest runtimes actually got payments through (guards against a vacuous campaign — an earlier handler version was vacuous and this check caught it).
+- `afterInvariant` enforces fuzzed non-vacuity (`ghostHonestAffordable > 0 ⇒ successfulFuzzPays > 0`) and `unexpectedHonestReverts == 0`. See "Invariant harness flake — fixed".

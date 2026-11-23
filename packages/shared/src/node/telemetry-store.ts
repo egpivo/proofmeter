@@ -12,13 +12,16 @@ export class TelemetryStore implements TelemetrySink {
         outcome TEXT NOT NULL, runtime TEXT NOT NULL, session TEXT NOT NULL, service_id TEXT, request_id TEXT,
         amount_raw TEXT, tx_hash TEXT, reason TEXT, detail TEXT);
       CREATE INDEX IF NOT EXISTS payment_attempts_ts ON payment_attempts(ts);`);
+    const cols = this.db.prepare("PRAGMA table_info(payment_attempts)").all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === "chain_ts"))
+      this.db.exec("ALTER TABLE payment_attempts ADD COLUMN chain_ts INTEGER");
   }
   record(a: PaymentAttempt): void {
     const v = PaymentAttemptSchema.parse(a);
     this.db
       .prepare(
         `INSERT INTO payment_attempts (ts, source, stage, outcome, runtime, session, service_id, request_id,
-         amount_raw, tx_hash, reason, detail) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+         amount_raw, tx_hash, reason, detail, chain_ts) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         v.ts,
@@ -33,6 +36,7 @@ export class TelemetryStore implements TelemetrySink {
         v.txHash ?? null,
         v.reason ?? null,
         v.detail ?? null,
+        v.chainTs ?? null,
       );
   }
   list(sinceTs = 0): PaymentAttempt[] {
@@ -55,6 +59,7 @@ export class TelemetryStore implements TelemetrySink {
             txHash: r.tx_hash,
             reason: r.reason,
             detail: r.detail,
+            chainTs: r.chain_ts,
           }).filter(([, v]) => v !== null),
         ),
       ),

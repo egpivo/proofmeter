@@ -5,6 +5,8 @@ import {
   DEMO_SERVICE_ID,
   DEMO_SERVICE_LABEL,
   getLogsChunked,
+  type MeterSnapshot,
+  meterSnapshot,
   type NetworkConfig,
   PAY_FUNCTION,
   PAYMENT_HEADERS,
@@ -60,6 +62,8 @@ export class PaymentRefused extends Error {
   ) {
     super(detail ? `${reason}: ${detail}` : reason);
   }
+  /** Budget/velocity meter at refusal time (attached by payAndCall when the payment amount is known). */
+  meter?: MeterSnapshot;
 }
 
 const KNOWN_LABELS: Record<string, string> = { [DEMO_SERVICE_ID.toLowerCase()]: DEMO_SERVICE_LABEL };
@@ -75,9 +79,13 @@ export class ProofMeterAgent {
     return this.o.signer.address;
   }
 
+  /** Latest chain timestamp observed during the current payment attempt (for telemetry ordering). */
+  private chainTs: number | undefined;
+
   private record(a: Omit<PaymentAttempt, "ts" | "source" | "runtime" | "session">) {
     this.o.telemetry?.record({
       ts: Math.floor(Date.now() / 1000),
+      ...(this.chainTs !== undefined ? { chainTs: this.chainTs } : {}),
       source: "mcp-server",
       runtime: this.o.runtime,
       session: this.o.signer.address,
@@ -118,7 +126,7 @@ export class ProofMeterAgent {
   }
 
   // ------------------------------------------------------------------ get_budget
-  async getBudget() {
+  async getBudget(forAmountRaw?: bigint) {
     const { cfg, publicClient } = this.o;
     const v = { address: cfg.vault, abi: policyVaultAbi } as const;
     const [balance, ownerCap, ownerSpent, acc, baseCap, halfLife, session, block] = await Promise.all([
@@ -166,12 +174,43 @@ export class ProofMeterAgent {
         revoked: session.revoked,
         exists: session.generation > 0n,
       },
+      meter: meterSnapshot({
+        accumulatorUD60x18: acc,
+        velocityCapRaw: baseCap,
+        halfLifeSec: Number(halfLife),
+        sessionCapRaw: session.sessionCap,
+        sessionSpentRaw: session.spent,
+        ownerCapRaw: ownerCap,
+        ownerSpentRaw: ownerSpent,
+        forAmountRaw: forAmountRaw ?? session.perTxCap,
+      }),
       readAtBlock: block.number?.toString() ?? null,
     };
   }
 
   // ------------------------------------------------------------------ pay_and_call
   async payAndCall(resourcePath: string, maxAmountRaw?: bigint) {
+    const ctx: { amount?: bigint } = {};
+    this.chainTs = undefined;
+    try {
+      return await this.payAndCallInner(resourcePath, maxAmountRaw, ctx);
+    } catch (e) {
+      if (e instanceof PaymentRefused && ctx.amount !== undefined) {
+        try {
+          e.meter = (await this.getBudget(ctx.amount)).meter;
+        } catch {
+          // meter is best-effort; the refusal itself stands
+        }
+      }
+      throw e;
+    }
+  }
+
+  private async payAndCallInner(
+    resourcePath: string,
+    maxAmountRaw: bigint | undefined,
+    ctx: { amount?: bigint },
+  ) {
     const { cfg, publicClient, signer } = this.o;
     const f = this.o.fetchImpl ?? fetch;
     if (!resourcePath.startsWith("/")) throw new PaymentRefused("invalid_resource", "preflight");
@@ -185,6 +224,7 @@ export class ProofMeterAgent {
     if (!parsed.success) throw new PaymentRefused("malformed_payment_requirement", "preflight");
     const req = parsed.data.requirement;
     const amount = BigInt(req.amountRaw);
+    ctx.amount = amount;
     const base = { serviceId: req.serviceId, requestId: req.requestId, amountRaw: req.amountRaw };
     const refuse = (reason: string, stage: PaymentAttempt["stage"], detail?: string): never => {
       this.record({ stage, outcome: "blocked", reason, ...base, ...(detail ? { detail } : {}) });
@@ -237,6 +277,7 @@ export class ProofMeterAgent {
       }),
       publicClient.getBlock(),
     ]);
+    this.chainTs = Number(block.timestamp);
     if (s.generation === 0n) refuse("InvalidSession", "preflight");
     if (s.revoked) refuse("SessionRevoked", "preflight");
     if (BigInt(block.timestamp) >= BigInt(s.expiry)) refuse("SessionExpired", "preflight");
@@ -304,6 +345,7 @@ export class ProofMeterAgent {
       this.record({ stage: "broadcast", outcome: "failed", reason: "tx_reverted", txHash, ...base });
       throw new PaymentRefused("tx_reverted", "broadcast", txHash);
     }
+    this.chainTs = Number((await publicClient.getBlock({ blockNumber: rcpt.blockNumber })).timestamp);
     this.record({ stage: "broadcast", outcome: "success", txHash, ...base });
 
     // 8. claim the resource with the transaction hash

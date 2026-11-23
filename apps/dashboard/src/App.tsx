@@ -2,6 +2,7 @@ import type { OpsSession, SummaryItem } from "@proofmeter/shared";
 import { useCallback, useEffect, useState } from "react";
 import type { Address } from "viem";
 import { type DashboardData, loadDashboard } from "./api.js";
+import { BudgetBarBlock, TimelineBlock, VelocityGauge } from "./blocks.js";
 import { formatTime, formatUnits, shortHex } from "./format.js";
 import { revokeWithInjectedWallet } from "./revoke.js";
 
@@ -42,7 +43,7 @@ export function App() {
         <p>Loading…</p>
       </main>
     );
-  const { overview: o, sessions, receipts, summaries } = data;
+  const { overview: o, sessions, receipts, summaries, visuals, timeline } = data;
   const d = o.network.tokenDecimals;
   const tok = (raw: string) => `${formatUnits(raw, d)} tUSD8`;
 
@@ -80,6 +81,12 @@ export function App() {
         {error && <p className="err">Last refresh failed: {error}</p>}
         {notice && <p className="notice">{notice}</p>}
       </header>
+
+      <div className="blocks">
+        <BudgetBarBlock b={visuals.budget} decimals={d} />
+        <VelocityGauge v={visuals.velocity} decimals={d} />
+      </div>
+      <TimelineBlock t={timeline} decimals={d} />
 
       <section>
         <h2>Exceptions</h2>

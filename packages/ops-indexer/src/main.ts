@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { AEVUM_TESTNET, chainFor, type NetworkConfig } from "@proofmeter/shared";
+import { AEVUM_TESTNET, chainFor, type NetworkConfig, summaryConfigFor } from "@proofmeter/shared";
 import { TelemetryStore } from "@proofmeter/shared/node";
 import { createPublicClient, http, type PublicClient } from "viem";
 import { buildOpsApi } from "./api.js";
@@ -12,6 +12,11 @@ import { EventIndexer } from "./indexer.js";
  *   PROOFMETER_NETWORK_JSON   NetworkConfig JSON path (defaults to Aevum Testnet)
  *   PROOFMETER_SESSION_LABELS JSON object of public session address -> label
  *   INDEXER_DB / OPS_DB       SQLite paths;  PORT (default 8403);  POLL_SECONDS (default 15)
+ *   PROOFMETER_SUMMARY_PROFILE  "default" (production) or "demo" (5-min window / 15-min baseline)
+ *   PROOFMETER_CLOCK          "wall" (default) or "chain" (latest block timestamp + 1, so the latest block
+ *                             counts as past; for anvil demos that use time warps)
+ *   PROOFMETER_SUMMARY_PROFILE  "default" (production) or "demo" (5-min window / 15-min baseline)
+ *   PROOFMETER_CLOCK          "wall" (default) or "chain" (latest block timestamp + 1, so the latest block counts as past; for anvil time warps)
  */
 async function main() {
   const p = process.env.PROOFMETER_NETWORK_JSON;
@@ -31,12 +36,18 @@ async function main() {
   const indexer = new EventIndexer(cfg, publicClient, idxDb);
   const telemetry = new TelemetryStore(opsDb);
   const labels = JSON.parse(process.env.PROOFMETER_SESSION_LABELS ?? "{}") as Record<string, string>;
+  const clock = process.env.PROOFMETER_CLOCK ?? "wall";
+  if (clock !== "wall" && clock !== "chain") throw new Error('PROOFMETER_CLOCK must be "wall" or "chain"');
   const app = buildOpsApi({
     cfg,
     publicClient,
     indexer,
     attempts: () => telemetry.list(),
     labels,
+    summaryConfig: summaryConfigFor(process.env.PROOFMETER_SUMMARY_PROFILE),
+    ...(clock === "chain"
+      ? { now: async () => Number((await publicClient.getBlock({ blockTag: "latest" })).timestamp) + 1 }
+      : {}),
     logger: true,
   });
   const tick = async () => {

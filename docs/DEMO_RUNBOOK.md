@@ -1,0 +1,103 @@
+# Demo Runbook: Owner Dashboard and velocity scenario
+
+Everything in Part A runs on **local Anvil only**. Part B is a **proposal** for Aevum Testnet. Nothing in Part B has been executed, and each Owner action there needs its own explicit approval.
+
+## Part A: local Anvil (reproducible)
+
+Prerequisites: Node ≥ 22.13, pnpm 10, and Foundry (`anvil`, plus `forge build` in `contracts/`).
+
+```bash
+(cd contracts && forge build) && pnpm install && pnpm build
+```
+
+### A.1 Start the scenario (terminal 1)
+```bash
+pnpm --filter @proofmeter/integration-tests demo:velocity           # real clock: ~10 min to the rate spike
+pnpm --filter @proofmeter/integration-tests demo:velocity -- --fast # anvil time warps: seconds
+```
+This starts anvil on :8545 and deploys the scenario configuration. It serves the Provider API on :8402 and writes `.proofmeter/local-network.json`, `.proofmeter/local-labels.json` and telemetry to `.proofmeter/ops.sqlite`. Claude and Codex sign as anvil's unlocked dev accounts #1 and #2, so the process holds no session key material. The Owner is an ephemeral in-memory key used only for the scripted Owner actions.
+
+| Parameter | Value (raw, 6 dp) |
+|---|---|
+| price | 10,000 |
+| ownerCap | 120,000 |
+| velocity cap (tier 0) | 30,000 |
+| half-life | 120 s |
+| deposit | 100,000 |
+| perTxCap | 10,000 |
+| sessionCap | 60,000 |
+
+### A.2 Ops API with the demo summary profile (terminal 2)
+```bash
+PROOFMETER_NETWORK_JSON=$PWD/.proofmeter/local-network.json OPS_DB=$PWD/.proofmeter/ops.sqlite \
+PROOFMETER_SESSION_LABELS="$(cat .proofmeter/local-labels.json)" PROOFMETER_SUMMARY_PROFILE=demo \
+POLL_SECONDS=2 node packages/ops-indexer/dist/main.js
+# with --fast, also set PROOFMETER_CLOCK=chain (anvil's clock runs ahead of wall time)
+```
+`PROOFMETER_SUMMARY_PROFILE=demo` uses a 300 s window and a 900 s baseline, needs ≥ 3 baseline receipts, and raises a spike at ≥ 3×. Without it the production defaults apply: 600 s window, 3,600 s baseline.
+
+### A.3 Dashboard (terminal 3)
+```bash
+OPS_API_URL=http://127.0.0.1:8403 pnpm --filter @proofmeter/dashboard dev   # http://localhost:5173
+```
+
+### A.4 What to show
+
+| Time (real clock) | Event | Dashboard |
+|---|---|---|
+| 0:00 | Claude pays; Codex baseline #1 | Budget bar: two segments. Both runtimes "Insufficient baseline" |
+| 2:00, 4:00 | Codex baseline #2, #3 | Codex now has 3 baseline receipts |
+| 9:00–10:00 | Codex bursts 3 payments, 30 s apart | Exception: **"Codex spent 3x its baseline rate in 5 minutes."** |
+| ~10:00 | Claude is blocked by `VelocityCapExceeded`, because the accumulator is shared Owner-wide | **Velocity block turns red** with amount and reason (off-chain observed attempt). Timeline: blocked entry linking to the vault, "No transaction broadcast — off-chain simulation". The MCP result carries `estimatedRetryAfterSec` (≈ 60 s) |
+| +≈ 60 s | Claude retries | Gauge clears. Timeline: "Claude retry succeeded after velocity recovery". The blocked entry stays |
+| then | Owner revokes Claude; Owner renews Codex (generation 2) | Two on-chain revocations in the timeline |
+| +≈ 70 s | Codex pays again | "Codex continued paying after Claude was revoked". The Codex segment spans 2 generations; the bar reconciles with `ownerSpent` |
+
+Later receipts can move the rate summary past 3× (for example "4x" at the very end). The 3× assertion is made at the spike, in `tests/integration/test/velocity-scenario.test.ts`.
+
+### A.5 Owner revoke from the dashboard
+Import the ephemeral Owner into a browser wallet **only for a local anvil test**. Alternatively, run the scenario with your own anvil account as Owner. The dashboard enforces all of: an injected wallet, chain 31337, connected account equal to `PolicyVault.owner()`, and explicit confirmation. Never import a key that holds real assets.
+
+## Part B: proposed Aevum Testnet configuration (not executed)
+
+### Current live state
+The existing deployment (vault `0xc94a9A0CEDA9e43FFbc686b5212dB74791D847A0`) after the smoke test:
+
+| Item | Value |
+|---|---|
+| `ownerCap` / `ownerSpent` | 30,000 / 30,000 (exhausted) |
+| Vault balance | 20,000 |
+| Owner wallet | 50,000 tUSD8 |
+| Velocity | 100,000 / 3,600 s |
+| Claude | revoked |
+| Codex | active, 20,000 of 30,000 spent |
+
+### Proposed configuration
+
+| Parameter | Proposed | Why |
+|---|---|---|
+| `setOwnerCap` | **120,000** (lifetime; it must be ≥ the 30,000 already spent) | Headroom 90,000 = the 9 scenario payments |
+| Vault balance needed | ≥ 90,000 → **deposit ≥ 70,000** | The Owner holds only 50,000, so they must first move ≥ 20,000 more tUSD8 to `pm-owner` from their own funding source |
+| `setVelocity` | **30,000 / 120 s** | Same dynamics as the Anvil scenario |
+| Claude | `createSession(claude, 10000, 60000, now+24h, [svc])` → generation 2 | Revoked sessions can be recreated |
+| Codex | `revokeSession(codex)` then `createSession(codex, 10000, 60000, now+24h, [svc])` → generation 2 | An active session cannot be recreated (`SessionStillActive`) |
+| Summary profile | `PROOFMETER_SUMMARY_PROFILE=demo`, `PROOFMETER_CLOCK=wall` | No time warps on a live chain |
+
+### Owner actions needing separate, explicit approval
+Each one is run by the Owner from their own terminal with `--account pm-owner --legacy`. None will be run by an agent.
+1. Transfer additional tUSD8 to `pm-owner` (funding, outside this repo).
+2. `approve(vault, ≥70000)` on tUSD8.
+3. `deposit(≥70000)`.
+4. `setOwnerCap(120000)`.
+5. `setVelocity(30000, 120)`.
+6. `createSession` for Claude (generation 2).
+7. `revokeSession(codex)` then `createSession` for Codex (generation 2).
+8. During the demo: revoking Claude, and the Codex renewal step of the scenario.
+
+### Further blocker for an MCP-driven Aevum run
+The MCP server **refuses chain 44005**: live signing is disabled, and this build has no keystore-backed signer. Session payments on Aevum therefore need one of these, each a separate decision:
+- (a) Approve and implement an encrypted-keystore signer with secure local password entry (legacy type-0 transactions are already selected for 44005).
+- (b) Restrict the live demo to Owner-run `cast send --account pm-claude|pm-codex --legacy` payments, with the dashboard and ops indexer observing read-only. Blocked attempts are then visible only if the payer records telemetry.
+
+### Gas
+The fork-measured `pay()` costs 135k–205k gas, about 0.0002 tQDAY at 1 gwei. The session wallets hold about 0.0097 tQDAY each, which covers more than 40 payments each.

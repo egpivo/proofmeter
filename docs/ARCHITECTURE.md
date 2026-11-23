@@ -101,3 +101,8 @@ The provider then adds check 12: the requestId was issued for this resource and 
 - Tests inject in-memory ephemeral accounts.
 - Every signer refuses chain 44005: live Aevum signing is disabled until separately approved. When it is enabled it must use legacy (type 0) transactions, and `requiresLegacyTx` already selects them.
 - There is no private-key environment variable anywhere.
+
+**Visual blocks.** `/ops/visuals` (budget bar plus velocity gauge) and `/ops/timeline` are built by pure functions in `packages/shared/src/visuals.ts` and `meter.ts`.
+- Telemetry rows carry `chainTs`, the chain time the agent observed, so they order correctly against Receipts even when wall and chain clocks differ (Anvil time warps).
+- Retry estimates and decay curves are always labelled as derived.
+- The scripted scenario and its Owner actions are described in [DEMO_RUNBOOK](DEMO_RUNBOOK.md).

@@ -146,6 +146,9 @@ importers:
       '@proofmeter/mcp-server':
         specifier: workspace:*
         version: link:../../packages/mcp-server
+      '@proofmeter/ops-indexer':
+        specifier: workspace:*
+        version: link:../../packages/ops-indexer
       '@proofmeter/provider-api':
         specifier: workspace:*
         version: link:../../packages/provider-api

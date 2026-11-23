@@ -66,3 +66,30 @@ export interface OpsSummaries {
   rules: SummaryConfig;
   items: SummaryItem[];
 }
+
+export interface OpsVelocity {
+  source: "onchain";
+  accumulatorRaw: string;
+  velocityCapRaw: string;
+  halfLifeSec: number;
+  utilizationPct: number;
+  projection: {
+    source: "derived";
+    label: string;
+    points: Array<{ tSec: number; accumulatorRaw: number }>;
+  };
+  status: "ok" | "blocked";
+  activeBlock: import("./visuals.js").ActiveVelocityBlock | null;
+}
+
+export interface OpsVisuals {
+  readAtBlock: string;
+  budget: import("./visuals.js").BudgetBar;
+  velocity: OpsVelocity;
+}
+
+export interface OpsTimeline {
+  generatedAt: number;
+  vault: string;
+  entries: import("./visuals.js").TimelineEntry[];
+}

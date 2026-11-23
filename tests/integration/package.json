@@ -6,11 +6,13 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "demo:local": "node --experimental-strip-types scripts/local-demo.ts"
+    "demo:local": "node --experimental-strip-types scripts/local-demo.ts",
+    "demo:velocity": "node --experimental-strip-types scripts/velocity-demo.ts"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
     "@proofmeter/mcp-server": "workspace:*",
+    "@proofmeter/ops-indexer": "workspace:*",
     "@proofmeter/provider-api": "workspace:*",
     "@proofmeter/shared": "workspace:*",
     "@proofmeter/testkit": "workspace:*",

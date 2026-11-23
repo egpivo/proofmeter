@@ -18,8 +18,26 @@ const fail = (e: unknown) => ({
       type: "text" as const,
       text: JSON.stringify(
         e instanceof PaymentRefused
-          ? { refused: true, reason: e.reason, stage: e.stage, message: e.message }
-          : { refused: true, reason: "error", message: safeMessage(e) },
+          ? {
+              blocked: true,
+              reason: e.reason,
+              stage: e.stage,
+              message: e.message,
+              ...(e.meter
+                ? {
+                    accumulator: e.meter.accumulatorRaw,
+                    velocityCap: e.meter.velocityCapRaw,
+                    halfLifeSec: e.meter.halfLifeSec,
+                    estimatedRetryAfterSec: e.meter.estimatedRetryAfterSec,
+                    estimatedRetryAfterIsEstimate: true,
+                    remainingSessionBudget: e.meter.remainingSessionBudgetRaw,
+                    remainingOwnerBudget: e.meter.remainingOwnerBudgetRaw,
+                    forAmountRaw: e.meter.forAmountRaw,
+                    estimateNote: e.meter.estimateNote,
+                  }
+                : {}),
+            }
+          : { blocked: true, reason: "error", message: safeMessage(e) },
       ),
     },
   ],
@@ -51,12 +69,18 @@ export function createMcpServer(agent: ProofMeterAgent): McpServer {
     {
       title: "Get budget",
       description:
-        "Shared Owner budget (vault balance, owner cap/spent/remaining, decaying velocity accumulator) and this runtime's own session limits.",
-      inputSchema: {},
+        "Shared Owner budget (vault balance, owner cap/spent/remaining, decaying velocity accumulator) and this runtime's own session limits, plus a `meter` block (accumulator, velocityCap, estimatedRetryAfterSec [derived estimate], remainingSessionBudget, remainingOwnerBudget) so the agent can check before paying.",
+      inputSchema: {
+        amountRaw: z
+          .string()
+          .regex(/^[0-9]+$/)
+          .optional()
+          .describe("Payment size for estimatedRetryAfterSec (defaults to this session's perTxCap)"),
+      },
     },
-    async () => {
+    async ({ amountRaw }) => {
       try {
-        return json(await agent.getBudget());
+        return json(await agent.getBudget(amountRaw ? BigInt(amountRaw) : undefined));
       } catch (e) {
         return fail(e);
       }

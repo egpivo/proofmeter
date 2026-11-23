@@ -1,4 +1,4 @@
-import type { PaymentAttempt } from "./telemetry.js";
+import { attemptTime, type PaymentAttempt } from "./telemetry.js";
 
 /**
  * Deterministic aggregation rules for the Owner Dashboard. Every item states its source:
@@ -39,6 +39,25 @@ export const DEFAULT_SUMMARY_CONFIG: SummaryConfig = {
   lowBudgetPct: 20,
   attemptWindowSec: 3600,
 };
+
+/**
+ * Explicit demo override (local Anvil / short live demos): 5-minute windows against a 15-minute
+ * baseline so rate-spike and baseline summaries are reproducible in about 10 minutes.
+ * Production keeps DEFAULT_SUMMARY_CONFIG.
+ */
+export const DEMO_SUMMARY_CONFIG: SummaryConfig = {
+  ...DEFAULT_SUMMARY_CONFIG,
+  windowSec: 300,
+  baselineSec: 900,
+  minBaselineObservations: 3,
+  rateMultiplierThreshold: 3,
+};
+
+export function summaryConfigFor(profile: string | undefined): SummaryConfig {
+  if (profile === undefined || profile === "" || profile === "default") return DEFAULT_SUMMARY_CONFIG;
+  if (profile === "demo") return DEMO_SUMMARY_CONFIG;
+  throw new Error(`unknown summary profile "${profile}" (expected "default" or "demo")`);
+}
 
 export interface ReceiptPoint {
   session: string;
@@ -195,7 +214,7 @@ export function buildSummaries(input: SummaryInput, cfg = DEFAULT_SUMMARY_CONFIG
   const since = input.now - cfg.attemptWindowSec;
   const counts = new Map<string, number>();
   for (const a of input.attempts)
-    if (a.outcome === "blocked" && a.ts >= since && a.ts <= input.now) {
+    if (a.outcome === "blocked" && attemptTime(a) >= since && attemptTime(a) <= input.now) {
       const k = a.reason ?? "unknown";
       counts.set(k, (counts.get(k) ?? 0) + 1);
     }

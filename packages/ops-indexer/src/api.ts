@@ -1,16 +1,24 @@
 import {
+  activeVelocityBlock,
+  buildBudgetBar,
   buildSummaries,
+  buildTimeline,
   DEFAULT_SUMMARY_CONFIG,
   DEMO_SERVICE_ID,
   DEMO_SERVICE_LABEL,
+  decayProjection,
   explorerTxUrl,
+  makeLabeler,
   type NetworkConfig,
   type OpsOverview,
   type OpsReceipt,
   type OpsSession,
   type OpsSummaries,
+  type OpsTimeline,
+  type OpsVisuals,
   type PaymentAttempt,
   policyVaultAbi,
+  type ReceiptFact,
   type SummaryConfig,
   sessionRemainingPct,
 } from "@proofmeter/shared";
@@ -27,7 +35,8 @@ export interface OpsApiOptions {
   /** Public session address -> runtime label, e.g. { "0xabc…": "Claude" }. */
   labels: Record<string, string>;
   summaryConfig?: SummaryConfig;
-  now?: () => number;
+  /** Clock for time-window summaries. Defaults to wall time; local anvil demos with time warps use chain time. */
+  now?: () => number | Promise<number>;
   logger?: boolean;
 }
 
@@ -35,7 +44,19 @@ export interface OpsApiOptions {
 export function buildOpsApi(o: OpsApiOptions): FastifyInstance {
   const app = Fastify({ logger: o.logger ?? false });
   const v = { address: o.cfg.vault, abi: policyVaultAbi } as const;
-  const now = o.now ?? (() => Math.floor(Date.now() / 1000));
+  const now = async () => (o.now ? await o.now() : Math.floor(Date.now() / 1000));
+  const labeler = makeLabeler(o.labels);
+  const facts = (): ReceiptFact[] =>
+    o.indexer.receipts(100_000).map((r) => ({
+      session: r.session,
+      amountRaw: r.amountRaw,
+      timestamp: r.timestamp,
+      txHash: r.txHash,
+      requestId: r.requestId,
+      sessionGeneration: r.sessionGeneration,
+      blockNumber: r.blockNumber,
+      logIndex: r.logIndex,
+    }));
   const label = (addr: string) =>
     Object.entries(o.labels).find(([k]) => k.toLowerCase() === addr.toLowerCase())?.[1] ?? addr;
   const scfg = o.summaryConfig ?? DEFAULT_SUMMARY_CONFIG;
@@ -83,7 +104,7 @@ export function buildOpsApi(o: OpsApiOptions): FastifyInstance {
       o.publicClient.readContract({ ...v, functionName: "halfLife" }),
       o.publicClient.getBlockNumber({ cacheTime: 0 }),
     ]);
-    const t = now();
+    const t = await now();
     const rs = o.indexer.receipts();
     const sum = (since: number) =>
       rs.filter((r) => r.timestamp >= since && r.timestamp < t).reduce((a, r) => a + r.amountRaw, 0n);
@@ -144,7 +165,7 @@ export function buildOpsApi(o: OpsApiOptions): FastifyInstance {
       o.publicClient.readContract({ ...v, functionName: "ownerCap" }),
       o.publicClient.readContract({ ...v, functionName: "ownerSpent" }),
     ]);
-    const t = now();
+    const t = await now();
     const items = buildSummaries(
       {
         now: t,
@@ -171,6 +192,64 @@ export function buildOpsApi(o: OpsApiOptions): FastifyInstance {
       scfg,
     );
     return { generatedAt: t, rules: { ...scfg }, items };
+  });
+
+  app.get("/ops/visuals", async (): Promise<OpsVisuals> => {
+    const [cap, spent, acc, vcap, hl, head] = await Promise.all([
+      o.publicClient.readContract({ ...v, functionName: "ownerCap" }),
+      o.publicClient.readContract({ ...v, functionName: "ownerSpent" }),
+      o.publicClient.readContract({ ...v, functionName: "currentAccumulator" }),
+      o.publicClient.readContract({ ...v, functionName: "baseVelocityCap" }),
+      o.publicClient.readContract({ ...v, functionName: "halfLife" }),
+      o.publicClient.getBlockNumber({ cacheTime: 0 }),
+    ]);
+    const receipts = facts();
+    const block = activeVelocityBlock({ attempts: o.attempts(), receipts, label: labeler });
+    const accRaw = acc / 10n ** 18n;
+    return {
+      readAtBlock: head.toString(),
+      budget: buildBudgetBar({
+        ownerCapRaw: cap,
+        ownerSpentRaw: spent,
+        receipts,
+        label: labeler,
+        indexedToBlock: o.indexer.checkpoint(),
+        headBlock: head,
+      }),
+      velocity: {
+        source: "onchain",
+        accumulatorRaw: accRaw.toString(),
+        velocityCapRaw: vcap.toString(),
+        halfLifeSec: Number(hl),
+        utilizationPct: vcap === 0n ? 0 : Math.min(100, Number((accRaw * 10_000n) / vcap) / 100),
+        projection: {
+          source: "derived",
+          label: "Derived projection assuming no new payments (not historical observations)",
+          points: decayProjection(acc, Number(hl)),
+        },
+        status: block ? "blocked" : "ok",
+        activeBlock: block,
+      },
+    };
+  });
+
+  app.get("/ops/timeline", async (): Promise<OpsTimeline> => {
+    const entries = buildTimeline({
+      receipts: facts(),
+      revocations: o.indexer.events("SessionKeyRevoked").map((e) => ({
+        session: String(e.args.key),
+        generation: BigInt(e.args.generation as bigint),
+        ts: e.blockTimestamp,
+        txHash: e.txHash,
+        blockNumber: e.blockNumber,
+        logIndex: e.logIndex,
+      })),
+      attempts: o.attempts(),
+      label: labeler,
+      explorerUrl: o.cfg.explorerUrl ?? null,
+      vault: o.cfg.vault,
+    });
+    return { generatedAt: await now(), vault: o.cfg.vault, entries };
   });
 
   return app;

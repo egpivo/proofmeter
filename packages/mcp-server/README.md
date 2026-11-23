@@ -21,6 +21,15 @@ An MCP server (stdio) that gives one AI runtime (Claude **or** Codex) ProofMeter
 8. Retry the provider with the tx hash.
 9. Independently re-verify the payment and the audit, and compare the content SHA-256.
 
+A refused payment returns a structured result, not just an error:
+```json
+{ "blocked": true, "reason": "VelocityCapExceeded", "stage": "simulation",
+  "accumulator": "27900", "velocityCap": "30000", "halfLifeSec": 120,
+  "estimatedRetryAfterSec": 60, "estimatedRetryAfterIsEstimate": true,
+  "remainingSessionBudget": "50000", "remainingOwnerBudget": "50000", "forAmountRaw": "10000" }
+```
+`estimatedRetryAfterSec` is derived from `halfLife`, assuming no other payments. It is an estimate, not a guarantee. `get_budget` (optionally given `amountRaw`) returns the same fields under `meter`, so an agent can check before paying.
+
 Any failure refuses with a machine-readable `reason` (for example `SessionRevoked`, `ServiceNotAllowed`, `PriceMismatch`, `OwnerCapExceeded`, `VelocityCapExceeded`, `wrong_chain` or `wrong_vault`) and writes a structured telemetry row to `OPS_DB`.
 
 ## Signers and security

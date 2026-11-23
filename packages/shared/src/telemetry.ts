@@ -8,7 +8,9 @@ export const AttemptStageSchema = z.enum(["preflight", "simulation", "broadcast"
 export const AttemptOutcomeSchema = z.enum(["success", "blocked", "failed", "pending"]);
 
 export const PaymentAttemptSchema = z.object({
-  ts: z.number().int(), // unix seconds
+  ts: z.number().int(), // unix seconds, wall clock of the recording process
+  /** Latest block timestamp the recorder observed for this attempt. Used for ordering against Receipts. */
+  chainTs: z.number().int().optional(),
   source: z.enum(["mcp-server", "provider-api"]),
   stage: AttemptStageSchema,
   outcome: AttemptOutcomeSchema,
@@ -27,3 +29,6 @@ export type PaymentAttempt = z.infer<typeof PaymentAttemptSchema>;
 export interface TelemetrySink {
   record(a: PaymentAttempt): void;
 }
+
+/** Timestamp used to order telemetry against on-chain events (chain time when known). */
+export const attemptTime = (a: Pick<PaymentAttempt, "ts" | "chainTs">): number => a.chainTs ?? a.ts;

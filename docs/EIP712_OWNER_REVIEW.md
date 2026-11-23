@@ -43,7 +43,10 @@ Domain: `name = "ProofMeter PolicyVault"`, `version = "1"`, `chainId = 44005`, `
 5. **Replay:**
    - **Across sessions:** no (`session` must equal `msg.sender`).
    - **Across generations:** no (`sessionNonce` must equal the current generation).
-   - **Across vaults or chains:** no (`verifyingContract` and `chainId` are in the domain).
+   - **Across different chain IDs:** no. `chainId` is in the domain.
+   - **Across different vault addresses:** no. `verifyingContract` is in the domain.
+   - **Across a fork that keeps both the chain ID and the vault address:** **not separated by the domain alone.** A local anvil fork of Aevum reports chain ID 44005, and if the same deployer deploys at the same nonce, the vault gets the **same address**. This happened during the Phase 1.3 rehearsal: the fork vault was `0xDD74…79E0`, exactly the address `forge script` predicted for that sender on live Aevum. A signature made for that fork vault is byte-for-byte valid for a live vault at that address (if the session, generation, epoch and time window also match). The other bindings narrow this, since the epoch, generation and session must all match live state, but they are not a substitute.
+   - **Operational rule:** the production attestor key must **never** sign on local forks, devnets, CI or any test environment. Use a separate throwaway attestor key in every non-production environment. A production-key signature made on a fork must be treated as live, and the response is `setAttestor` (which bumps the epoch and revokes it).
    - **Across epochs:** no.
    - **Within its own ≤ 1 h window, same session:** yes, by design. It's a short-lived session-level risk certificate, not a payment authorization, and every payment still needs a fresh `requestId` and must pass every cap.
 

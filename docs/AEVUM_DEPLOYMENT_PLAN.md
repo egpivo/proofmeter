@@ -71,14 +71,14 @@ S7 and S10 are checked with `eth_call`, so no reverting transaction needs to be 
 ```bash
 cd contracts
 export AEVUM_RPC_URL=https://rpc-test.qday.info
-forge script script/Deploy.s.sol --rpc-url aevum --account <deployer-keystore> --sender <deployer> --broadcast
+forge script script/Deploy.s.sol --rpc-url aevum --account <deployer-keystore> --sender <deployer> --broadcast --legacy
 ```
 
-Then run the setup and smoke calls from §4 with `cast send --account <name>`.
+Then run the setup and smoke calls from §4 with `cast send --account <name> --legacy`. QDay's official starter kit and faucet send legacy (type 0) transactions (`qday-io/aevum-starter-kit` README, "Legacy transactions"); use `--legacy` to match. Wallet creation and signing are covered in `WALLET_SETUP.md`.
 
 ## 6. Source verification (Blockscout v6.9.2-beta)
 
-The explorer API advertises `standard-input` verification, `v0.8.24+commit.e11b9ed9` and EVM `shanghai`. Settings: solc 0.8.24, optimizer on, 200 runs, `evm_version = shanghai`, `via_ir = false`, `bytecode_hash = ipfs`.
+The explorer API advertises `standard-input` verification, `v0.8.24+commit.e11b9ed9` and EVM `shanghai`. **However, QDay's official starter kit says "the explorer's verifier isn't working yet, so `forge verify-contract` will fail for now"**, and recommends publishing contract addresses plus a link to the exact source commit instead. Plan: try the commands below once; if they fail, record the failure and publish addresses + commit link in `deployments/aevum-testnet.json` and the README. Verification is not a blocker for deployment. Settings: solc 0.8.24, optimizer on, 200 runs, `evm_version = shanghai`, `via_ir = false`, `bytecode_hash = ipfs`.
 
 ```bash
 forge verify-contract <REGISTRY> src/ServiceRegistry.sol:ServiceRegistry \
@@ -96,3 +96,5 @@ Success is claimed only when the explorer shows verified source.
 - Gas price can change; the reserve covers about 10×.
 - The rehearsal used anvil's local accounts as provider, payee and session keys; real addresses change only the addresses, not the gas profile.
 - GitHub Actions has still not executed (billing).
+- `eth_getLogs` is limited to 1,000 blocks per query on Aevum (starter kit). Record the deploy block so Receipt evidence can be fetched in chunks.
+- The production attestor key must never sign on a fork: same chain ID + same vault address are indistinguishable to EIP-712 (see `EIP712_OWNER_REVIEW.md`).

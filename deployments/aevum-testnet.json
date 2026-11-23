@@ -1,0 +1,61 @@
+{
+  "network": "QDay Aevum Testnet",
+  "chainId": 44005,
+  "rpc": "https://rpc-test.qday.info",
+  "explorer": "https://explorer-test.qday.info/",
+  "sourceCommit": "a2f6e44897502cd1d6030ac80fac47762f2455e5",
+  "contractSourceBaseline": "65f0b79",
+  "deployer": "0x2C58AfB04FD526618F06006C39EE5923b546C716",
+  "deploymentBlock": 3900780,
+  "deploymentBlockTimestamp": 1795419676,
+  "token": {
+    "symbol": "tUSD8",
+    "address": "0x456569838f1d43009A91ebA4263147Afd7233483",
+    "decimals": 6
+  },
+  "contracts": {
+    "ServiceRegistry": {
+      "address": "0x30a000e602a501AF028249F928a43C5ecBE04EB7",
+      "deployTx": "0xd7a9374335db0e4e1250e12232bcded5642800a70fa59d0cf035b8c7d0c5fa07",
+      "deployerNonce": 0,
+      "gasUsed": 364690,
+      "constructorArgs": []
+    },
+    "PolicyVault": {
+      "address": "0xc94a9A0CEDA9e43FFbc686b5212dB74791D847A0",
+      "deployTx": "0x4574395718070ae55bf4d76bd34fd057d0f7143cbca9956cb6d158f71f40ee65",
+      "deployerNonce": 1,
+      "gasUsed": 3019341,
+      "constructorArgs": [
+        "0x456569838f1d43009A91ebA4263147Afd7233483",
+        "0x30a000e602a501AF028249F928a43C5ecBE04EB7"
+      ],
+      "owner": "0x2C58AfB04FD526618F06006C39EE5923b546C716",
+      "eip712Domain": { "name": "ProofMeter PolicyVault", "version": "1" }
+    }
+  },
+  "transactionType": "legacy (type 0)",
+  "gasPriceWei": 1000000000,
+  "totalGasUsed": 3384031,
+  "totalPaidWei": "3384031000000000",
+  "compiler": {
+    "foundry": "1.5.0-stable",
+    "solc": "0.8.24",
+    "optimizer": true,
+    "optimizerRuns": 200,
+    "evmVersion": "shanghai",
+    "viaIR": false,
+    "bytecodeHash": "ipfs"
+  },
+  "sourceVerification": {
+    "status": "not verified",
+    "note": "Explorer API reports is_verified=null for both addresses (checked 2026-11-23). No verification attempt has been made. Runtime bytecode was matched locally against the build at the source commit instead."
+  },
+  "postDeployState": {
+    "ownerCap": 0,
+    "ownerSpent": 0,
+    "attestor": "0x0000000000000000000000000000000000000000",
+    "attestorEpoch": 0,
+    "vaultTusd8Balance": 0
+  }
+}

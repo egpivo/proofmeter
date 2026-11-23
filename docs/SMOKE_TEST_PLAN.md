@@ -1,6 +1,6 @@
 # On-chain Smoke Test Plan — QDay Aevum Testnet
 
-Status: **PLAN ONLY — NOT EXECUTED.** Every transaction below needs separate, explicit Owner authorization. The Owner runs them from their own terminal using keystores (`--account`). Agents only run the read-only `cast call` / `cast balance` / `eth_call` steps.
+Status: **EXECUTED — PASSED** on 2026-11-23 (blocks 3,902,754–3,902,937, 08:14:37–08:17:42 UTC). The Owner signed every transaction from their own terminal with keystores (`--account`, `--legacy`). The agent ran only read-only checks. See §8 for the execution record. The plan text below is unchanged.
 
 Signatures, errors and events below are taken from `contracts/src/interfaces/IPolicyVault.sol`, `IServiceRegistry.sol` and `PolicyVault.sol` at commit `a2f6e44` (contracts unchanged since `65f0b79`). Hashes and selectors were computed with `cast keccak`, `cast sig` and `cast sig-event`.
 
@@ -282,16 +282,87 @@ Re-read every balance and nonce right before execution. Current vault state is `
 
 ## 7. Acceptance checklist
 
-- [ ] T1: `getService(SVC)` = `(PROVIDER, PAYEE, 10000, 1, true)`; `ServiceRegistered` emitted
-- [ ] T2–T3: Owner→vault `Transfer` of 50,000; `Deposited(OWNER, 50000)`; vault balance 50,000; allowance back to 0
-- [ ] T4: `ownerCap()` = 30,000
-- [ ] T5: `baseVelocityCap()` = 100,000, `halfLife()` = 3,600
-- [ ] T6–T7: both sessions are generation 1, perTx 10,000, sessionCap 30,000, unrevoked, with `SVC` allowed
-- [ ] T8, T9, T12 succeed; three `Receipt` events with REQ1/REQ2/REQ3
-- [ ] Each `Receipt` (session, payee, amount) matches the `Transfer(V → PAYEE, 10000)` in the same transaction
-- [ ] T10: `SessionKeyRevoked(CLAUDE, 1)`; Claude `revoked = true`
-- [ ] T11 `eth_call` reverts `SessionRevoked()` (`0xec580bc7`)
-- [ ] Codex keeps working after Claude is revoked (T12 succeeds)
-- [ ] T13 `eth_call` reverts `OwnerCapExceeded()` (`0xe97cfd90`)
-- [ ] Final balances: payee 30,000, vault 20,000, Owner 50,000; `ownerSpent` 30,000; Claude 10,000; Codex 20,000
-- [ ] Transaction hashes and blocks are recorded in `docs/DEPLOYMENT.md` / a smoke-test record (separate approval for the commit)
+- [x] T1: `getService(SVC)` = `(PROVIDER, PAYEE, 10000, 1, true)`; `ServiceRegistered` emitted
+- [x] T2–T3: Owner→vault `Transfer` of 50,000; `Deposited(OWNER, 50000)`; vault balance 50,000; allowance back to 0
+- [x] T4: `ownerCap()` = 30,000
+- [x] T5: `baseVelocityCap()` = 100,000, `halfLife()` = 3,600
+- [x] T6–T7: both sessions are generation 1, perTx 10,000, sessionCap 30,000, unrevoked, with `SVC` allowed
+- [x] T8, T9, T12 succeed; three `Receipt` events with REQ1/REQ2/REQ3
+- [x] Each `Receipt` (session, payee, amount) matches the `Transfer(V → PAYEE, 10000)` in the same transaction
+- [x] T10: `SessionKeyRevoked(CLAUDE, 1)`; Claude `revoked = true`
+- [x] T11 `eth_call` reverts `SessionRevoked()` (`0xec580bc7`)
+- [x] Codex keeps working after Claude is revoked (T12 succeeds)
+- [x] T13 `eth_call` reverts `OwnerCapExceeded()` (`0xe97cfd90`)
+- [x] Final balances: payee 30,000, vault 20,000, Owner 50,000; `ownerSpent` 30,000; Claude 10,000; Codex 20,000
+- [x] Transaction hashes and blocks are recorded in §8 below and in `docs/DEPLOYMENT.md`
+
+## 8. Execution record (2026-11-23)
+
+Session expiry used in T6/T7: `EXPIRY = 1796026502`, the latest block timestamp at execution + 7 days.
+
+### Broadcast transactions (all `status = 1`)
+
+Hashes come from the execution script's output and were each confirmed with `cast receipt` on the Aevum RPC.
+
+| # | Tx hash | Block | Sender | Destination | Type | Gas used | Events |
+|---|---|---:|---|---|---|---:|---|
+| T1 | [`0x9cb1747e3b75c0b9f094a314cab8218d6e2fb044168235fd97877c8b8455da38`](https://explorer-test.qday.info/tx/0x9cb1747e3b75c0b9f094a314cab8218d6e2fb044168235fd97877c8b8455da38) | 3,902,754 | Provider | ServiceRegistry | legacy (0) | 91,817 | `ServiceRegistered` |
+| T2 | [`0x1195384a3352ba8bfff9e6379da754edc3df6c6dd290f9603abf16ab214f9e95`](https://explorer-test.qday.info/tx/0x1195384a3352ba8bfff9e6379da754edc3df6c6dd290f9603abf16ab214f9e95) | 3,902,761 | Owner | tUSD8 | legacy (0) | 55,568 | `Approval` (Owner → Vault, 50,000) |
+| T3 | [`0x6fbc4a8be4b00b3935213392a6c9829ef5e697144358e18a5e017695dfa0db1d`](https://explorer-test.qday.info/tx/0x6fbc4a8be4b00b3935213392a6c9829ef5e697144358e18a5e017695dfa0db1d) | 3,902,770 | Owner | PolicyVault | legacy (0) | 77,675 | `Transfer` (Owner → Vault, 50,000), `Deposited` |
+| T4 | [`0x83dca0aa21f2d9a15464cbe5d46f138a9e4e028d0781e693b1d5879e757e7dae`](https://explorer-test.qday.info/tx/0x83dca0aa21f2d9a15464cbe5d46f138a9e4e028d0781e693b1d5879e757e7dae) | 3,902,774 | Owner | PolicyVault | legacy (0) | 46,905 | `OwnerCapSet` |
+| T5 | [`0xa684b039599782c31490a02d2778fa09f679ca69bfa9f89bbc19521ad44e5f77`](https://explorer-test.qday.info/tx/0xa684b039599782c31490a02d2778fa09f679ca69bfa9f89bbc19521ad44e5f77) | 3,902,778 | Owner | PolicyVault | legacy (0) | 91,870 | `VelocitySet` |
+| T6 | [`0x33a14c8af80a8ba1cac412462253a4550f144c110dbffd8e21eb9f011f54da08`](https://explorer-test.qday.info/tx/0x33a14c8af80a8ba1cac412462253a4550f144c110dbffd8e21eb9f011f54da08) | 3,902,783 | Owner | PolicyVault | legacy (0) | 118,789 | `SessionCreated` (Claude, gen 1) |
+| T7 | [`0x62db0da17c5b0b01808f2717f218e6c50f2b54ee3eee8be102e181649f57c3ff`](https://explorer-test.qday.info/tx/0x62db0da17c5b0b01808f2717f218e6c50f2b54ee3eee8be102e181649f57c3ff) | 3,902,787 | Owner | PolicyVault | legacy (0) | 118,789 | `SessionCreated` (Codex, gen 1) |
+| T8 | [`0x2e1d0f2caf810ce818500347cf18080896384e5382b360e1734f4c952469bf4d`](https://explorer-test.qday.info/tx/0x2e1d0f2caf810ce818500347cf18080896384e5382b360e1734f4c952469bf4d) | 3,902,796 | Claude | PolicyVault | legacy (0) | 205,145 | `Transfer` (Vault → Payee, 10,000), `Receipt` (REQ1) |
+| T9 | [`0xb6d63ca20e7cd04515487c4e293339ef29e67be025b290f626bf5e9dd0c68dd7`](https://explorer-test.qday.info/tx/0xb6d63ca20e7cd04515487c4e293339ef29e67be025b290f626bf5e9dd0c68dd7) | 3,902,802 | Codex | PolicyVault | legacy (0) | 156,864 | `Transfer` (Vault → Payee, 10,000), `Receipt` (REQ2) |
+| T10 | [`0x30b9d17c632d0db498b88e17650cd4b8f5394dd03d540c003c5cdc9d6aa4f81b`](https://explorer-test.qday.info/tx/0x30b9d17c632d0db498b88e17650cd4b8f5394dd03d540c003c5cdc9d6aa4f81b) | 3,902,929 | Owner | PolicyVault | legacy (0) | 28,932 | `SessionKeyRevoked` (Claude, gen 1) |
+| T12 | [`0xd1d1aacd3eccfbdbed629cef046fb76bf2a531ae639351a33bd8aaed485dde15`](https://explorer-test.qday.info/tx/0xd1d1aacd3eccfbdbed629cef046fb76bf2a531ae639351a33bd8aaed485dde15) | 3,902,937 | Codex | PolicyVault | legacy (0) | 139,993 | `Transfer` (Vault → Payee, 10,000), `Receipt` (REQ3) |
+
+Senders:
+- Owner `0x2C58AfB04FD526618F06006C39EE5923b546C716`
+- Provider `0x77368178B4247Da9e91f4A536684007fc447266A`
+- Claude `0xaFF4162a12273309944E3a9E018b9e3E1c269eCA`
+- Codex `0xEbE5ce4C139262CC6743cF0ed686744d9EDAC33F`
+
+Every payment receipt contains exactly two logs:
+1. tUSD8 `Transfer(Vault → Payee, 10000)`.
+2. `Receipt` with: session = the sender; serviceId = `SVC`; the planned requestId; owner = Owner; payee = Payee; amount 10,000; serviceVersion 1; appliedTier 0; dataWatermark `0x0`; sessionGeneration 1.
+
+Payment gas was 4–11% above the fork rehearsal. The likely reason is that Payee had a zero tUSD8 balance, so the first transfer to it wrote a fresh storage slot.
+
+Attempts that were never broadcast: two keystore-password failures, and one rerun of T1 that the node rejected during gas estimation (`ServiceAlreadyRegistered`). None of them produced a transaction. The final nonces are exactly as planned: Owner 9, Provider 1, Claude 1, Codex 2, Payee 0.
+
+### Read-only revert checks
+
+| Check | Method | Caller | requestId | Result |
+|---|---|---|---|---|
+| T11: Claude after revocation | `eth_call` (not broadcast) | Claude | REQ_REVOKED | reverted `0xec580bc7` = `SessionRevoked()` ✅ |
+| T13: Codex 4th payment | `eth_call` (not broadcast) | Codex | REQ4 | reverted `0xe97cfd90` = `OwnerCapExceeded()` ✅ |
+
+Both were checked by the execution script and re-checked independently afterwards.
+
+### Final verified state
+
+| Item | Expected | Actual (RPC, after T12) | |
+|---|---:|---:|---|
+| `ownerCap` | 30,000 | 30,000 | ✅ |
+| `ownerSpent` | 30,000 | 30,000 | ✅ |
+| Claude `getSession` | spent 10,000, revoked | `(10000, 30000, 10000, 1796026502, 1, true)` | ✅ |
+| Codex `getSession` | spent 20,000, active | `(10000, 30000, 20000, 1796026502, 1, false)` | ✅ |
+| Payee tUSD8 | 30,000 | 30,000 | ✅ |
+| Vault tUSD8 | 20,000 | 20,000 | ✅ |
+| Owner tUSD8 | 50,000 | 50,000 | ✅ |
+| `Receipt` events from the vault | 3 | 3 (T8, T9, T12; found by chunked `eth_getLogs` from block 3,900,780) | ✅ |
+| `isRequestIdUsed` REQ1/REQ2/REQ3 | true | true | ✅ |
+| `isRequestIdUsed` REQ_REVOKED/REQ4 | false | false | ✅ |
+| `currentAccumulator()` | ≤ 30,000e18 | 29,133,325,857,761,862,709,872 (≈ 29,133 raw, decaying) | ✅ |
+
+No discrepancies.
+
+**Scope and qualifications**
+
+- All three payments used **tier 0**: an empty attestation and empty signature, with no attestor configured. The Risk Attestation path (tiers ≥ 1, EIP-712 signatures) was **not** tested on-chain.
+- `VelocityCapExceeded` was **not** exercised on-chain. Velocity was configured (100,000 / 3,600 s) and the accumulator updated, but by design it never bound in this test.
+- The fourth payment was rejected by **`OwnerCapExceeded`**, checked by `eth_call` only, since the owner cap is checked before velocity.
+- Provider API delivery and MCP integration are **not implemented**. Payments here are bare contract calls.
+- This is a **functional smoke test, not an external security audit**.

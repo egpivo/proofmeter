@@ -1,0 +1,6 @@
+packages:
+  - packages/*
+  - apps/*
+  - tests/*
+# Supply-chain hygiene: only resolve versions published at least 14 days ago.
+minimumReleaseAge: 20160

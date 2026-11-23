@@ -1,7 +1,41 @@
 # mcp-server
 
-Placeholder — not implemented in Phase 1.
+An MCP server (stdio) that gives one AI runtime (Claude **or** Codex) ProofMeter payment tools. Run one process per runtime, each with its own session signer. Both draw on the same Owner budget on-chain.
 
-MCP server exposing ProofMeter payment tools to Claude / Codex runtimes.
+## Tools
+| Tool | Returns |
+|---|---|
+| `list_services` | Active registry services (from chunked `ServiceRegistered` logs plus current `getService`): price, version, payee |
+| `get_budget` | Vault balance, ownerCap/ownerSpent/remaining, decaying accumulator, velocity cap and half-life, and this session's perTx cap, session cap, spent, expiry and revoked status |
+| `pay_and_call` | `{ resource, audit, agentVerification }` after the full flow below |
+| `get_receipts` | This session's audit JSON records, each re-verified against the chain (`verified` / `rejected` / `pending`). Never raw events |
 
-See [docs/ROADMAP.md](../../docs/ROADMAP.md).
+`pay_and_call` runs these steps:
+1. Request the resource and require HTTP 402.
+2. Validate the requirement against **local** config: chain, vault, token and decimals, method, and internal consistency.
+3. Check the registry: active, and price/version/payee match.
+4. Check the session: exists, not revoked, not expired, service allowlisted.
+5. Budget preflight: per-tx cap, session cap, owner cap, unused requestId, vault balance.
+6. `simulateContract` the exact `pay`, which also catches `VelocityCapExceeded`.
+7. Send the transaction (legacy type 0 on Aevum) and wait for success.
+8. Retry the provider with the tx hash.
+9. Independently re-verify the payment and the audit, and compare the content SHA-256.
+
+Any failure refuses with a machine-readable `reason` (for example `SessionRevoked`, `ServiceNotAllowed`, `PriceMismatch`, `OwnerCapExceeded`, `VelocityCapExceeded`, `wrong_chain` or `wrong_vault`) and writes a structured telemetry row to `OPS_DB`.
+
+## Signers and security
+- `SessionSigner` exposes only `address`. Available implementations:
+  - `injectedAccountSigner(account)`: an in-process viem account, used for tests with ephemeral anvil keys;
+  - `anvilUnlockedSigner(address)`: anvil's unlocked accounts via `eth_sendTransaction`, so no key is in the process. Chain 31337 only.
+- **Live signing is disabled.** Every signer refuses chain 44005. There is no private-key environment variable, CLI flag or tool input. Enabling Aevum needs separate Owner approval and a keystore-backed signer, which this build does not include.
+- Tool outputs and errors are single-line, structured and key-free; a test asserts that the key never appears in tool output.
+
+## Use with Claude Code / Codex (local anvil)
+```bash
+pnpm build && pnpm --filter @proofmeter/integration-tests demo:local   # in another terminal
+claude mcp add proofmeter-claude -- env PROOFMETER_RUNTIME=claude \
+  PROOFMETER_SESSION_ADDRESS=0x70997970C51812dc3A010C7d01b50e0d17dc79C8 \
+  PROOFMETER_NETWORK_JSON=$PWD/.proofmeter/local-network.json \
+  PROOFMETER_PROVIDER_URL=http://127.0.0.1:8402 node $PWD/packages/mcp-server/dist/main.js
+```
+For Codex, configure the same command in its MCP settings with `PROOFMETER_RUNTIME=codex` and `PROOFMETER_SESSION_ADDRESS=0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC`. These are anvil's public dev account addresses, not secrets.

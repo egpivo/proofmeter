@@ -1,0 +1,46 @@
+#!/usr/bin/env node
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { AEVUM_TESTNET, chainFor, DEMO_SERVICE_ID, type NetworkConfig } from "@proofmeter/shared";
+import { TelemetryStore } from "@proofmeter/shared/node";
+import { createPublicClient, type Hex, http, type PublicClient } from "viem";
+import { buildProviderApp } from "./app.js";
+
+/**
+ * Read-only provider: it never signs anything. Configuration (no secrets):
+ *   PROOFMETER_NETWORK_JSON  optional path to a NetworkConfig JSON (defaults to Aevum Testnet)
+ *   PROOFMETER_SERVICE_ID    optional (defaults to keccak256("proofmeter.demo.market-data.v1"))
+ *   PROVIDER_DB / OPS_DB     SQLite paths (default .proofmeter/provider.sqlite / .proofmeter/ops.sqlite)
+ *   PORT                     default 8402
+ */
+async function main() {
+  const { readFileSync } = await import("node:fs");
+  const cfgPath = process.env.PROOFMETER_NETWORK_JSON;
+  const cfg: NetworkConfig = cfgPath
+    ? (() => {
+        const j = JSON.parse(readFileSync(cfgPath, "utf8"));
+        return { ...j, deploymentBlock: BigInt(j.deploymentBlock) };
+      })()
+    : AEVUM_TESTNET;
+  const dbPath = process.env.PROVIDER_DB ?? ".proofmeter/provider.sqlite";
+  const opsPath = process.env.OPS_DB ?? ".proofmeter/ops.sqlite";
+  for (const p of [dbPath, opsPath]) mkdirSync(dirname(p), { recursive: true });
+  const publicClient = createPublicClient({
+    chain: chainFor(cfg),
+    transport: http(cfg.rpcUrl),
+  }) as PublicClient;
+  const app = buildProviderApp({
+    cfg,
+    publicClient,
+    serviceId: (process.env.PROOFMETER_SERVICE_ID as Hex | undefined) ?? DEMO_SERVICE_ID,
+    dbPath,
+    telemetry: new TelemetryStore(opsPath),
+    logger: true,
+  });
+  await app.listen({ port: Number(process.env.PORT ?? 8402), host: "127.0.0.1" });
+}
+
+main().catch((e) => {
+  console.error(e instanceof Error ? e.message : String(e));
+  process.exit(1);
+});

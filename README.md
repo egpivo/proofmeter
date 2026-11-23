@@ -19,12 +19,34 @@ Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Repository structure
 ```text
-contracts/      Foundry project (src/, test/, script/, lib/ submodules)
-packages/       provider-api, mcp-server, evidence-cli  (placeholders)
-apps/dashboard  (placeholder)
-docs/           architecture, interfaces, storage, tests, Aevum verification, plan, roadmap
-deployments/    verified deployment records (none yet)
+contracts/              Foundry project (frozen Solidity; deployed on Aevum Testnet)
+packages/shared         ABIs (generated), chain config, payment schema, verifyPayment, audit JSON, summary rules
+packages/provider-api   Fastify x402-style HTTP 402 provider (read-only RPC)
+packages/mcp-server     MCP tools for Claude / Codex (list_services, get_budget, pay_and_call, get_receipts)
+packages/ops-indexer    chunked event indexer + aggregated read-only API for the dashboard
+packages/testkit        anvil + fresh local deployment for tests
+packages/evidence-cli   future work (placeholder)
+apps/dashboard          React + Vite Owner Dashboard
+tests/integration       end-to-end tests on local anvil
+deployments/            verified deployment records
 ```
+
+## Application layer (Phase 3)
+Requires Node ≥ 22.13, pnpm 10 and Foundry (for `anvil` and the contract artifacts).
+```bash
+(cd contracts && forge build)          # artifacts used by the ABI generator and the anvil test kit
+pnpm install
+pnpm lint && pnpm typecheck && pnpm test && pnpm build
+```
+Everything runs against **local anvil only**. The live Aevum vault's owner cap is exhausted by the smoke test, and live signing is disabled. To reproduce locally:
+```bash
+pnpm --filter @proofmeter/integration-tests demo:local   # anvil :8545 + fresh deployment -> .proofmeter/local-*.json
+PROOFMETER_NETWORK_JSON=$PWD/.proofmeter/local-network.json node packages/provider-api/dist/server.js
+PROOFMETER_NETWORK_JSON=$PWD/.proofmeter/local-network.json \
+  PROOFMETER_SESSION_LABELS="$(cat .proofmeter/local-labels.json)" node packages/ops-indexer/dist/main.js
+OPS_API_URL=http://127.0.0.1:8403 pnpm --filter @proofmeter/dashboard dev
+```
+See [packages/mcp-server/README.md](packages/mcp-server/README.md) to register the Claude and Codex MCP servers.
 
 ## Build & test
 Requires Foundry ≥ 1.5.0.
@@ -35,8 +57,7 @@ forge build
 forge test -vvv                       # fuzz: 1000 runs; invariants: 256 runs x depth 64 = 16,384 handler calls each
 FOUNDRY_PROFILE=ci forge test -vvv    # fuzz: 5000 runs; invariants: 512 runs x depth 128 = 65,536 handler calls each (CI)
 ```
-Deploy (not yet executed): `cp .env.example .env` (only `OWNER_PRIVATE_KEY` and optionally `REGISTRY_ADDRESS`; chain ID 44005 and the tUSD8 address are hard-coded preflight checks), then
-`forge script script/Deploy.s.sol --rpc-url aevum --broadcast --private-key $OWNER_PRIVATE_KEY` from `contracts/`.
+Deployment is recorded in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). It was done with an encrypted keystore (`--account`, `--legacy`), never with a raw private key.
 
 ## Contract design summary
 - **ServiceRegistry** — providers register `(payee, pricePerCall)`; each update bumps `version`; deactivation is permanent.
@@ -48,8 +69,8 @@ See [CONTRACT_INTERFACES](docs/CONTRACT_INTERFACES.md), [STORAGE_LAYOUT](docs/ST
 - ✅ Contracts implemented; Phase 1.1 hardening (exact-delta deposit/withdraw, attestation TTL + epoch, deploy preflight, differential decay test, Slither 0.11.3 and Aderyn 0.6.8 (Linux; tool is retired upstream) reviews: 0 high findings — [SECURITY_REVIEW](docs/SECURITY_REVIEW.md))
 - ✅ 95 tests passing locally (both profiles; invariant stability stress-tested over 50 seeds, see docs/TEST_MATRIX.md); GitHub Actions has not run yet (account billing)
 - ✅ Aevum RPC / tUSD8 / EVM-level checks — [AEVUM_VERIFICATION](docs/AEVUM_VERIFICATION.md)
-- ⏳ Not deployed; not externally audited
-- ⏳ TypeScript components not started (by design)
+- ✅ Deployed on Aevum Testnet and smoke-tested on-chain ([DEPLOYMENT](docs/DEPLOYMENT.md)); not externally audited
+- ✅ Phase 3 application layer (Provider API, MCP server, ops indexer, Owner Dashboard) implemented and tested on local anvil; not yet run against Aevum (live signing disabled)
 
 ## Known limitations
 - tUSD8 on Aevum is an upgradeable proxy; non-standard behaviour would make payments revert (`TokenTransferMismatch`), not mis-account.
@@ -61,7 +82,13 @@ See [CONTRACT_INTERFACES](docs/CONTRACT_INTERFACES.md), [STORAGE_LAYOUT](docs/ST
 - Velocity caps are bounded at 1e36 raw units; half-life at 365 days.
 
 ## Roadmap
-Provider API (HTTP 402), MCP server, Claude/Codex integration, Risk Attestor, Evidence CLI, Owner dashboard — see [docs/ROADMAP.md](docs/ROADMAP.md) and issues #1–#10.
+Future directions. These are not Phase 3 implementation items:
+- **Agent-to-Agent Identity**
+- **Evidence-based Trust**
+- **Independent Verifiers**
+- **Reputation and Accountability**
+
+Also outside Phase 3: the Risk Attestor and the standalone Evidence CLI. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## License
 MIT — see [LICENSE](LICENSE) and [NOTICE](NOTICE).

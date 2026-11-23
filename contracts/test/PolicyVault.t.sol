@@ -194,7 +194,7 @@ contract PolicyVaultTest is BaseTest {
     }
 
     function test_AttestationFromPreviousGenerationFallsBack() public {
-        IPolicyVault.RiskAttestation memory oldAtt = _att(claude, 1, uint48(block.timestamp + 30 days), 1);
+        IPolicyVault.RiskAttestation memory oldAtt = _att(claude, 1, uint48(block.timestamp + 1 hours), 1);
         bytes memory oldSig = _sign(oldAtt, attestorPk);
         vm.startPrank(owner);
         vault.revokeSession(claude);
@@ -644,7 +644,7 @@ contract PolicyVaultTest is BaseTest {
 
     function test_RevertWhen_FeeOnTransferToken() public {
         FeeOnTransferToken fot = new FeeOnTransferToken();
-        _deployVault(IERC20(address(fot)));
+        _deployVault(IERC20(address(fot)), false);
         vm.prank(claude);
         vm.expectRevert(IPolicyVault.TokenTransferMismatch.selector);
         vault.pay(SVC_B, bytes32("r"), PRICE_B, 1, _noAtt(), "");
@@ -714,6 +714,190 @@ contract PolicyVaultTest is BaseTest {
     function testFuzz_RandomSignatureBytesNeverRaiseTier(bytes calldata sig) public view {
         IPolicyVault.RiskAttestation memory a = _att(claude, 1, uint48(block.timestamp + 1), 1);
         assertEq(vault.effectiveTier(a, sig, claude), 0);
+    }
+
+    // =====================================================================
+    // Phase 1.1: exact accounting on deposit / withdraw
+    // =====================================================================
+
+    function test_RevertWhen_DepositWithFeeOnTransferToken() public {
+        FeeOnTransferToken fot = new FeeOnTransferToken();
+        _deployVault(IERC20(address(fot)), false);
+        uint256 ownerBefore = fot.balanceOf(owner);
+        uint256 vaultBefore = fot.balanceOf(address(vault));
+        uint256 supplyBefore = fot.totalSupply();
+        vm.prank(owner);
+        vm.expectRevert(IPolicyVault.TokenTransferMismatch.selector);
+        vault.deposit(100 * ONE);
+        // atomic: nothing moved, nothing burned
+        assertEq(fot.balanceOf(owner), ownerBefore);
+        assertEq(fot.balanceOf(address(vault)), vaultBefore);
+        assertEq(fot.totalSupply(), supplyBefore);
+    }
+
+    function test_RevertWhen_WithdrawWithFeeOnTransferToken() public {
+        FeeOnTransferToken fot = new FeeOnTransferToken();
+        _deployVault(IERC20(address(fot)), false);
+        uint256 ownerBefore = fot.balanceOf(owner);
+        uint256 vaultBefore = fot.balanceOf(address(vault));
+        vm.prank(owner);
+        vm.expectRevert(IPolicyVault.TokenTransferMismatch.selector);
+        vault.withdraw(100 * ONE);
+        assertEq(fot.balanceOf(owner), ownerBefore);
+        assertEq(fot.balanceOf(address(vault)), vaultBefore);
+    }
+
+    function testFuzz_DepositWithdrawExactDeltas(uint256 amount) public {
+        amount = bound(amount, 1, DEPOSIT);
+        uint256 ownerBefore = token.balanceOf(owner);
+        uint256 vaultBefore = token.balanceOf(address(vault));
+        vm.startPrank(owner);
+        vault.deposit(amount);
+        assertEq(ownerBefore - token.balanceOf(owner), amount);
+        assertEq(token.balanceOf(address(vault)) - vaultBefore, amount);
+        vault.withdraw(amount);
+        vm.stopPrank();
+        assertEq(token.balanceOf(owner), ownerBefore);
+        assertEq(token.balanceOf(address(vault)), vaultBefore);
+    }
+
+    function test_RevertWhen_DepositOrWithdrawTokenReturnsFalse() public {
+        ReturnFalseToken rf = new ReturnFalseToken();
+        _deployVault(IERC20(address(rf)));
+        rf.setFail(true);
+        vm.prank(owner);
+        vm.expectRevert(abi.encodeWithSelector(SafeERC20.SafeERC20FailedOperation.selector, address(rf)));
+        vault.withdraw(ONE);
+    }
+
+    // =====================================================================
+    // Phase 1.1: attestation TTL and attestor epoch
+    // =====================================================================
+
+    function test_ValidAttestationWithinMaxTtl() public {
+        _burst(claude, 25); // at tier-0 cap
+        IPolicyVault.RiskAttestation memory a = _att(claude, 1, uint48(block.timestamp + 1 hours), 1);
+        assertEq(a.validUntil - a.issuedAt, vault.MAX_ATTESTATION_TTL(), "exactly at the limit");
+        bytes memory sig = _sign(a, attestorPk);
+        assertEq(vault.effectiveTier(a, sig, claude), 1);
+        _payWithAtt(claude, SVC_B, PRICE_B, a, sig);
+        // still valid at the inclusive end of its window
+        vm.warp(a.validUntil);
+        assertEq(vault.effectiveTier(a, sig, claude), 1);
+        vm.warp(uint256(a.validUntil) + 1);
+        assertEq(vault.effectiveTier(a, sig, claude), 0);
+    }
+
+    function test_AttestationExceedingMaxTtlFallsBack() public {
+        _burst(claude, 25);
+        IPolicyVault.RiskAttestation memory a = _att(claude, 1, uint48(block.timestamp + 1 hours + 1), 1);
+        bytes memory sig = _sign(a, attestorPk);
+        assertEq(vault.effectiveTier(a, sig, claude), 0, "1h + 1s lifetime rejected");
+        _expectVelocityRevert(claude, a, sig);
+
+        // Waiting does not help: the lifetime is bound to issuedAt, not to the current time
+        vm.warp(block.timestamp + 30 minutes);
+        assertEq(vault.effectiveTier(a, sig, claude), 0);
+
+        // Future-dated issuedAt is rejected too (cannot pre-sign a window starting later)
+        IPolicyVault.RiskAttestation memory f = _att(claude, 1, uint48(block.timestamp + 1 hours), 1);
+        f.issuedAt = uint48(block.timestamp + 1);
+        assertEq(vault.effectiveTier(f, _sign(f, attestorPk), claude), 0);
+
+        // validUntil before issuedAt is rejected
+        IPolicyVault.RiskAttestation memory inv = _att(claude, 1, uint48(block.timestamp), 1);
+        inv.issuedAt = uint48(block.timestamp);
+        inv.validUntil = uint48(block.timestamp - 1);
+        assertEq(vault.effectiveTier(inv, _sign(inv, attestorPk), claude), 0);
+    }
+
+    function testFuzz_TtlAboveMaxNeverRaisesTier(uint48 lifetime, uint48 elapsed) public {
+        lifetime = uint48(bound(lifetime, 1 hours + 1, 365 days));
+        IPolicyVault.RiskAttestation memory a = _att(claude, 1, uint48(block.timestamp + lifetime), 1);
+        bytes memory sig = _sign(a, attestorPk);
+        vm.warp(block.timestamp + bound(elapsed, 0, lifetime));
+        assertEq(vault.effectiveTier(a, sig, claude), 0);
+    }
+
+    function test_AttestationFromPreviousEpochFallsBack() public {
+        _burst(claude, 25);
+        IPolicyVault.RiskAttestation memory a = _att(claude, 1, uint48(block.timestamp + 1 hours), 1);
+        bytes memory sig = _sign(a, attestorPk);
+        assertEq(vault.effectiveTier(a, sig, claude), 1);
+        uint64 epochBefore = vault.attestorEpoch();
+
+        // Owner "resets" the same attestor: epoch bumps and the outstanding attestation dies
+        vm.expectEmit(true, true, false, true, address(vault));
+        emit IPolicyVault.AttestorSet(attestor, epochBefore + 1);
+        vm.prank(owner);
+        vault.setAttestor(attestor);
+        assertEq(vault.attestorEpoch(), epochBefore + 1);
+        assertEq(vault.effectiveTier(a, sig, claude), 0);
+        _expectVelocityRevert(claude, a, sig);
+
+        // A fresh attestation for the new epoch works
+        IPolicyVault.RiskAttestation memory b = _att(claude, 1, uint48(block.timestamp + 1 hours), 1);
+        assertEq(b.attestorEpoch, epochBefore + 1);
+        _payWithAtt(claude, SVC_B, PRICE_B, b, _sign(b, attestorPk));
+    }
+
+    function test_AttestorRotationAtoBtoA() public {
+        uint256 pkB = 0xB0B;
+        address attestorB = vm.addr(pkB);
+
+        // Epoch e: A signs
+        IPolicyVault.RiskAttestation memory aOld = _att(claude, 1, uint48(block.timestamp + 1 hours), 1);
+        bytes memory aOldSig = _sign(aOld, attestorPk);
+        assertEq(vault.effectiveTier(aOld, aOldSig, claude), 1);
+
+        // e+1: rotate to B. A's signature dead; B's works; B cannot sign for an old epoch.
+        vm.prank(owner);
+        vault.setAttestor(attestorB);
+        assertEq(vault.effectiveTier(aOld, aOldSig, claude), 0, "A after rotation to B");
+        IPolicyVault.RiskAttestation memory bAtt = _att(claude, 1, uint48(block.timestamp + 1 hours), 1);
+        bytes memory bSig = _sign(bAtt, pkB);
+        assertEq(vault.effectiveTier(bAtt, bSig, claude), 1, "B in its epoch");
+        IPolicyVault.RiskAttestation memory bForOld = _att(claude, 1, uint48(block.timestamp + 1 hours), 1);
+        bForOld.attestorEpoch = aOld.attestorEpoch;
+        assertEq(vault.effectiveTier(bForOld, _sign(bForOld, pkB), claude), 0, "B backdating epoch");
+
+        // e+2: rotate back to A. A's OLD signature must stay dead; B's is dead too.
+        vm.prank(owner);
+        vault.setAttestor(attestor);
+        assertEq(vault.attestorEpoch(), aOld.attestorEpoch + 2);
+        assertEq(vault.effectiveTier(aOld, aOldSig, claude), 0, "old A signature after A->B->A");
+        assertEq(vault.effectiveTier(bAtt, bSig, claude), 0, "B after rotation back");
+        IPolicyVault.RiskAttestation memory aNew = _att(claude, 1, uint48(block.timestamp + 1 hours), 1);
+        assertEq(vault.effectiveTier(aNew, _sign(aNew, attestorPk), claude), 1, "fresh A signature");
+    }
+
+    function test_ReusingOldSignatureAfterRotationCannotPay() public {
+        _burst(claude, 25);
+        IPolicyVault.RiskAttestation memory a = _att(claude, 1, uint48(block.timestamp + 1 hours), 1);
+        bytes memory sig = _sign(a, attestorPk);
+        _payWithAtt(claude, SVC_B, PRICE_B, a, sig); // used once, legitimately (52 <= tier-1 cap 100)
+
+        vm.startPrank(owner);
+        vault.setAttestor(address(0)); // disable
+        vault.setAttestor(attestor); // re-enable same key: epoch +2
+        vm.stopPrank();
+        _expectVelocityRevert(claude, a, sig);
+
+        // Sanity: the attestation's other bindings are unchanged; only the epoch differs
+        a.attestorEpoch = vault.attestorEpoch();
+        assertEq(vault.effectiveTier(a, sig, claude), 0, "editing the epoch breaks the signature");
+    }
+
+    function test_EpochAndGenerationBindingsAreIndependent() public {
+        // Valid epoch but stale generation still falls back
+        IPolicyVault.RiskAttestation memory a = _att(claude, 1, uint48(block.timestamp + 1 hours), 1);
+        bytes memory sig = _sign(a, attestorPk);
+        vm.startPrank(owner);
+        vault.revokeSession(claude);
+        vault.createSession(claude, PER_TX, SESSION_CAP, uint48(block.timestamp + 1 days), _allow());
+        vm.stopPrank();
+        assertEq(vault.attestorEpoch(), a.attestorEpoch, "epoch unchanged by session ops");
+        assertEq(vault.effectiveTier(a, sig, claude), 0, "generation 1 attestation on generation 2");
     }
 
     // =====================================================================

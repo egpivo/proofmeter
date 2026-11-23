@@ -19,10 +19,13 @@ Immutables (bytecode, no slot): `owner` (address), `token` (IERC20), `registry` 
 | 8 | 0 | `_accLastUpdate` | uint48 | timestamp of last accumulator write |
 | 8 | 6 | `maxTier` | uint8 | highest tier an attestation may select |
 | 8 | 7 | `attestor` | address | EIP-712 signer for RiskAttestation |
-| 9 | 0 | `tierVelocityCap` | mapping(uint8 ⇒ uint256) | caps for tiers ≥ 1 |
-| 10 | 0 | `_sessions` | mapping(address ⇒ Session) | per-key session state |
-| 11 | 0 | `_allowed` | mapping(address ⇒ mapping(uint64 ⇒ mapping(bytes32 ⇒ bool))) | allowlist keyed by (key, generation, serviceId) |
-| 12 | 0 | `_usedRequestIds` | mapping(bytes32 ⇒ bool) | vault-lifetime replay protection |
+| 9 | 0 | `attestorEpoch` | uint64 | **Phase 1.1.** Bumped by every `setAttestor`; must match the signed payload |
+| 10 | 0 | `tierVelocityCap` | mapping(uint8 ⇒ uint256) | caps for tiers ≥ 1 |
+| 11 | 0 | `_sessions` | mapping(address ⇒ Session) | per-key session state |
+| 12 | 0 | `_allowed` | mapping(address ⇒ mapping(uint64 ⇒ mapping(bytes32 ⇒ bool))) | allowlist keyed by (key, generation, serviceId) |
+| 13 | 0 | `_usedRequestIds` | mapping(bytes32 ⇒ bool) | vault-lifetime replay protection |
+
+Phase 1.1 change: `attestorEpoch` was inserted at slot 9 (slot 8 has only 5 free bytes), so the mappings each moved down one slot (9–12 → 10–13). That is harmless: the contracts are not upgradeable and nothing has been deployed.
 
 `Session` struct (4 slots): `perTxCap` uint256 · `sessionCap` uint256 · `spent` uint256 · {`expiry` uint48, `generation` uint64, `revoked` bool} packed.
 

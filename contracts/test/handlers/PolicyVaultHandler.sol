@@ -174,9 +174,11 @@ contract PolicyVaultHandler is CommonBase, StdCheats, StdUtils {
         a = IPolicyVault.RiskAttestation({
             session: variant == 1 ? keys[(seed / 5) % keys.length] : key,
             tier: tier % 4,
+            issuedAt: uint48(variant == 2 ? block.timestamp - 2 hours : block.timestamp),
             validUntil: uint48(variant == 2 ? block.timestamp - 1 : block.timestamp + 1 hours),
             dataWatermark: keccak256("ds"),
-            sessionNonce: variant == 3 ? gen + 1 : gen
+            sessionNonce: variant == 3 ? gen + 1 : gen,
+            attestorEpoch: vault.attestorEpoch()
         });
         uint256 pk = variant == 4 ? attestorPk + 1 : attestorPk;
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(pk, vault.hashAttestation(a));

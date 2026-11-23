@@ -10,9 +10,11 @@ interface IPolicyVault {
     struct RiskAttestation {
         address session;
         uint8 tier;
-        uint48 validUntil;
+        uint48 issuedAt; // validUntil - issuedAt must be <= MAX_ATTESTATION_TTL (1 hour)
+        uint48 validUntil; // inclusive
         bytes32 dataWatermark;
-        uint64 sessionNonce;
+        uint64 sessionNonce; // must equal the session's current generation
+        uint64 attestorEpoch; // must equal the vault's current attestorEpoch
     }
 
     struct SessionView {
@@ -60,7 +62,7 @@ interface IPolicyVault {
     event VelocitySet(uint256 baseCap, uint256 halfLife);
     event TierVelocityCapSet(uint8 indexed tier, uint256 cap);
     event MaxTierSet(uint8 maxTier);
-    event AttestorSet(address indexed attestor);
+    event AttestorSet(address indexed attestor, uint64 indexed epoch);
     event SessionCreated(
         address indexed key,
         uint64 indexed generation,
@@ -122,6 +124,7 @@ interface IPolicyVault {
     function owner() external view returns (address);
     function ownerCap() external view returns (uint256);
     function ownerSpent() external view returns (uint256);
+    function attestorEpoch() external view returns (uint64);
     function currentAccumulator() external view returns (uint256 accUD60x18);
     function getSession(address key) external view returns (SessionView memory);
     function isServiceAllowed(address key, bytes32 serviceId) external view returns (bool);

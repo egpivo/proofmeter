@@ -24,11 +24,13 @@ contract PolicyVault is IPolicyVault, EIP712, ReentrancyGuard {
 
     // ------------------------------------------------------------- constants
     bytes32 public constant RISK_ATTESTATION_TYPEHASH = keccak256(
-        "RiskAttestation(address session,uint8 tier,uint48 validUntil,bytes32 dataWatermark,uint64 sessionNonce)"
+        "RiskAttestation(address session,uint8 tier,uint48 issuedAt,uint48 validUntil,bytes32 dataWatermark,uint64 sessionNonce,uint64 attestorEpoch)"
     );
     /// @notice Upper bound for any velocity cap (raw token units); keeps `convert(cap)` far from UD60x18 overflow.
     uint256 public constant MAX_VELOCITY_CAP = 1e36;
     uint256 public constant MAX_HALF_LIFE = 365 days;
+    /// @notice Maximum attestation lifetime (`validUntil - issuedAt`).
+    uint256 public constant MAX_ATTESTATION_TTL = 1 hours;
 
     // ------------------------------------------------------------ immutables
     address public immutable owner;
@@ -55,6 +57,7 @@ contract PolicyVault is IPolicyVault, EIP712, ReentrancyGuard {
 
     uint8 public maxTier;
     address public attestor;
+    uint64 public attestorEpoch; // incremented by every setAttestor call
     mapping(uint8 tier => uint256 cap) public tierVelocityCap; // tiers >= 1
 
     mapping(address key => Session) private _sessions;
@@ -79,16 +82,28 @@ contract PolicyVault is IPolicyVault, EIP712, ReentrancyGuard {
     }
 
     // ================================================================ funds
+    /// @notice Owner -> vault. Reverts `TokenTransferMismatch` unless both balances move by exactly `amount`.
     function deposit(uint256 amount) external onlyOwner nonReentrant {
         if (amount == 0) revert ZeroAmount();
+        uint256 ownerBefore = token.balanceOf(msg.sender);
+        uint256 vaultBefore = token.balanceOf(address(this));
         token.safeTransferFrom(msg.sender, address(this), amount);
+        _requireExactDelta(
+            ownerBefore, token.balanceOf(msg.sender), vaultBefore, token.balanceOf(address(this)), amount
+        );
         emit Deposited(msg.sender, amount);
     }
 
+    /// @notice Vault -> owner. Reverts `TokenTransferMismatch` unless both balances move by exactly `amount`.
     function withdraw(uint256 amount) external onlyOwner nonReentrant {
         if (amount == 0) revert ZeroAmount();
-        if (token.balanceOf(address(this)) < amount) revert InsufficientVaultBalance();
+        uint256 vaultBefore = token.balanceOf(address(this));
+        if (vaultBefore < amount) revert InsufficientVaultBalance();
+        uint256 ownerBefore = token.balanceOf(msg.sender);
         token.safeTransfer(msg.sender, amount);
+        _requireExactDelta(
+            vaultBefore, token.balanceOf(address(this)), ownerBefore, token.balanceOf(msg.sender), amount
+        );
         emit Withdrawn(msg.sender, amount);
     }
 
@@ -125,9 +140,13 @@ contract PolicyVault is IPolicyVault, EIP712, ReentrancyGuard {
     }
 
     /// @notice The attestor can only sign tier selections; it has no role in any fund-moving or policy function.
+    ///         Every call (including re-setting the same address) bumps `attestorEpoch`, which is part of the signed
+    ///         payload, so every attestation issued before the call is invalidated.
     function setAttestor(address attestor_) external onlyOwner {
         attestor = attestor_; // address(0) disables attestations (everything is tier 0)
-        emit AttestorSet(attestor_);
+        uint64 epoch = attestorEpoch + 1;
+        attestorEpoch = epoch;
+        emit AttestorSet(attestor_, epoch);
     }
 
     // ============================================================= sessions
@@ -311,7 +330,16 @@ contract PolicyVault is IPolicyVault, EIP712, ReentrancyGuard {
     function hashAttestation(RiskAttestation calldata a) public view returns (bytes32) {
         return _hashTypedDataV4(
             keccak256(
-                abi.encode(RISK_ATTESTATION_TYPEHASH, a.session, a.tier, a.validUntil, a.dataWatermark, a.sessionNonce)
+                abi.encode(
+                    RISK_ATTESTATION_TYPEHASH,
+                    a.session,
+                    a.tier,
+                    a.issuedAt,
+                    a.validUntil,
+                    a.dataWatermark,
+                    a.sessionNonce,
+                    a.attestorEpoch
+                )
             )
         );
     }
@@ -331,7 +359,10 @@ contract PolicyVault is IPolicyVault, EIP712, ReentrancyGuard {
         address att = attestor;
         if (att == address(0) || signature.length == 0) return (0, bytes32(0));
         if (a.session != key || a.sessionNonce != generation || generation == 0) return (0, bytes32(0));
-        if (a.validUntil < block.timestamp) return (0, bytes32(0));
+        if (a.attestorEpoch != attestorEpoch) return (0, bytes32(0));
+        // Lifetime: issuedAt <= now <= validUntil and validUntil - issuedAt <= MAX_ATTESTATION_TTL.
+        if (a.issuedAt > block.timestamp || a.validUntil < block.timestamp) return (0, bytes32(0));
+        if (a.validUntil < a.issuedAt || a.validUntil - a.issuedAt > MAX_ATTESTATION_TTL) return (0, bytes32(0));
         if (a.tier == 0 || a.tier > maxTier) return (0, bytes32(0));
         (address recovered, ECDSA.RecoverError err,) = ECDSA.tryRecover(hashAttestation(a), signature);
         if (err != ECDSA.RecoverError.NoError || recovered != att) return (0, bytes32(0));
@@ -360,6 +391,18 @@ contract PolicyVault is IPolicyVault, EIP712, ReentrancyGuard {
         UD60x18 exponent = ud(dt).div(ud(h));
         if (UD60x18.unwrap(exponent) > uEXP2_MAX_INPUT) return ud(0); // 2^-192 * acc == 0 for any acc we can store
         return acc.div(exp2(exponent));
+    }
+
+    /// @dev `from` must decrease by exactly `amount` and `to` must increase by exactly `amount`.
+    function _requireExactDelta(
+        uint256 fromBefore,
+        uint256 fromAfter,
+        uint256 toBefore,
+        uint256 toAfter,
+        uint256 amount
+    ) private pure {
+        if (fromAfter > fromBefore || fromBefore - fromAfter != amount) revert TokenTransferMismatch();
+        if (toAfter < toBefore || toAfter - toBefore != amount) revert TokenTransferMismatch();
     }
 
     function _transferExact(address payee, uint256 amount) private {

@@ -54,6 +54,11 @@ abstract contract BaseTest is Test {
     }
 
     function _deployVault(IERC20 t) internal {
+        _deployVault(t, true);
+    }
+
+    /// @param viaDeposit false funds the vault by minting to it directly (for tokens whose deposit() must revert).
+    function _deployVault(IERC20 t, bool viaDeposit) internal {
         registry = new ServiceRegistry();
         vm.startPrank(provider);
         registry.registerService(SVC_A, payee, PRICE_A);
@@ -65,7 +70,8 @@ abstract contract BaseTest is Test {
         vault = new PolicyVault(t, IServiceRegistry(address(registry)));
         MockUSD8(address(t)).mint(owner, DEPOSIT * 10);
         t.approve(address(vault), type(uint256).max);
-        vault.deposit(DEPOSIT);
+        if (viaDeposit) vault.deposit(DEPOSIT);
+        else MockUSD8(address(t)).mint(address(vault), DEPOSIT);
         vault.setOwnerCap(OWNER_CAP);
         vault.setVelocity(BASE_VELOCITY, HALF_LIFE);
         vault.setTierVelocityCap(1, TIER1_VELOCITY);
@@ -107,17 +113,23 @@ abstract contract BaseTest is Test {
         vault.pay(svc, reqId, price, 1, a, sig);
     }
 
+    /// @dev issuedAt = now (or 10 min before validUntil if already expired); epoch = vault's current epoch.
     function _att(address session, uint8 tier, uint48 validUntil, uint64 nonce)
         internal
-        pure
+        view
         returns (IPolicyVault.RiskAttestation memory a)
     {
+        uint48 issuedAt = validUntil >= block.timestamp
+            ? uint48(block.timestamp)
+            : (validUntil > 10 minutes ? validUntil - 10 minutes : 0);
         a = IPolicyVault.RiskAttestation({
             session: session,
             tier: tier,
+            issuedAt: issuedAt,
             validUntil: validUntil,
             dataWatermark: keccak256("dataset-v1"),
-            sessionNonce: nonce
+            sessionNonce: nonce,
+            attestorEpoch: vault.attestorEpoch()
         });
     }
 

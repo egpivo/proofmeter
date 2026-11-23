@@ -35,7 +35,7 @@ forge build
 forge test -vvv                       # 1000 fuzz runs, 256x64 invariants
 FOUNDRY_PROFILE=ci forge test -vvv    # 5000 fuzz runs, 512x128 invariants (used in CI)
 ```
-Deploy (not yet executed): `cp .env.example .env`, then
+Deploy (not yet executed): `cp .env.example .env` (only `OWNER_PRIVATE_KEY` and optionally `REGISTRY_ADDRESS`; chain ID 44005 and the tUSD8 address are hard-coded preflight checks), then
 `forge script script/Deploy.s.sol --rpc-url aevum --broadcast --private-key $OWNER_PRIVATE_KEY` from `contracts/`.
 
 ## Contract design summary
@@ -45,7 +45,8 @@ Deploy (not yet executed): `cp .env.example .env`, then
 See [CONTRACT_INTERFACES](docs/CONTRACT_INTERFACES.md), [STORAGE_LAYOUT](docs/STORAGE_LAYOUT.md), [TEST_MATRIX](docs/TEST_MATRIX.md).
 
 ## Status (Phase 1)
-- ✅ Contracts implemented; 60 tests (unit, fuzz, 5 invariants) passing locally
+- ✅ Contracts implemented; Phase 1.1 hardening (exact-delta deposit/withdraw, attestation TTL + epoch, deploy preflight, differential decay test, Slither review; Aderyn could not be installed — [SECURITY_REVIEW](docs/SECURITY_REVIEW.md))
+- ✅ Tests passing locally (counts in docs/TEST_MATRIX.md); GitHub Actions has not run yet (account billing)
 - ✅ Aevum RPC / tUSD8 / EVM-level checks — [AEVUM_VERIFICATION](docs/AEVUM_VERIFICATION.md)
 - ⏳ Not deployed; not externally audited
 - ⏳ TypeScript components not started (by design)
@@ -55,7 +56,8 @@ See [CONTRACT_INTERFACES](docs/CONTRACT_INTERFACES.md), [STORAGE_LAYOUT](docs/ST
 - A Receipt proves payment and authorization, not correct API data delivery. `dataWatermark` is a reference, not a truth proof.
 - Failed transactions emit nothing; failed-request telemetry must be collected off-chain.
 - Attestations are reusable until `validUntil` (they select a tier, not authorize a payment).
-- Accumulator decay rounds down (≤ 1e-18 raw unit per evaluation).
+- Accumulator decay matches an exact mpmath reference to ≤ 1e-18 relative error. Any error goes toward a slightly higher accumulator, which is conservative.
+- An attestation is a ≤ 1 h session-level certificate that can be reused within its window. Rotating or re-setting the attestor (`attestorEpoch`) revokes all outstanding attestations.
 - Velocity caps are bounded at 1e36 raw units; half-life at 365 days.
 
 ## Roadmap

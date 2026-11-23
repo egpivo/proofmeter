@@ -34,13 +34,16 @@ acc(t) = acc(t_prev) · 2^(-(t - t_prev)/halfLife) + amount
 - Stored as PRBMath `UD60x18` where 1.0 == 1 raw token unit (so 1 tUSD8 = `1e6 · 1e18`). 6-decimal amounts are converted with `convert(amount)`; caps likewise.
 - Decay is computed lazily in views (`currentAccumulator()`) — it falls with time without any transaction.
 - Implementation: `acc.div(exp2(dt/halfLife))`; if the exponent exceeds PRBMath's `exp2` input bound (192), the accumulator is treated as 0.
+- Numerical accuracy is checked against an independent mpmath reference (80 digits): 90 vectors, maximum relative error ≤ 1e-18, and the on-chain value was never below the exact value (it errs toward a slightly *higher* accumulator, the conservative direction). See `contracts/test/DecayDifferential.t.sol`.
 - `setVelocity` checkpoints the accumulator under the old half-life before switching.
 - A payment reverts with `VelocityCapExceeded` if `decayed + amount > cap(appliedTier)`.
 
 ## 3. Payment layer
 `pay()` performs checks 1–13 in specification order, commits effects (request id, session/owner counters, accumulator), then performs the single token transfer guarded by `nonReentrant` and **exact balance-delta verification** (vault debit == payee credit == amount), then emits `Receipt`.
 
-The `RiskAttestation` only selects a tier. Invalid, missing, forged, expired, wrong-session, stale-generation or above-`maxTier` attestations silently fall back to tier 0 (`ECDSA.tryRecover`, never reverting). The attestor holds no role in any fund-moving or policy function.
+The `RiskAttestation` only selects a tier. It is a short-lived (≤ 1 h, measured from `issuedAt`) session-level certificate bound to the session key, the session generation and the vault's `attestorEpoch`. Any attestation that is invalid, missing, forged, expired, too long-lived, for the wrong session, from an old generation, from an old epoch, or above `maxTier` silently falls back to tier 0 (`ECDSA.tryRecover`, never reverting). Every `setAttestor` call bumps the epoch, so rotating keys or re-setting the same key revokes every outstanding attestation, including the A → B → A case. The attestor holds no role in any fund-moving or policy function.
+
+`deposit`, `withdraw` and `pay` all verify that both sides of the transfer move by exactly the requested amount.
 
 ## 4. Evidence layer
 `Receipt(owner, session, serviceId, requestId, payee, amount, serviceVersion, appliedTier, dataWatermark, sessionGeneration, timestamp)` is the authoritative record of a successful payment. Combined with the registry's `ServiceRegistered/ServiceUpdated` events, a verifier can reconstruct exactly which price/payee version was paid under which policy tier.

@@ -61,9 +61,11 @@ interface IPayLike {
     struct RiskAttestation {
         address session;
         uint8 tier;
+        uint48 issuedAt;
         uint48 validUntil;
         bytes32 dataWatermark;
         uint64 sessionNonce;
+        uint64 attestorEpoch;
     }
 
     function pay(bytes32, bytes32, uint256, uint32, RiskAttestation calldata, bytes calldata) external;

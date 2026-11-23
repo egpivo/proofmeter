@@ -1,6 +1,6 @@
 # EIP-712 RiskAttestation — Owner Review (2026-11-23)
 
-Status: **AWAITING OWNER SIGN-OFF.** The schema is frozen for deployment; this memo does not change it.
+Status: **APPROVED — EIP-712 design frozen for Aevum deployment** (Owner sign-off 2026-11-23; see record below). This memo does not change the schema.
 
 ## Schema
 
@@ -52,10 +52,21 @@ Domain: `name = "ProofMeter PolicyVault"`, `version = "1"`, `chainId = 44005`, `
 
 ## Owner sign-off checklist
 
-- [ ] Type string and field order above are final for the Aevum deployment
-- [ ] Domain name `ProofMeter PolicyVault`, version `1` accepted
-- [ ] 1-hour maximum attestation lifetime accepted
-- [ ] Reuse within the ≤ 1 h window (same session) accepted as intended behaviour
-- [ ] `setAttestor` revoking all outstanding attestations (epoch bump) accepted
-- [ ] Tier-0 fallback on any invalid attestation, never a revert, accepted
-- [ ] The future Risk Attestor service will sign exactly this payload (no schema change after deployment; changing it would require a new vault)
+- [x] Type string and all seven fields, in their existing order, are final for the Aevum deployment
+- [x] Domain name `ProofMeter PolicyVault`, version `1` accepted
+- [x] 1-hour maximum attestation lifetime accepted
+- [x] Reuse within the same session's ≤ 1 h window accepted as intended behaviour
+- [x] Every `setAttestor` call increments `attestorEpoch` and invalidates all outstanding attestations (accepted)
+- [x] Invalid or expired attestations fall back to tier 0 without reverting the payment (accepted)
+- [x] Future Risk Attestor implementations sign exactly this payload; any schema change requires a new PolicyVault deployment
+- [x] **Operational rule:** production attestor keys never sign on local forks, devnets, CI or test environments; separate throwaway keys are used there. If a production key signs on a fork, the attestor is rotated via `setAttestor` to invalidate outstanding signatures
+
+## Owner sign-off record
+
+| Field | Value |
+|---|---|
+| Date | 2026-11-23 |
+| Decision | **APPROVED**: all eight checklist items above |
+| Effect | EIP-712 `RiskAttestation` schema, domain and attestation rules are frozen for the Aevum deployment |
+| Repository state reviewed | PR #11 at `8a5dc49` (contracts unchanged since `65f0b79`) |
+| Scope limit | Covers only the EIP-712 design and the attestor signing policy. It does **not** authorize merging PR #11, wallet creation or funding, agent access to private keys, transaction signing or broadcasting, contract deployment, or any mainnet interaction. Each of those needs a separate, explicit owner approval |

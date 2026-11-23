@@ -34,7 +34,7 @@ acc(t) = acc(t_prev) · 2^(-(t - t_prev)/halfLife) + amount
 - Stored as PRBMath `UD60x18` where 1.0 == 1 raw token unit (so 1 tUSD8 = `1e6 · 1e18`). 6-decimal amounts are converted with `convert(amount)`; caps likewise.
 - Decay is computed lazily in views (`currentAccumulator()`) — it falls with time without any transaction.
 - Implementation: `acc.div(exp2(dt/halfLife))`; if the exponent exceeds PRBMath's `exp2` input bound (192), the accumulator is treated as 0.
-- Numerical accuracy is checked against an independent mpmath reference (80 digits): 90 vectors, maximum relative error ≤ 1e-18, and the on-chain value was never below the exact value (it errs toward a slightly *higher* accumulator, the conservative direction). See `contracts/test/DecayDifferential.t.sol`.
+- Numerical accuracy is checked against an independent mpmath reference (80 digits): 90 vectors, measured maximum relative error ≈ 1.0002e-18 (asserted tolerance 1e-17; see SECURITY_REVIEW.md §3 for units), and the on-chain value was never below the exact value (it errs toward a slightly *higher* accumulator, the conservative direction). See `contracts/test/DecayDifferential.t.sol`.
 - `setVelocity` checkpoints the accumulator under the old half-life before switching.
 - A payment reverts with `VelocityCapExceeded` if `decayed + amount > cap(appliedTier)`.
 

@@ -36,15 +36,31 @@ Design note on TTL: with only `validUntil`, "lifetime ≤ 1 h" can only be check
 
 No findings were suppressed. No inline `slither-disable` comments were added.
 
-### Aderyn — NOT EXECUTED
-Aderyn could not be installed on this machine (macOS arm64, rustc 1.92.0):
-1. `npm install -g @cyfrin/aderyn` → `npm error 404`
-2. `cargo install aderyn --locked` → `could not find aderyn in registry crates-io`
-3. `brew install cyfrin/tap/aderyn` → failed (no binary installed)
-4. GitHub releases `aderyn-v0.6.3` … `v0.6.8` → no `aarch64-apple-darwin` binary attached (checksums only)
-5. `cargo install --git https://github.com/Cyfrin/aderyn --tag aderyn-v0.6.8 [--locked]` → `could not compile aderyn_driver`
+### Aderyn — EXECUTED (Linux, 2026-11-23)
 
-**No Aderyn results exist; none are claimed.** Follow-up: run Aderyn in a Linux container or CI job (tracked in issue #3).
+**Tool status:** Cyfrin has **retired** Aderyn. Its README says: "Aderyn is retired and no longer maintained. There are no supported installation or upgrade paths." Binaries were withdrawn from GitHub releases, and the shell installer only prints a retirement notice. This result therefore comes from an **unmaintained** tool, built from the retained `aderyn-v0.6.8` source tag.
+
+| Item | Value |
+|---|---|
+| Version | `aderyn 0.6.8` (git tag `aderyn-v0.6.8`, commit `a2884204`) |
+| Environment | Docker container `rust:1.92-bookworm`: Debian GNU/Linux 12, kernel `6.5.11-linuxkit`, `aarch64` (Docker Desktop 24.0.7 on the macOS host); repo mounted read-only and copied inside |
+| Toolchain | `rustc 1.92.0-nightly (844264add 2025-10-14)`. Nightly is required: v0.6.8 uses `#![feature(result_option_map_or_default)]` (fails on stable with E0554), and its `svm-rs` dependency needs `file_lock` (fails on nightly-2025-06-01 with E0658) |
+| Install | `rustup toolchain install nightly-2025-10-15 --profile minimal` then `cargo +nightly-2025-10-15 install --git https://github.com/Cyfrin/aderyn --tag aderyn-v0.6.8 --locked aderyn` |
+| Command | `cd contracts && aderyn . --output aderyn-report.md` (and `.json`) |
+| Scope | Auto-detected Foundry project; 4 files ingested (`src/PolicyVault.sol`, `src/ServiceRegistry.sol`, `src/interfaces/IPolicyVault.sol`, `src/interfaces/IServiceRegistry.sol`); solc 0.8.24; EVM shanghai |
+| Result | exit 0, 88 detectors. **High: 0 · Low: 5 detectors (13 instances)** |
+
+Project Solidity dependencies were not modified. The earlier macOS attempts (npm 404, crates.io, Homebrew, release binaries, stable-toolchain source build) all failed because of the retirement and the nightly requirement above.
+
+| # | Detector | Instances (file:line) | Classification | Justification |
+|---|---|---|---|---|
+| A-1 | centralization-risk | `PolicyVault.sol` L86 `deposit`, L98 `withdraw`, L112 `setOwnerCap`, L120 `setVelocity`, L130 `setTierVelocityCap`, L137 `setMaxTier`, L145 `setAttestor`, L159 `createSession`, L184 `revokeSession` | Accepted design limitation | The product is an Owner-controlled vault by specification, with one vault per Owner. `owner` is immutable (no transfer or renounce path), and the Owner can only affect their own funds and sessions. Losing the Owner key means losing control of that vault; documented as an operational risk |
+| A-2 | costly-loop | L177 (allowlist `SSTORE` loop in `createSession`) | Accepted design limitation | The array is supplied by the Owner, and only the Owner pays the gas. A very large array can only make the Owner's own transaction fail; no other party can be blocked. Not a cross-user DoS |
+| A-3 | non-reentrant-not-first | L86 `deposit`, L98 `withdraw` (`onlyOwner nonReentrant`) | False positive | `onlyOwner` only compares `msg.sender` with an immutable and makes no external calls, so running it before the guard cannot open a reentrancy window. `test_ReentrancyIsBlocked` confirms `pay` is guarded; `deposit`/`withdraw` use the same guard |
+| A-4 | require-revert-in-loop | L177–178 (`revert InvalidSessionConfig()` on a zero service id) | False positive | The revert inside the loop is intended all-or-nothing input validation for an Owner-only call; a partially written allowlist would be worse. Covered by `test_RevertWhen_InvalidSessionCreation` |
+| A-5 | state-no-address-check | L146 `attestor = attestor_` | Accepted design limitation | `address(0)` is the documented way to disable attestations (everything falls back to tier 0). Same as Slither S-3 |
+
+No high or critical findings. Nothing was suppressed or changed in response.
 
 ## 3. Numerical validation of decay
 
@@ -54,23 +70,32 @@ Aderyn could not be installed on this machine (macOS arm64, rustc 1.92.0):
   - Timings: zero elapsed; 1 s; ¼, ⅓ and ½ half-life; 1, 1.7, 2, 3, 10 and 64 half-lives; just below and at the `exp2` bound (192); 1-year idle; minimum half-life (1 s); maximum half-life (365 days); and an odd half-life ratio.
 - Test: `contracts/test/DecayDifferential.t.sol`. It runs through the real external path (one payment sets the accumulator to exactly `A·1e18`, then `vm.warp`, then `currentAccumulator()`).
 
-Measured on 2026-11-23 (`forge test --mc DecayDifferential -vv`):
+**Units.** `PolicyVault` stores the accumulator as PRBMath UD60x18 of *raw ERC-20 units*: an accumulator of `X` raw units is stored as `X · 1e18`. tUSD8 has 6 decimals, so 1 tUSD8 = `1e6` raw units = `1e24` UD60x18 units. Absolute errors below are given in both representations. Relative error has no unit.
+
+Measured on 2026-11-23 (`forge test --match-contract DecayDifferentialTest -vv`). Diagnostics use a **1e36 relative-error scale** (1 = 1e-36), rounded down. An earlier 1e18 scale was too coarse; it logged `1` and led to an incorrect "≤ 1e-18" claim. Both maxima below were recomputed independently with mpmath (80 digits) and match.
 
 | Metric | Value |
 |---|---|
-| Max relative error | ≤ 1e-18 (logged `1` at 1e18 scale) |
-| Max absolute error | 9.77e35 UD60x18 units, at A = 1e36 (i.e. ≈ 1e-18 relative; < 1 raw token unit) |
-| On-chain above reference | 29 / 90 |
-| On-chain below reference | **0 / 90** |
+| Vectors | 90 (exact 61 · above reference 29 · **below reference 0**) |
+| Max relative error | **1.000192559 × 10⁻¹⁸** (logged `1000192559420674484` at 1e36 scale), at vector 1: A = 1 raw unit, halfLife = 1 h, dt = 1 s. Reference = 999,807,477,651,317,445 UD60x18 units; on-chain is exactly **1 UD60x18 unit** higher, so this is floor quantization at the smallest representable step (1e-18 raw unit), not an approximation error in `exp2` |
+| Max absolute error | **9.76879598 × 10³⁵ UD60x18 units = 9.76879598 × 10¹⁷ raw token units** (≈ 9.77 × 10¹¹ tUSD8), at vector 73: A = 1e36 raw units (`MAX_VELOCITY_CAP`), dt = 1 s. Relative error there is **9.770677 × 10⁻¹⁹** |
 | Zero elapsed | exact |
 | One / two half-lives | exact (`exp2` of an integer is exact) |
-| ≥ 192 half-lives | exactly 0 (reference also floors to 0) |
+| ≥ 192 half-lives | exactly 0 (the reference also floors to 0) |
 
-**Tolerance asserted:** `|onchain − ref| ≤ ref · 1e-17 + 1` (ten times the observed maximum) and `onchain + 1 ≥ ref`.
+Correction to the Phase 1.1 report: it stated the absolute error was "< 1 raw token unit". That was wrong. 9.77e35 UD60x18 units is 9.77e17 raw units. It is small *relative to* the 1e36-unit accumulator (≈ 1e-18), but not small in absolute terms. In practice, accumulators are bounded by real token balances; tUSD8's total supply on Aevum is ~3.2e12 raw units. At that scale a 1e-18 relative error is far below one raw unit.
 
-**Rounding behavior:** errors only go one way. The on-chain accumulator is never lower than the exact value: PRBMath's `exp2` result is rounded down, so dividing by it gives a slightly larger quotient. The vault therefore never under-reports recent spending, which is the conservative direction for a velocity cap. This corrects the Phase 1 README, which said decay "rounds down / favors the spender".
+**Tolerance asserted (unchanged):** `|onchain − ref| ≤ ref · 1e-17 + 1` UD60x18 unit, and `onchain + 1 ≥ ref`. The tolerance is what the test *guarantees*. The measured maximum (≈ 1.0002e-18) is ~10× tighter, but it is an observation over these 90 vectors, not a proven bound for all inputs.
 
-## 4. Remaining known limitations (unchanged)
+**Rounding behavior:** across all 90 vectors the on-chain accumulator is never below the exact floor reference. Dividing by PRBMath's `exp2` result (itself rounded down) yields a quotient at or slightly above the true value, so the vault doesn't under-report recent spending, which is the conservative direction for a velocity cap. This one-sidedness is measured, not proven. The test enforces it with 1 unit of slack.
+
+**Remaining uncertainty:** the vectors sample 5 amounts × 18 timings. Input combinations outside these samples are covered only by the asserted tolerance.
+
+## 4. Invariant harness flake (found during closeout)
+
+See `TEST_MATRIX.md` → "Known harness flake". The non-vacuity guard fails in about half of fresh-seed default-profile runs because of a legitimate `OwnerCapExceeded` sequence. The CI profile passed 5/5 and no safety invariant ever failed. This is unresolved and needs a scoped test-harness fix (it is not a contract defect).
+
+## 5. Remaining known limitations (unchanged)
 - tUSD8 on Aevum is an upgradeable proxy. Non-standard behaviour makes transfers revert rather than mis-account.
 - A Receipt proves payment and authorization, not data correctness.
 - Failed transactions emit no events.

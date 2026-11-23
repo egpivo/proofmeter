@@ -32,8 +32,8 @@ Requires Foundry ≥ 1.5.0.
 git clone --recurse-submodules https://github.com/egpivo/proofmeter && cd proofmeter/contracts
 forge fmt --check
 forge build
-forge test -vvv                       # 1000 fuzz runs, 256x64 invariants
-FOUNDRY_PROFILE=ci forge test -vvv    # 5000 fuzz runs, 512x128 invariants (used in CI)
+forge test -vvv                       # fuzz: 1000 runs; invariants: 256 runs x depth 64 = 16,384 handler calls each
+FOUNDRY_PROFILE=ci forge test -vvv    # fuzz: 5000 runs; invariants: 512 runs x depth 128 = 65,536 handler calls each (CI)
 ```
 Deploy (not yet executed): `cp .env.example .env` (only `OWNER_PRIVATE_KEY` and optionally `REGISTRY_ADDRESS`; chain ID 44005 and the tUSD8 address are hard-coded preflight checks), then
 `forge script script/Deploy.s.sol --rpc-url aevum --broadcast --private-key $OWNER_PRIVATE_KEY` from `contracts/`.
@@ -45,7 +45,7 @@ Deploy (not yet executed): `cp .env.example .env` (only `OWNER_PRIVATE_KEY` and 
 See [CONTRACT_INTERFACES](docs/CONTRACT_INTERFACES.md), [STORAGE_LAYOUT](docs/STORAGE_LAYOUT.md), [TEST_MATRIX](docs/TEST_MATRIX.md).
 
 ## Status (Phase 1)
-- ✅ Contracts implemented; Phase 1.1 hardening (exact-delta deposit/withdraw, attestation TTL + epoch, deploy preflight, differential decay test, Slither review; Aderyn could not be installed — [SECURITY_REVIEW](docs/SECURITY_REVIEW.md))
+- ✅ Contracts implemented; Phase 1.1 hardening (exact-delta deposit/withdraw, attestation TTL + epoch, deploy preflight, differential decay test, Slither 0.11.3 and Aderyn 0.6.8 (Linux; tool is retired upstream) reviews: 0 high findings — [SECURITY_REVIEW](docs/SECURITY_REVIEW.md))
 - ✅ Tests passing locally (counts in docs/TEST_MATRIX.md); GitHub Actions has not run yet (account billing)
 - ✅ Aevum RPC / tUSD8 / EVM-level checks — [AEVUM_VERIFICATION](docs/AEVUM_VERIFICATION.md)
 - ⏳ Not deployed; not externally audited
@@ -56,7 +56,7 @@ See [CONTRACT_INTERFACES](docs/CONTRACT_INTERFACES.md), [STORAGE_LAYOUT](docs/ST
 - A Receipt proves payment and authorization, not correct API data delivery. `dataWatermark` is a reference, not a truth proof.
 - Failed transactions emit nothing; failed-request telemetry must be collected off-chain.
 - Attestations are reusable until `validUntil` (they select a tier, not authorize a payment).
-- Accumulator decay matches an exact mpmath reference to ≤ 1e-18 relative error. Any error goes toward a slightly higher accumulator, which is conservative.
+- Accumulator decay matches an exact mpmath reference: measured max relative error ≈ 1.0002e-18 over 90 vectors (asserted tolerance 1e-17). Every observed error went toward a slightly higher accumulator, which is conservative.
 - An attestation is a ≤ 1 h session-level certificate that can be reused within its window. Rotating or re-setting the attestor (`attestorEpoch`) revokes all outstanding attestations.
 - Velocity caps are bounded at 1e36 raw units; half-life at 365 days.
 

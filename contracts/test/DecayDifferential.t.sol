@@ -51,21 +51,30 @@ contract DecayDifferentialTest is Test {
         return vault.currentAccumulator();
     }
 
+    /// @dev Diagnostics use a 1e36 relative-error scale (1 = 1e-36). Overflow-safe: diff <= ~1e36 (UD60x18 of a
+    ///      1e36 cap is 1e54, and errors are ~1e-18 of that), so diff * 1e36 <= ~1e72 < 2^256. Assertions and
+    ///      tolerances are unchanged from Phase 1.1.
+    uint256 internal constant REL_SCALE = 1e36;
+
     function test_DecayMatchesHighPrecisionReference() public {
-        uint256 maxRelErr; // scaled 1e18
-        uint256 maxAbsErr;
+        uint256 maxRelErr; // scaled REL_SCALE (1 = 1e-36), rounded down
+        uint256 maxRelIdx;
+        uint256 maxAbsErr; // UD60x18 units (raw token units * 1e18)
+        uint256 maxAbsIdx;
         uint256 above;
         uint256 below;
+        uint256 exact;
         for (uint256 i; i < DecayVectors.COUNT; ++i) {
             DecayVector memory v = DecayVectors.get(i);
             uint256 onchain = _accumulatorAfter(v.amount, v.halfLife, v.dt);
             uint256 diff = onchain > v.expected ? onchain - v.expected : v.expected - onchain;
             if (onchain > v.expected) above++;
-            if (onchain < v.expected) below++;
-            if (diff > maxAbsErr) maxAbsErr = diff;
+            else if (onchain < v.expected) below++;
+            else exact++;
+            if (diff > maxAbsErr) (maxAbsErr, maxAbsIdx) = (diff, i);
             if (v.expected != 0) {
-                uint256 rel = diff * 1e18 / v.expected;
-                if (rel > maxRelErr) maxRelErr = rel;
+                uint256 rel = diff * REL_SCALE / v.expected;
+                if (rel > maxRelErr) (maxRelErr, maxRelIdx) = (rel, i);
             }
             assertLe(diff, v.expected * REL_TOL / 1e18 + ABS_TOL, v.label);
             // Conservative direction: the on-chain accumulator never under-reports recent spending.
@@ -73,10 +82,13 @@ contract DecayDifferentialTest is Test {
             if (v.dt == 0) assertEq(onchain, v.expected, "zero elapsed is exact");
         }
         console2.log("vectors", DecayVectors.COUNT);
-        console2.log("max relative error (1e18 = 100%)", maxRelErr);
+        console2.log("exact / above / below", exact, above, below);
+        console2.log("max relative error (scale 1e36, i.e. 1 = 1e-36)", maxRelErr);
+        console2.log("  at vector", maxRelIdx, DecayVectors.get(maxRelIdx).label);
         console2.log("max absolute error (UD60x18 units)", maxAbsErr);
-        console2.log("on-chain above reference", above);
-        console2.log("on-chain below reference", below);
+        console2.log("max absolute error (raw token units, floor)", maxAbsErr / 1e18);
+        console2.log("  at vector", maxAbsIdx, DecayVectors.get(maxAbsIdx).label);
+        console2.log("  amount (raw units)", DecayVectors.get(maxAbsIdx).amount);
     }
 
     function test_DecayExactlyHalvesAtOneHalfLife() public {

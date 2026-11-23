@@ -2,13 +2,17 @@
 
 Files: `contracts/test/PolicyVault.t.sol` (PV), `PolicyVaultInvariant.t.sol` (INV, handler in `test/handlers/PolicyVaultHandler.sol`), `ServiceRegistry.t.sol` (SR), `DeployPreflight.t.sol` (DP), `DecayDifferential.t.sol` (DD).
 
-Total: **84 tests**, all passing locally on 2026-11-23 (`forge test` and `FOUNDRY_PROFILE=ci forge test`).
+Total: **84 tests**.
+
+**Known harness flake (found 2026-11-23, unresolved):** with fresh random seeds, the default profile failed **5 of 10** runs of `PolicyVaultInvariantTest`; the CI profile passed **5 of 5**. Every failure across 12 classified runs is the non-vacuity guard in `afterInvariant` (`no successful payments in run: 0 <= 0`). Foundry attributes it to whichever invariant is running, so it shows up e.g. as `invariant_sessionSpentNeverExceedsSessionCap`. **No safety invariant has failed.**
+
+The shrunk counterexample: the handler's `setOwnerCap` leaves 4 tUSD8 of headroom, `updatePrice` raises prices to 7–9.76 tUSD8, and all three honest payments are correctly rejected with `OwnerCapExceeded`. The guard's assumption ("≥ 3 honest attempts ⇒ ≥ 1 success") is too strong. The vault is behaving correctly. Earlier "all passing" reports for the default profile reflected lucky seeds. Fixing the guard or handler bounds is a test-harness change and is tracked as a blocker in issue #3.
 
 ## Mandatory
 
 | # | Requirement | Test | Status (2026-11-22) |
 |---|---|---|---|
-| 1 | Total spending ≤ ownerCap | INV `invariant_ownerSpentNeverExceedsOwnerCap` (also ownerSpent == Σ successful payments) | PASS 256×64 / CI 512×128 |
+| 1 | Total spending ≤ ownerCap | INV `invariant_ownerSpentNeverExceedsOwnerCap` (also ownerSpent == Σ successful payments) | PASS (see invariant configuration below) |
 | 2 | Every session ≤ sessionCap | INV `invariant_sessionSpentNeverExceedsSessionCap` (also spent == Σ that generation's payments) | PASS |
 | 3 | Expired/revoked cannot pay | PV `test_RevertWhen_SessionExpiredOrRevoked`; INV `invariant_noDuplicateOrUnauthorizedPayment` | PASS |
 | 4 | Duplicate requestId rejected | PV `test_RevertWhen_RequestIdReused` (same session, other session, after recreation); INV | PASS |
@@ -60,7 +64,18 @@ Total: **84 tests**, all passing locally on 2026-11-23 (`forge test` and `FOUNDR
 | Deploy: token code / decimals | DP `test_RevertWhen_TokenHasNoCode`, `test_RevertWhen_TokenDecimalsWrong`, `test_RevertWhen_TokenDecimalsUnreadable` |
 | Deploy: existing registry must have code | DP `test_RevertWhen_RegistryHasNoCode`, `test_PassesWithExistingRegistry` |
 | Deploy: env cannot override chain/token | DP `test_EnvCannotOverrideChainOrToken`, `test_ConstantsAreFixed` |
-| Decay vs independent high-precision reference | DD `test_DecayMatchesHighPrecisionReference` (90 vectors), `test_DecayExactlyHalvesAtOneHalfLife`, `test_DecayFullyDrainsAtExp2Bound` |
+| Decay vs independent high-precision reference (tolerance 1e-17 rel + 1 UD60x18 unit; measured max ≈ 1.0002e-18; never below reference) | DD `test_DecayMatchesHighPrecisionReference` (90 vectors), `test_DecayExactlyHalvesAtOneHalfLife`, `test_DecayFullyDrainsAtExp2Bound` |
+
+## Invariant configuration
+
+From `contracts/foundry.toml`. `runs` = independent campaigns (fresh `setUp` state each); `depth` = handler calls per campaign.
+
+| Profile | runs | depth | Handler calls per invariant | Invariants |
+|---|---|---|---|---|
+| default | 256 | 64 | 16,384 | 5 |
+| ci | 512 | 128 | 65,536 | 5 |
+
+The five invariants (in `PolicyVaultInvariant.t.sol`) are `invariant_ownerSpentNeverExceedsOwnerCap`, `invariant_sessionSpentNeverExceedsSessionCap`, `invariant_tokenConservation`, `invariant_noDuplicateOrUnauthorizedPayment` and `invariant_accumulatorWithinHighestReachableCap`. Foundry reports each one separately, e.g. `(runs: 512, calls: 65536, reverts: 0)`.
 
 ## Invariant harness notes
 - Handler actions: `payHonest`, `payAdversarial` (wrong price/version, replayed ids, forged/expired/foreign/stale-generation/wrong-signer attestations), `revoke`, `recreate`, `setOwnerCap`, `setMaxTier`, `deposit`, `withdraw`, `updatePrice`, `warp`.

@@ -1,0 +1,2570 @@
+{
+  "manifestVersion": "proofmeter.manifest/v1",
+  "interfaces": [
+    {
+      "id": "proofmeter.vault-events",
+      "version": "1.0",
+      "kind": "evm-events",
+      "definition": [
+        {
+          "file": "packages/shared/src/abi.generated.ts",
+          "symbol": "export const policyVaultAbi",
+          "role": "implementation"
+        },
+        {
+          "file": "contracts/src/PolicyVault.sol",
+          "symbol": "emit Receipt(",
+          "role": "implementation"
+        }
+      ]
+    },
+    {
+      "id": "proofmeter.vault-calls",
+      "version": "1.0",
+      "kind": "evm-calls",
+      "definition": [
+        {
+          "file": "packages/shared/src/abi.generated.ts",
+          "symbol": "export const policyVaultAbi",
+          "role": "implementation"
+        },
+        {
+          "file": "contracts/src/PolicyVault.sol",
+          "symbol": "function pay(",
+          "role": "implementation"
+        }
+      ]
+    },
+    {
+      "id": "proofmeter.registry",
+      "version": "1.0",
+      "kind": "evm-calls",
+      "definition": [
+        {
+          "file": "packages/shared/src/abi.generated.ts",
+          "symbol": "export const serviceRegistryAbi",
+          "role": "implementation"
+        },
+        {
+          "file": "contracts/src/ServiceRegistry.sol",
+          "symbol": "function getService(bytes32 serviceId)",
+          "role": "implementation"
+        }
+      ]
+    },
+    {
+      "id": "erc20.transfer",
+      "version": "1.0",
+      "kind": "evm-events",
+      "definition": [
+        {
+          "file": "packages/shared/src/verify.ts",
+          "symbol": "erc20Abi",
+          "role": "implementation"
+        }
+      ]
+    },
+    {
+      "id": "proofmeter.payment-required",
+      "version": "1.0",
+      "kind": "json-http",
+      "wireId": "proofmeter-policyvault-v1",
+      "definition": [
+        {
+          "file": "packages/shared/src/payment.ts",
+          "symbol": "export const PaymentRequirementSchema",
+          "role": "implementation"
+        }
+      ],
+      "fields": {
+        "scheme": {
+          "type": "string",
+          "optional": false,
+          "semantic": "quote.scheme",
+          "meaning": 1,
+          "unit": "literal",
+          "constraints": {
+            "enum": ["proofmeter-policyvault-v1"]
+          }
+        },
+        "resource": {
+          "type": "string",
+          "optional": false,
+          "semantic": "quote.resource",
+          "meaning": 1,
+          "unit": "url_path"
+        },
+        "chainId": {
+          "type": "int",
+          "optional": false,
+          "semantic": "network.chain_id",
+          "meaning": 1,
+          "unit": "eip155_chain_id",
+          "constraints": {
+            "min": 1
+          }
+        },
+        "token.address": {
+          "type": "address",
+          "optional": false,
+          "semantic": "deployment.token",
+          "meaning": 1,
+          "unit": "evm_address"
+        },
+        "token.decimals": {
+          "type": "int",
+          "optional": false,
+          "semantic": "token.decimals",
+          "meaning": 1,
+          "unit": "decimals",
+          "constraints": {
+            "min": 0,
+            "max": 36
+          }
+        },
+        "vault": {
+          "type": "address",
+          "optional": false,
+          "semantic": "deployment.vault",
+          "meaning": 1,
+          "unit": "evm_address"
+        },
+        "serviceId": {
+          "type": "bytes32",
+          "optional": false,
+          "semantic": "quote.service_id",
+          "meaning": 1,
+          "unit": "bytes32_hex"
+        },
+        "serviceVersion": {
+          "type": "int",
+          "optional": false,
+          "semantic": "quote.service_version",
+          "meaning": 1,
+          "unit": "version_number",
+          "constraints": {
+            "min": 1
+          }
+        },
+        "amountRaw": {
+          "type": "uint-string",
+          "optional": false,
+          "semantic": "quote.price",
+          "meaning": 1,
+          "unit": "token_base_units(decimal_string)"
+        },
+        "payee": {
+          "type": "address",
+          "optional": false,
+          "semantic": "quote.payee",
+          "meaning": 1,
+          "unit": "evm_address"
+        },
+        "requestId": {
+          "type": "bytes32",
+          "optional": false,
+          "semantic": "quote.request_id",
+          "meaning": 1,
+          "unit": "bytes32_hex"
+        },
+        "method.contract": {
+          "type": "address",
+          "optional": false,
+          "semantic": "quote.pay_contract",
+          "meaning": 1,
+          "unit": "evm_address"
+        },
+        "method.function": {
+          "type": "string",
+          "optional": false,
+          "semantic": "quote.pay_function",
+          "meaning": 1,
+          "unit": "abi_signature"
+        },
+        "method.args.serviceId": {
+          "type": "bytes32",
+          "optional": false,
+          "semantic": "quote.args.service_id",
+          "meaning": 1,
+          "unit": "bytes32_hex"
+        },
+        "method.args.requestId": {
+          "type": "bytes32",
+          "optional": false,
+          "semantic": "quote.args.request_id",
+          "meaning": 1,
+          "unit": "bytes32_hex"
+        },
+        "method.args.expectedPrice": {
+          "type": "uint-string",
+          "optional": false,
+          "semantic": "quote.args.expected_price",
+          "meaning": 1,
+          "unit": "token_base_units(decimal_string)"
+        },
+        "method.args.expectedServiceVersion": {
+          "type": "int",
+          "optional": false,
+          "semantic": "quote.args.expected_service_version",
+          "meaning": 1,
+          "unit": "version_number",
+          "constraints": {
+            "min": 1
+          }
+        },
+        "issuedAt": {
+          "type": "string",
+          "optional": false,
+          "semantic": "quote.issued_at",
+          "meaning": 1,
+          "unit": "iso8601"
+        }
+      }
+    },
+    {
+      "id": "proofmeter.audit",
+      "version": "1.0",
+      "kind": "json-http",
+      "wireId": "proofmeter.audit/v1",
+      "definition": [
+        {
+          "file": "packages/shared/src/audit.ts",
+          "symbol": "export const AuditRecordSchema",
+          "role": "implementation"
+        }
+      ],
+      "fields": {
+        "schemaVersion": {
+          "type": "string",
+          "optional": false,
+          "semantic": "audit.schema_id",
+          "meaning": 1,
+          "unit": "literal",
+          "constraints": {
+            "enum": ["proofmeter.audit/v1"]
+          }
+        },
+        "network.name": {
+          "type": "string",
+          "optional": false,
+          "semantic": "network.name",
+          "meaning": 1,
+          "unit": "label"
+        },
+        "network.chainId": {
+          "type": "int",
+          "optional": false,
+          "semantic": "network.chain_id",
+          "meaning": 1,
+          "unit": "eip155_chain_id",
+          "constraints": {
+            "min": 1
+          }
+        },
+        "vault": {
+          "type": "address",
+          "optional": false,
+          "semantic": "deployment.vault",
+          "meaning": 1,
+          "unit": "evm_address"
+        },
+        "token": {
+          "type": "address",
+          "optional": false,
+          "semantic": "deployment.token",
+          "meaning": 1,
+          "unit": "evm_address"
+        },
+        "transactionHash": {
+          "type": "bytes32",
+          "optional": false,
+          "semantic": "payment.tx_hash",
+          "meaning": 1,
+          "unit": "bytes32_hex"
+        },
+        "blockNumber": {
+          "type": "uint-string",
+          "optional": false,
+          "semantic": "payment.block_number",
+          "meaning": 1,
+          "unit": "block_number(decimal_string)"
+        },
+        "owner": {
+          "type": "address",
+          "optional": false,
+          "semantic": "receipt.owner",
+          "meaning": 1,
+          "unit": "evm_address"
+        },
+        "session": {
+          "type": "address",
+          "optional": false,
+          "semantic": "receipt.session",
+          "meaning": 1,
+          "unit": "evm_address"
+        },
+        "serviceId": {
+          "type": "bytes32",
+          "optional": false,
+          "semantic": "receipt.service_id",
+          "meaning": 1,
+          "unit": "bytes32_hex"
+        },
+        "requestId": {
+          "type": "bytes32",
+          "optional": false,
+          "semantic": "receipt.request_id",
+          "meaning": 1,
+          "unit": "bytes32_hex"
+        },
+        "payee": {
+          "type": "address",
+          "optional": false,
+          "semantic": "receipt.payee",
+          "meaning": 1,
+          "unit": "evm_address"
+        },
+        "amountRaw": {
+          "type": "uint-string",
+          "optional": false,
+          "semantic": "receipt.amount",
+          "meaning": 1,
+          "unit": "token_base_units(decimal_string)"
+        },
+        "serviceVersion": {
+          "type": "int",
+          "optional": false,
+          "semantic": "receipt.service_version",
+          "meaning": 1,
+          "unit": "version_number",
+          "constraints": {
+            "min": 1
+          }
+        },
+        "appliedTier": {
+          "type": "int",
+          "optional": false,
+          "semantic": "receipt.applied_tier",
+          "meaning": 1,
+          "unit": "tier",
+          "constraints": {
+            "min": 0
+          }
+        },
+        "dataWatermark": {
+          "type": "bytes32",
+          "optional": false,
+          "semantic": "receipt.data_watermark",
+          "meaning": 1,
+          "unit": "bytes32_hex"
+        },
+        "sessionGeneration": {
+          "type": "uint-string",
+          "optional": false,
+          "semantic": "receipt.session_generation",
+          "meaning": 1,
+          "unit": "generation(decimal_string)"
+        },
+        "timestamp": {
+          "type": "uint-string",
+          "optional": false,
+          "semantic": "receipt.block_time",
+          "meaning": 1,
+          "unit": "unix_seconds(chain,decimal_string)"
+        },
+        "matchingTokenTransfer": {
+          "type": "object",
+          "optional": false,
+          "semantic": "payment.token_transfer",
+          "meaning": 1,
+          "unit": "erc20_transfer"
+        },
+        "verificationChecks": {
+          "type": "array",
+          "optional": false,
+          "semantic": "provider.verification_checks",
+          "meaning": 1,
+          "unit": "check_list"
+        },
+        "deliveryMetadata.recordedBy": {
+          "type": "string",
+          "optional": false,
+          "semantic": "delivery.recorder",
+          "meaning": 1,
+          "unit": "label"
+        },
+        "deliveryMetadata.resource": {
+          "type": "string",
+          "optional": false,
+          "semantic": "delivery.resource",
+          "meaning": 1,
+          "unit": "url_path"
+        },
+        "deliveryMetadata.quoteIssuedAt": {
+          "type": "string",
+          "optional": false,
+          "semantic": "delivery.quote_issued_at",
+          "meaning": 1,
+          "unit": "iso8601"
+        },
+        "deliveryMetadata.deliveredAt": {
+          "type": "string",
+          "optional": false,
+          "semantic": "delivery.delivered_at",
+          "meaning": 1,
+          "unit": "iso8601"
+        },
+        "deliveryMetadata.contentSha256": {
+          "type": "bytes32",
+          "optional": false,
+          "semantic": "delivery.content_sha256",
+          "meaning": 1,
+          "unit": "sha256_hex(utf8_json(data))"
+        },
+        "deliveryMetadata.contentType": {
+          "type": "string",
+          "optional": false,
+          "semantic": "delivery.content_type",
+          "meaning": 1,
+          "unit": "mime"
+        },
+        "evidence": {
+          "type": "object",
+          "optional": false,
+          "semantic": "audit.evidence_statements",
+          "meaning": 1,
+          "unit": "statements"
+        },
+        "limitations": {
+          "type": "array",
+          "optional": false,
+          "semantic": "audit.limitations",
+          "meaning": 1,
+          "unit": "statements"
+        }
+      }
+    },
+    {
+      "id": "proofmeter.market-data",
+      "version": "1.0",
+      "kind": "json-http",
+      "definition": [
+        {
+          "file": "packages/provider-api/src/fixtures.ts",
+          "symbol": "export function marketDataFixture",
+          "role": "implementation"
+        },
+        {
+          "file": "packages/provider-api/src/app.ts",
+          "symbol": "const data = { resource, ...marketDataFixture(symbol) }",
+          "role": "implementation"
+        }
+      ],
+      "fields": {
+        "resource": {
+          "type": "string",
+          "optional": false,
+          "semantic": "delivery.resource",
+          "meaning": 1,
+          "unit": "url_path"
+        },
+        "symbol": {
+          "type": "string",
+          "optional": false,
+          "semantic": "market.symbol",
+          "meaning": 1,
+          "unit": "ticker"
+        },
+        "price": {
+          "type": "string",
+          "optional": false,
+          "semantic": "market.price",
+          "meaning": 1,
+          "unit": "decimal_string(currency)"
+        },
+        "currency": {
+          "type": "string",
+          "optional": false,
+          "semantic": "market.currency",
+          "meaning": 1,
+          "unit": "iso4217"
+        },
+        "change24hPct": {
+          "type": "string",
+          "optional": false,
+          "semantic": "market.change_24h",
+          "meaning": 1,
+          "unit": "percent(decimal_string)"
+        },
+        "asOf": {
+          "type": "string",
+          "optional": false,
+          "semantic": "market.as_of",
+          "meaning": 1,
+          "unit": "iso8601"
+        },
+        "source": {
+          "type": "string",
+          "optional": false,
+          "semantic": "market.source",
+          "meaning": 1,
+          "unit": "free_text"
+        }
+      }
+    },
+    {
+      "id": "proofmeter.telemetry.attempt",
+      "version": "1.0",
+      "kind": "sqlite",
+      "definition": [
+        {
+          "file": "packages/shared/src/telemetry.ts",
+          "symbol": "export const PaymentAttemptSchema",
+          "role": "implementation"
+        }
+      ],
+      "fields": {
+        "ts": {
+          "type": "int",
+          "optional": false,
+          "semantic": "attempt.recorded_wall_time",
+          "meaning": 1,
+          "unit": "unix_seconds(wall)",
+          "constraints": {
+            "min": 0
+          }
+        },
+        "chainTs": {
+          "type": "int",
+          "optional": true,
+          "semantic": "attempt.observed_chain_time",
+          "meaning": 1,
+          "unit": "unix_seconds(chain)",
+          "constraints": {
+            "min": 0
+          }
+        },
+        "source": {
+          "type": "string",
+          "optional": false,
+          "semantic": "attempt.recorder",
+          "meaning": 1,
+          "unit": "enum",
+          "constraints": {
+            "enum": ["mcp-server", "provider-api"]
+          }
+        },
+        "stage": {
+          "type": "string",
+          "optional": false,
+          "semantic": "attempt.stage",
+          "meaning": 1,
+          "unit": "enum",
+          "constraints": {
+            "enum": [
+              "preflight",
+              "simulation",
+              "signing",
+              "broadcast",
+              "confirmation",
+              "provider",
+              "reconciliation"
+            ]
+          }
+        },
+        "outcome": {
+          "type": "string",
+          "optional": false,
+          "semantic": "attempt.outcome",
+          "meaning": 1,
+          "unit": "enum",
+          "constraints": {
+            "enum": ["success", "blocked", "failed", "pending"]
+          }
+        },
+        "runtime": {
+          "type": "string",
+          "optional": false,
+          "semantic": "attempt.runtime_label",
+          "meaning": 1,
+          "unit": "label"
+        },
+        "session": {
+          "type": "string",
+          "optional": false,
+          "semantic": "attempt.session_key",
+          "meaning": 1,
+          "unit": "evm_address_or_label"
+        },
+        "serviceId": {
+          "type": "string",
+          "optional": true,
+          "semantic": "attempt.service_id",
+          "meaning": 1,
+          "unit": "bytes32_hex"
+        },
+        "requestId": {
+          "type": "string",
+          "optional": true,
+          "semantic": "attempt.request_id",
+          "meaning": 1,
+          "unit": "bytes32_hex"
+        },
+        "amountRaw": {
+          "type": "string",
+          "optional": true,
+          "semantic": "attempt.amount",
+          "meaning": 1,
+          "unit": "token_base_units(decimal_string)"
+        },
+        "txHash": {
+          "type": "string",
+          "optional": true,
+          "semantic": "attempt.tx_hash",
+          "meaning": 1,
+          "unit": "bytes32_hex"
+        },
+        "reason": {
+          "type": "string",
+          "optional": true,
+          "semantic": "attempt.reason_code",
+          "meaning": 1,
+          "unit": "code"
+        },
+        "detail": {
+          "type": "string",
+          "optional": true,
+          "semantic": "attempt.detail",
+          "meaning": 1,
+          "unit": "free_text"
+        }
+      }
+    },
+    {
+      "id": "proofmeter.ops-api",
+      "version": "1.0",
+      "kind": "json-http",
+      "definition": [
+        {
+          "file": "packages/shared/src/ops.ts",
+          "symbol": "export interface OpsTimeline",
+          "role": "implementation"
+        }
+      ]
+    },
+    {
+      "id": "proofmeter.outcome",
+      "version": "1.0",
+      "kind": "mcp",
+      "wireId": "proofmeter.outcome/v1",
+      "definition": [
+        {
+          "file": "packages/shared/src/outcome.ts",
+          "symbol": "OUTCOME_SCHEMA_VERSION = \"proofmeter.outcome/v1\"",
+          "role": "implementation"
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "id": "t1",
+      "interface": "proofmeter.telemetry.attempt",
+      "kind": "transform",
+      "after": null,
+      "implementedIn": "telemetry-store",
+      "unknownFields": "strip",
+      "preserves": [
+        "ts",
+        "chainTs",
+        "source",
+        "stage",
+        "outcome",
+        "runtime",
+        "session",
+        "serviceId",
+        "requestId",
+        "amountRaw",
+        "txHash",
+        "reason",
+        "detail"
+      ],
+      "evidence": [
+        {
+          "file": "packages/shared/src/node/telemetry-store.ts",
+          "symbol": "const v = PaymentAttemptSchema.parse(a);",
+          "role": "implementation"
+        }
+      ]
+    },
+    {
+      "id": "t2",
+      "interface": "proofmeter.telemetry.attempt",
+      "kind": "storage",
+      "after": "t1",
+      "implementedIn": "telemetry-store",
+      "unknownFields": "strip",
+      "preserves": [
+        "ts",
+        "chainTs",
+        "source",
+        "stage",
+        "outcome",
+        "runtime",
+        "session",
+        "serviceId",
+        "requestId",
+        "amountRaw",
+        "txHash",
+        "reason",
+        "detail"
+      ],
+      "evidence": [
+        {
+          "file": "packages/shared/src/node/telemetry-store.ts",
+          "symbol": "INSERT INTO payment_attempts (ts, source, stage, outcome, runtime, session, service_id, request_id,",
+          "role": "implementation"
+        },
+        {
+          "file": "packages/shared/src/node/telemetry-store.ts",
+          "symbol": "ADD COLUMN chain_ts INTEGER",
+          "role": "implementation"
+        }
+      ]
+    },
+    {
+      "id": "t3",
+      "interface": "proofmeter.telemetry.attempt",
+      "kind": "transform",
+      "after": "t2",
+      "implementedIn": "telemetry-store",
+      "unknownFields": "strip",
+      "preserves": [
+        "ts",
+        "chainTs",
+        "source",
+        "stage",
+        "outcome",
+        "runtime",
+        "session",
+        "serviceId",
+        "requestId",
+        "amountRaw",
+        "txHash",
+        "reason",
+        "detail"
+      ],
+      "evidence": [
+        {
+          "file": "packages/shared/src/node/telemetry-store.ts",
+          "symbol": "chainTs: r.chain_ts",
+          "role": "implementation"
+        }
+      ]
+    },
+    {
+      "id": "t4",
+      "interface": "proofmeter.telemetry.attempt",
+      "kind": "projection",
+      "after": "t3",
+      "implementedIn": "ops-indexer",
+      "unknownFields": "strip",
+      "preserves": [
+        "ts",
+        "chainTs",
+        "stage",
+        "outcome",
+        "runtime",
+        "session",
+        "amountRaw",
+        "txHash",
+        "reason"
+      ],
+      "evidence": [
+        {
+          "file": "packages/shared/src/visuals.ts",
+          "symbol": "export function buildTimeline",
+          "role": "implementation"
+        },
+        {
+          "file": "packages/shared/src/visuals.ts",
+          "symbol": "export function activeVelocityBlock",
+          "role": "implementation"
+        },
+        {
+          "file": "packages/shared/src/summaries.ts",
+          "symbol": "export function buildSummaries",
+          "role": "implementation"
+        },
+        {
+          "file": "packages/ops-indexer/src/api.ts",
+          "symbol": "buildTimeline({",
+          "role": "implementation"
+        }
+      ]
+    }
+  ],
+  "components": [
+    {
+      "id": "policy-vault",
+      "version": "unversioned",
+      "kind": "onchain",
+      "package": "contracts",
+      "evidence": [
+        {
+          "file": "contracts/src/PolicyVault.sol",
+          "symbol": "contract PolicyVault",
+          "role": "implementation"
+        }
+      ],
+      "emits": [
+        {
+          "interface": "proofmeter.vault-events",
+          "version": "1.0",
+          "evidence": [
+            {
+              "file": "contracts/src/PolicyVault.sol",
+              "symbol": "emit Receipt(",
+              "role": "implementation"
+            }
+          ]
+        },
+        {
+          "interface": "proofmeter.vault-calls",
+          "version": "1.0",
+          "evidence": [
+            {
+              "file": "contracts/src/PolicyVault.sol",
+              "symbol": "function pay(",
+              "role": "implementation"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "service-registry",
+      "version": "unversioned",
+      "kind": "onchain",
+      "package": "contracts",
+      "evidence": [
+        {
+          "file": "contracts/src/ServiceRegistry.sol",
+          "symbol": "contract ServiceRegistry",
+          "role": "implementation"
+        }
+      ],
+      "emits": [
+        {
+          "interface": "proofmeter.registry",
+          "version": "1.0",
+          "evidence": [
+            {
+              "file": "contracts/src/ServiceRegistry.sol",
+              "symbol": "function getService(bytes32 serviceId)",
+              "role": "implementation"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "payment-token",
+      "version": "unversioned",
+      "kind": "external",
+      "package": "deployments/aevum-testnet.json",
+      "evidence": [
+        {
+          "file": "deployments/aevum-testnet.json",
+          "symbol": "\"token\": {",
+          "role": "implementation"
+        }
+      ],
+      "emits": [
+        {
+          "interface": "erc20.transfer",
+          "version": "1.0",
+          "evidence": [
+            {
+              "file": "contracts/src/PolicyVault.sol",
+              "symbol": "_transferExact(ctx.payee, ctx.amount)",
+              "role": "implementation"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "payment-verifier",
+      "version": "0.3.0",
+      "kind": "offchain",
+      "package": "@proofmeter/shared",
+      "evidence": [
+        {
+          "file": "packages/shared/src/verify.ts",
+          "symbol": "export async function verifyPayment(",
+          "role": "implementation"
+        }
+      ],
+      "consumes": [
+        {
+          "interface": "proofmeter.vault-events",
+          "range": "^1.0",
+          "unknownFields": "ignore",
+          "evidence": [
+            {
+              "file": "packages/shared/src/verify.ts",
+              "symbol": "parseEventLogs",
+              "role": "implementation"
+            }
+          ]
+        },
+        {
+          "interface": "erc20.transfer",
+          "range": "^1.0",
+          "unknownFields": "ignore",
+          "evidence": [
+            {
+              "file": "packages/shared/src/verify.ts",
+              "symbol": "erc20Abi",
+              "role": "implementation"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "telemetry-store",
+      "version": "0.3.0",
+      "kind": "offchain",
+      "package": "@proofmeter/shared/node",
+      "evidence": [
+        {
+          "file": "packages/shared/src/node/telemetry-store.ts",
+          "symbol": "export class TelemetryStore implements TelemetrySink",
+          "role": "implementation"
+        }
+      ]
+    },
+    {
+      "id": "provider-api",
+      "version": "0.3.0",
+      "kind": "offchain",
+      "package": "@proofmeter/provider-api",
+      "evidence": [
+        {
+          "file": "packages/provider-api/src/app.ts",
+          "symbol": "export function buildProviderApp",
+          "role": "implementation"
+        }
+      ],
+      "emits": [
+        {
+          "interface": "proofmeter.payment-required",
+          "version": "1.0",
+          "fieldsSupplied": [
+            "scheme",
+            "resource",
+            "chainId",
+            "token.address",
+            "token.decimals",
+            "vault",
+            "serviceId",
+            "serviceVersion",
+            "amountRaw",
+            "payee",
+            "requestId",
+            "method.contract",
+            "method.function",
+            "method.args.serviceId",
+            "method.args.requestId",
+            "method.args.expectedPrice",
+            "method.args.expectedServiceVersion",
+            "issuedAt"
+          ],
+          "evidence": [
+            {
+              "file": "packages/provider-api/src/app.ts",
+              "symbol": "reply.code(402).send({ error: \"payment_required\", flow: \"x402-style\", requirement })",
+              "role": "implementation"
+            },
+            {
+              "file": "tests/integration/test/payment-flow.test.ts",
+              "symbol": "1. unpaid request returns HTTP 402 with complete payment requirements",
+              "role": "test"
+            }
+          ]
+        },
+        {
+          "interface": "proofmeter.audit",
+          "version": "1.0",
+          "fieldsSupplied": [
+            "schemaVersion",
+            "network.name",
+            "network.chainId",
+            "vault",
+            "token",
+            "transactionHash",
+            "blockNumber",
+            "owner",
+            "session",
+            "serviceId",
+            "requestId",
+            "payee",
+            "amountRaw",
+            "serviceVersion",
+            "appliedTier",
+            "dataWatermark",
+            "sessionGeneration",
+            "timestamp",
+            "matchingTokenTransfer",
+            "verificationChecks",
+            "deliveryMetadata.recordedBy",
+            "deliveryMetadata.resource",
+            "deliveryMetadata.quoteIssuedAt",
+            "deliveryMetadata.deliveredAt",
+            "deliveryMetadata.contentSha256",
+            "deliveryMetadata.contentType",
+            "evidence",
+            "limitations"
+          ],
+          "evidence": [
+            {
+              "file": "packages/provider-api/src/app.ts",
+              "symbol": "const audit = buildAudit(",
+              "role": "implementation"
+            },
+            {
+              "file": "tests/integration/test/payment-flow.test.ts",
+              "symbol": "2-3, 12. valid payment returns the resource with a verified audit",
+              "role": "test"
+            }
+          ]
+        },
+        {
+          "interface": "proofmeter.market-data",
+          "version": "1.0",
+          "fieldsSupplied": ["resource", "symbol", "price", "currency", "change24hPct", "asOf", "source"],
+          "evidence": [
+            {
+              "file": "packages/provider-api/src/app.ts",
+              "symbol": "const data = { resource, ...marketDataFixture(symbol) }",
+              "role": "implementation"
+            }
+          ]
+        },
+        {
+          "interface": "proofmeter.telemetry.attempt",
+          "version": "1.0",
+          "fieldsSupplied": [
+            "ts",
+            "source",
+            "stage",
+            "outcome",
+            "runtime",
+            "session",
+            "serviceId",
+            "requestId",
+            "txHash",
+            "reason",
+            "detail"
+          ],
+          "evidence": [
+            {
+              "file": "packages/provider-api/src/app.ts",
+              "symbol": "source: \"provider-api\"",
+              "role": "implementation"
+            },
+            {
+              "file": "packages/provider-api/src/server.ts",
+              "symbol": "telemetry: new TelemetryStore(opsPath)",
+              "role": "implementation"
+            }
+          ]
+        }
+      ],
+      "consumes": [
+        {
+          "interface": "proofmeter.registry",
+          "range": "^1.0",
+          "unknownFields": "ignore",
+          "evidence": [
+            {
+              "file": "packages/provider-api/src/app.ts",
+              "symbol": "serviceRegistryAbi",
+              "role": "implementation"
+            }
+          ]
+        },
+        {
+          "interface": "proofmeter.vault-events",
+          "range": "^1.0",
+          "unknownFields": "ignore",
+          "evidence": [
+            {
+              "file": "packages/provider-api/src/app.ts",
+              "symbol": "v = await verifyPayment(",
+              "role": "implementation"
+            }
+          ]
+        },
+        {
+          "interface": "erc20.transfer",
+          "range": "^1.0",
+          "unknownFields": "ignore",
+          "evidence": [
+            {
+              "file": "packages/provider-api/src/app.ts",
+              "symbol": "v = await verifyPayment(",
+              "role": "implementation"
+            }
+          ]
+        }
+      ],
+      "effects": [
+        {
+          "id": "quote-record",
+          "kind": "local_record",
+          "recovery": "forward_correctable",
+          "finality": "local",
+          "retention": "retain",
+          "prerequisites": ["proofmeter.payment-required"],
+          "evidence": [
+            {
+              "file": "packages/provider-api/src/app.ts",
+              "symbol": "store.insert({",
+              "role": "implementation"
+            },
+            {
+              "file": "packages/provider-api/src/store.ts",
+              "symbol": "CHECK (status IN ('issued','delivered'))",
+              "role": "implementation"
+            }
+          ]
+        },
+        {
+          "id": "telemetry-row",
+          "kind": "local_record",
+          "recovery": "forward_correctable",
+          "finality": "local",
+          "retention": "retain",
+          "prerequisites": ["proofmeter.telemetry.attempt"],
+          "evidence": [
+            {
+              "file": "packages/provider-api/src/app.ts",
+              "symbol": "o.telemetry?.record({",
+              "role": "implementation"
+            }
+          ]
+        },
+        {
+          "id": "data-delivery",
+          "kind": "disclosure",
+          "recovery": "irreversible",
+          "finality": "external_irreversible",
+          "retention": "retain",
+          "prerequisites": [
+            "proofmeter.vault-events",
+            "erc20.transfer",
+            "proofmeter.registry",
+            "proofmeter.market-data",
+            "proofmeter.audit"
+          ],
+          "evidence": [
+            {
+              "file": "packages/provider-api/src/app.ts",
+              "symbol": "store.markDelivered(requestId, txHash, deliveredAt, JSON.stringify(response))",
+              "role": "implementation"
+            },
+            {
+              "file": "tests/integration/test/payment-flow.test.ts",
+              "symbol": "6. failed or unconfirmed payments do not deliver data",
+              "role": "test"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "session-signer",
+      "version": "0.3.0",
+      "kind": "offchain",
+      "package": "@proofmeter/mcp-server",
+      "evidence": [
+        {
+          "file": "packages/mcp-server/src/keystore-signer.ts",
+          "symbol": "export function keystoreSessionSigner",
+          "role": "implementation"
+        }
+      ],
+      "consumes": [
+        {
+          "interface": "proofmeter.vault-calls",
+          "range": "^1.0",
+          "unknownFields": "reject",
+          "evidence": [
+            {
+              "file": "packages/mcp-server/src/keystore-signer.ts",
+              "symbol": "decodeFunctionData({ abi: policyVaultAbi, data: tx.data as Hex })",
+              "role": "implementation"
+            },
+            {
+              "file": "packages/mcp-server/src/keystore-signer.ts",
+              "symbol": "only PolicyVault.pay is allowed",
+              "role": "implementation"
+            }
+          ]
+        }
+      ],
+      "effects": [
+        {
+          "id": "sign-transaction",
+          "kind": "authorization_token",
+          "recovery": "irreversible",
+          "finality": "external_irreversible",
+          "retention": "forbidden",
+          "prerequisites": ["proofmeter.payment-required", "proofmeter.registry", "proofmeter.vault-calls"],
+          "evidence": [
+            {
+              "file": "packages/mcp-server/src/agent.ts",
+              "symbol": "raw = await wallet.signTransaction({",
+              "role": "implementation"
+            },
+            {
+              "file": "packages/mcp-server/src/keystore-signer.ts",
+              "symbol": "export function assertPayTransaction",
+              "role": "implementation"
+            },
+            {
+              "file": "packages/mcp-server/src/agent.ts",
+              "symbol": "Never let a signed raw transaction",
+              "role": "implementation"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mcp-agent",
+      "version": "0.3.0",
+      "kind": "offchain",
+      "package": "@proofmeter/mcp-server",
+      "evidence": [
+        {
+          "file": "packages/mcp-server/src/agent.ts",
+          "symbol": "export class ProofMeterAgent",
+          "role": "implementation"
+        }
+      ],
+      "emits": [
+        {
+          "interface": "proofmeter.telemetry.attempt",
+          "version": "1.0",
+          "fieldsSupplied": [
+            "ts",
+            "chainTs",
+            "source",
+            "stage",
+            "outcome",
+            "runtime",
+            "session",
+            "serviceId",
+            "requestId",
+            "amountRaw",
+            "txHash",
+            "reason",
+            "detail"
+          ],
+          "evidence": [
+            {
+              "file": "packages/mcp-server/src/agent.ts",
+              "symbol": "source: \"mcp-server\"",
+              "role": "implementation"
+            },
+            {
+              "file": "packages/mcp-server/src/main.ts",
+              "symbol": "new TelemetryStore(",
+              "role": "implementation"
+            }
+          ]
+        },
+        {
+          "interface": "proofmeter.outcome",
+          "version": "1.0",
+          "evidence": [
+            {
+              "file": "packages/mcp-server/src/agent.ts",
+              "symbol": "outcome: buildOutcome({",
+              "role": "implementation"
+            },
+            {
+              "file": "packages/mcp-server/src/tools.ts",
+              "symbol": "buildOutcome",
+              "role": "implementation"
+            }
+          ]
+        }
+      ],
+      "consumes": [
+        {
+          "interface": "proofmeter.payment-required",
+          "range": "^1.0",
+          "unknownFields": "ignore",
+          "fieldsUsed": {
+            "chainId": {
+              "semantic": "network.chain_id",
+              "meaning": 1,
+              "unit": "eip155_chain_id",
+              "verification": "independent",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "req.chainId !== cfg.chainId",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "vault": {
+              "semantic": "deployment.vault",
+              "meaning": 1,
+              "unit": "evm_address",
+              "verification": "independent",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "same(req.vault, cfg.vault)",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "method.contract": {
+              "semantic": "quote.pay_contract",
+              "meaning": 1,
+              "unit": "evm_address",
+              "verification": "independent",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "same(req.method.contract, cfg.vault)",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "token.address": {
+              "semantic": "deployment.token",
+              "meaning": 1,
+              "unit": "evm_address",
+              "verification": "independent",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "same(req.token.address, cfg.token)",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "token.decimals": {
+              "semantic": "token.decimals",
+              "meaning": 1,
+              "unit": "decimals",
+              "verification": "independent",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "req.token.decimals !== cfg.tokenDecimals",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "method.function": {
+              "semantic": "quote.pay_function",
+              "meaning": 1,
+              "unit": "abi_signature",
+              "verification": "independent",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "req.method.function !== PAY_FUNCTION",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "serviceId": {
+              "semantic": "quote.service_id",
+              "meaning": 1,
+              "unit": "bytes32_hex",
+              "verification": "asserted",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "a.serviceId.toLowerCase() !== req.serviceId.toLowerCase()",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "requestId": {
+              "semantic": "quote.request_id",
+              "meaning": 1,
+              "unit": "bytes32_hex",
+              "verification": "asserted",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "a.requestId.toLowerCase() !== req.requestId.toLowerCase()",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "amountRaw": {
+              "semantic": "quote.price",
+              "meaning": 1,
+              "unit": "token_base_units(decimal_string)",
+              "verification": "asserted",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "a.expectedPrice !== req.amountRaw",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "serviceVersion": {
+              "semantic": "quote.service_version",
+              "meaning": 1,
+              "unit": "version_number",
+              "verification": "asserted",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "a.expectedServiceVersion !== req.serviceVersion",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "method.args.serviceId": {
+              "semantic": "quote.args.service_id",
+              "meaning": 1,
+              "unit": "bytes32_hex",
+              "verification": "asserted",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "a.serviceId.toLowerCase()",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "method.args.requestId": {
+              "semantic": "quote.args.request_id",
+              "meaning": 1,
+              "unit": "bytes32_hex",
+              "verification": "asserted",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "a.requestId.toLowerCase()",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "method.args.expectedPrice": {
+              "semantic": "quote.args.expected_price",
+              "meaning": 1,
+              "unit": "token_base_units(decimal_string)",
+              "verification": "asserted",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "a.expectedPrice !== req.amountRaw",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "method.args.expectedServiceVersion": {
+              "semantic": "quote.args.expected_service_version",
+              "meaning": 1,
+              "unit": "version_number",
+              "verification": "asserted",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "a.expectedServiceVersion !== req.serviceVersion",
+                  "role": "implementation"
+                }
+              ]
+            }
+          },
+          "evidence": [
+            {
+              "file": "packages/mcp-server/src/agent.ts",
+              "symbol": "PaymentRequiredBodySchema.safeParse(await first.json())",
+              "role": "implementation"
+            }
+          ]
+        },
+        {
+          "interface": "proofmeter.audit",
+          "range": "^1.0",
+          "unknownFields": "ignore",
+          "fieldsUsed": {
+            "schemaVersion": {
+              "semantic": "audit.schema_id",
+              "meaning": 1,
+              "unit": "literal",
+              "verification": "asserted",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "const PROVIDER_ASSERTED",
+                  "role": "implementation"
+                },
+                {
+                  "file": "packages/shared/src/audit.ts",
+                  "symbol": "schemaVersion: z.literal(AUDIT_SCHEMA_VERSION)",
+                  "role": "implementation"
+                }
+              ],
+              "enumPolicy": "reject_unknown"
+            },
+            "network.name": {
+              "semantic": "network.name",
+              "meaning": 1,
+              "unit": "label",
+              "verification": "asserted",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "const PROVIDER_ASSERTED",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "network.chainId": {
+              "semantic": "network.chain_id",
+              "meaning": 1,
+              "unit": "eip155_chain_id",
+              "verification": "independent",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "const INDEPENDENTLY_BOUND",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "vault": {
+              "semantic": "deployment.vault",
+              "meaning": 1,
+              "unit": "evm_address",
+              "verification": "independent",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "const INDEPENDENTLY_BOUND",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "token": {
+              "semantic": "deployment.token",
+              "meaning": 1,
+              "unit": "evm_address",
+              "verification": "independent",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "const INDEPENDENTLY_BOUND",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "transactionHash": {
+              "semantic": "payment.tx_hash",
+              "meaning": 1,
+              "unit": "bytes32_hex",
+              "verification": "independent",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "const INDEPENDENTLY_BOUND",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "blockNumber": {
+              "semantic": "payment.block_number",
+              "meaning": 1,
+              "unit": "block_number(decimal_string)",
+              "verification": "independent",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "const INDEPENDENTLY_BOUND",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "owner": {
+              "semantic": "receipt.owner",
+              "meaning": 1,
+              "unit": "evm_address",
+              "verification": "independent",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "const INDEPENDENTLY_BOUND",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "session": {
+              "semantic": "receipt.session",
+              "meaning": 1,
+              "unit": "evm_address",
+              "verification": "independent",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "const INDEPENDENTLY_BOUND",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "serviceId": {
+              "semantic": "receipt.service_id",
+              "meaning": 1,
+              "unit": "bytes32_hex",
+              "verification": "independent",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "const INDEPENDENTLY_BOUND",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "requestId": {
+              "semantic": "receipt.request_id",
+              "meaning": 1,
+              "unit": "bytes32_hex",
+              "verification": "independent",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "const INDEPENDENTLY_BOUND",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "payee": {
+              "semantic": "receipt.payee",
+              "meaning": 1,
+              "unit": "evm_address",
+              "verification": "independent",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "const INDEPENDENTLY_BOUND",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "amountRaw": {
+              "semantic": "receipt.amount",
+              "meaning": 1,
+              "unit": "token_base_units(decimal_string)",
+              "verification": "independent",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "const INDEPENDENTLY_BOUND",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "serviceVersion": {
+              "semantic": "receipt.service_version",
+              "meaning": 1,
+              "unit": "version_number",
+              "verification": "independent",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "const INDEPENDENTLY_BOUND",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "appliedTier": {
+              "semantic": "receipt.applied_tier",
+              "meaning": 1,
+              "unit": "tier",
+              "verification": "independent",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "const INDEPENDENTLY_BOUND",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "dataWatermark": {
+              "semantic": "receipt.data_watermark",
+              "meaning": 1,
+              "unit": "bytes32_hex",
+              "verification": "independent",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "const INDEPENDENTLY_BOUND",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "sessionGeneration": {
+              "semantic": "receipt.session_generation",
+              "meaning": 1,
+              "unit": "generation(decimal_string)",
+              "verification": "independent",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "const INDEPENDENTLY_BOUND",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "timestamp": {
+              "semantic": "receipt.block_time",
+              "meaning": 1,
+              "unit": "unix_seconds(chain,decimal_string)",
+              "verification": "independent",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "const INDEPENDENTLY_BOUND",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "matchingTokenTransfer": {
+              "semantic": "payment.token_transfer",
+              "meaning": 1,
+              "unit": "erc20_transfer",
+              "verification": "independent",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "const INDEPENDENTLY_BOUND",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "verificationChecks": {
+              "semantic": "provider.verification_checks",
+              "meaning": 1,
+              "unit": "check_list",
+              "verification": "asserted",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "const PROVIDER_ASSERTED",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "deliveryMetadata.recordedBy": {
+              "semantic": "delivery.recorder",
+              "meaning": 1,
+              "unit": "label",
+              "verification": "asserted",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "const PROVIDER_ASSERTED",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "deliveryMetadata.resource": {
+              "semantic": "delivery.resource",
+              "meaning": 1,
+              "unit": "url_path",
+              "verification": "independent",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "const INDEPENDENTLY_BOUND",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "deliveryMetadata.quoteIssuedAt": {
+              "semantic": "delivery.quote_issued_at",
+              "meaning": 1,
+              "unit": "iso8601",
+              "verification": "asserted",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "const PROVIDER_ASSERTED",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "deliveryMetadata.deliveredAt": {
+              "semantic": "delivery.delivered_at",
+              "meaning": 1,
+              "unit": "iso8601",
+              "verification": "asserted",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "const PROVIDER_ASSERTED",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "deliveryMetadata.contentSha256": {
+              "semantic": "delivery.content_sha256",
+              "meaning": 1,
+              "unit": "sha256_hex(utf8_json(data))",
+              "verification": "independent",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "const INDEPENDENTLY_BOUND",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "deliveryMetadata.contentType": {
+              "semantic": "delivery.content_type",
+              "meaning": 1,
+              "unit": "mime",
+              "verification": "asserted",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "const PROVIDER_ASSERTED",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "evidence": {
+              "semantic": "audit.evidence_statements",
+              "meaning": 1,
+              "unit": "statements",
+              "verification": "asserted",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "const PROVIDER_ASSERTED",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "limitations": {
+              "semantic": "audit.limitations",
+              "meaning": 1,
+              "unit": "statements",
+              "verification": "asserted",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "const PROVIDER_ASSERTED",
+                  "role": "implementation"
+                }
+              ]
+            }
+          },
+          "evidence": [
+            {
+              "file": "packages/mcp-server/src/agent.ts",
+              "symbol": "AuditRecordSchema.safeParse(body.audit)",
+              "role": "implementation"
+            },
+            {
+              "file": "tests/integration/test/harness-adversarial.test.ts",
+              "symbol": "R4: content integrity gates delivery",
+              "role": "test"
+            }
+          ]
+        },
+        {
+          "interface": "proofmeter.market-data",
+          "range": "^1.0",
+          "unknownFields": "ignore",
+          "fieldsUsed": {
+            "resource": {
+              "semantic": "delivery.resource",
+              "meaning": 1,
+              "unit": "url_path",
+              "verification": "independent",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "(d as { resource?: unknown }).resource !== row.resource",
+                  "role": "implementation"
+                },
+                {
+                  "file": "tests/integration/test/harness-adversarial.test.ts",
+                  "symbol": "missing data.resource",
+                  "role": "test"
+                }
+              ]
+            }
+          },
+          "evidence": [
+            {
+              "file": "packages/mcp-server/src/agent.ts",
+              "symbol": "const d = body.data;",
+              "role": "implementation"
+            }
+          ]
+        },
+        {
+          "interface": "proofmeter.registry",
+          "range": "^1.0",
+          "unknownFields": "ignore",
+          "evidence": [
+            {
+              "file": "packages/mcp-server/src/agent.ts",
+              "symbol": "functionName: \"getService\"",
+              "role": "implementation"
+            }
+          ]
+        },
+        {
+          "interface": "proofmeter.vault-calls",
+          "range": "^1.0",
+          "unknownFields": "ignore",
+          "evidence": [
+            {
+              "file": "packages/mcp-server/src/agent.ts",
+              "symbol": "functionName: \"ownerSpent\"",
+              "role": "implementation"
+            }
+          ]
+        },
+        {
+          "interface": "proofmeter.vault-events",
+          "range": "^1.0",
+          "unknownFields": "ignore",
+          "evidence": [
+            {
+              "file": "packages/mcp-server/src/agent.ts",
+              "symbol": "verifyPayment(",
+              "role": "implementation"
+            }
+          ]
+        },
+        {
+          "interface": "erc20.transfer",
+          "range": "^1.0",
+          "unknownFields": "ignore",
+          "evidence": [
+            {
+              "file": "packages/mcp-server/src/agent.ts",
+              "symbol": "verifyPayment(",
+              "role": "implementation"
+            }
+          ]
+        }
+      ],
+      "effects": [
+        {
+          "id": "journal-transition",
+          "kind": "local_record",
+          "recovery": "forward_correctable",
+          "finality": "local",
+          "retention": "retain",
+          "prerequisites": [],
+          "evidence": [
+            {
+              "file": "packages/mcp-server/src/journal.ts",
+              "symbol": "transition(",
+              "role": "implementation"
+            },
+            {
+              "file": "packages/mcp-server/test/journal.test.ts",
+              "symbol": "a transition and its history entry commit together",
+              "role": "test"
+            }
+          ]
+        },
+        {
+          "id": "lease-row",
+          "kind": "local_record",
+          "recovery": "reversible",
+          "finality": "local",
+          "retention": "ephemeral",
+          "prerequisites": [],
+          "evidence": [
+            {
+              "file": "packages/mcp-server/src/journal.ts",
+              "symbol": "acquireLease(session: string, owner: string, ttlMs: number)",
+              "role": "implementation"
+            },
+            {
+              "file": "tests/integration/test/harness-adversarial.test.ts",
+              "symbol": "R3: one payment at a time per session",
+              "role": "test"
+            }
+          ]
+        },
+        {
+          "id": "audit-row",
+          "kind": "local_record",
+          "recovery": "forward_correctable",
+          "finality": "local",
+          "retention": "retain",
+          "prerequisites": ["proofmeter.audit", "proofmeter.vault-events"],
+          "evidence": [
+            {
+              "file": "packages/mcp-server/src/agent.ts",
+              "symbol": "this.o.audits.put(audit)",
+              "role": "implementation"
+            },
+            {
+              "file": "tests/integration/test/harness-adversarial.test.ts",
+              "symbol": "R3-2: a stale process cannot deliver",
+              "role": "test"
+            }
+          ]
+        },
+        {
+          "id": "telemetry-row",
+          "kind": "local_record",
+          "recovery": "forward_correctable",
+          "finality": "local",
+          "retention": "retain",
+          "prerequisites": ["proofmeter.telemetry.attempt"],
+          "evidence": [
+            {
+              "file": "packages/mcp-server/src/agent.ts",
+              "symbol": "this.o.telemetry?.record({",
+              "role": "implementation"
+            }
+          ]
+        },
+        {
+          "id": "tool-response",
+          "kind": "disclosure",
+          "recovery": "irreversible",
+          "finality": "external_irreversible",
+          "retention": "retain",
+          "prerequisites": [
+            "proofmeter.audit",
+            "proofmeter.market-data",
+            "proofmeter.vault-events",
+            "proofmeter.outcome"
+          ],
+          "evidence": [
+            {
+              "file": "packages/mcp-server/src/tools.ts",
+              "symbol": "agent.payAndCall(",
+              "role": "implementation"
+            },
+            {
+              "file": "packages/mcp-server/src/tools.ts",
+              "symbol": "agent.getReceipts(",
+              "role": "implementation"
+            }
+          ]
+        },
+        {
+          "id": "pay-broadcast",
+          "kind": "external_emission",
+          "recovery": "irreversible",
+          "finality": "external_irreversible",
+          "retention": "retain",
+          "prerequisites": ["proofmeter.payment-required", "proofmeter.registry", "proofmeter.vault-calls"],
+          "evidence": [
+            {
+              "file": "packages/mcp-server/src/agent.ts",
+              "symbol": "wallet.sendRawTransaction({ serializedTransaction: raw })",
+              "role": "implementation"
+            },
+            {
+              "file": "tests/integration/test/payment-flow.test.ts",
+              "symbol": "8. both runtimes draw from the same Owner budget",
+              "role": "test"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ops-indexer",
+      "version": "0.3.0",
+      "kind": "offchain",
+      "package": "@proofmeter/ops-indexer",
+      "evidence": [
+        {
+          "file": "packages/ops-indexer/src/indexer.ts",
+          "symbol": "export class EventIndexer",
+          "role": "implementation"
+        }
+      ],
+      "emits": [
+        {
+          "interface": "proofmeter.ops-api",
+          "version": "1.0",
+          "evidence": [
+            {
+              "file": "packages/ops-indexer/src/api.ts",
+              "symbol": "export function buildOpsApi",
+              "role": "implementation"
+            }
+          ]
+        }
+      ],
+      "consumes": [
+        {
+          "interface": "proofmeter.telemetry.attempt",
+          "range": "^1.0",
+          "via": "t3",
+          "unknownFields": "ignore",
+          "fieldsUsed": {
+            "ts": {
+              "semantic": "attempt.recorded_wall_time",
+              "meaning": 1,
+              "unit": "unix_seconds(wall)",
+              "evidence": [
+                {
+                  "file": "packages/shared/src/visuals.ts",
+                  "symbol": "attemptTime(a)",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "chainTs": {
+              "semantic": "attempt.observed_chain_time",
+              "meaning": 1,
+              "unit": "unix_seconds(chain)",
+              "evidence": [
+                {
+                  "file": "packages/shared/src/visuals.ts",
+                  "symbol": "attemptTime(a)",
+                  "role": "implementation"
+                },
+                {
+                  "file": "packages/shared/src/telemetry.ts",
+                  "symbol": "a.chainTs ?? a.ts",
+                  "role": "implementation"
+                }
+              ],
+              "missingHistorical": "allowed"
+            },
+            "stage": {
+              "semantic": "attempt.stage",
+              "meaning": 1,
+              "unit": "enum",
+              "evidence": [
+                {
+                  "file": "packages/shared/src/visuals.ts",
+                  "symbol": "stage: a.stage",
+                  "role": "implementation"
+                },
+                {
+                  "file": "packages/shared/src/node/telemetry-store.ts",
+                  "symbol": "PaymentAttemptSchema.parse(",
+                  "role": "implementation"
+                }
+              ],
+              "accepts": {
+                "enum": [
+                  "preflight",
+                  "simulation",
+                  "signing",
+                  "broadcast",
+                  "confirmation",
+                  "provider",
+                  "reconciliation"
+                ]
+              },
+              "enumPolicy": "reject_unknown"
+            },
+            "outcome": {
+              "semantic": "attempt.outcome",
+              "meaning": 1,
+              "unit": "enum",
+              "evidence": [
+                {
+                  "file": "packages/shared/src/visuals.ts",
+                  "symbol": "a.outcome",
+                  "role": "implementation"
+                },
+                {
+                  "file": "packages/shared/src/node/telemetry-store.ts",
+                  "symbol": "PaymentAttemptSchema.parse(",
+                  "role": "implementation"
+                }
+              ],
+              "accepts": {
+                "enum": ["success", "blocked", "failed", "pending"]
+              },
+              "enumPolicy": "reject_unknown"
+            },
+            "runtime": {
+              "semantic": "attempt.runtime_label",
+              "meaning": 1,
+              "unit": "label",
+              "evidence": [
+                {
+                  "file": "packages/shared/src/visuals.ts",
+                  "symbol": "a.runtime",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "session": {
+              "semantic": "attempt.session_key",
+              "meaning": 1,
+              "unit": "evm_address_or_label",
+              "evidence": [
+                {
+                  "file": "packages/shared/src/visuals.ts",
+                  "symbol": "a.session",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "amountRaw": {
+              "semantic": "attempt.amount",
+              "meaning": 1,
+              "unit": "token_base_units(decimal_string)",
+              "evidence": [
+                {
+                  "file": "packages/shared/src/visuals.ts",
+                  "symbol": "amountRaw: a.amountRaw ?? null",
+                  "role": "implementation"
+                }
+              ],
+              "missingHistorical": "allowed"
+            },
+            "txHash": {
+              "semantic": "attempt.tx_hash",
+              "meaning": 1,
+              "unit": "bytes32_hex",
+              "evidence": [
+                {
+                  "file": "packages/shared/src/visuals.ts",
+                  "symbol": "a.txHash",
+                  "role": "implementation"
+                }
+              ],
+              "missingHistorical": "allowed"
+            },
+            "reason": {
+              "semantic": "attempt.reason_code",
+              "meaning": 1,
+              "unit": "code",
+              "evidence": [
+                {
+                  "file": "packages/shared/src/visuals.ts",
+                  "symbol": "a.reason",
+                  "role": "implementation"
+                }
+              ],
+              "missingHistorical": "allowed"
+            }
+          },
+          "evidence": [
+            {
+              "file": "packages/ops-indexer/src/main.ts",
+              "symbol": "attempts: () => telemetry.list()",
+              "role": "implementation"
+            }
+          ]
+        },
+        {
+          "interface": "proofmeter.vault-events",
+          "range": "^1.0",
+          "unknownFields": "ignore",
+          "evidence": [
+            {
+              "file": "packages/ops-indexer/src/indexer.ts",
+              "symbol": "export const VAULT_EVENTS",
+              "role": "implementation"
+            },
+            {
+              "file": "packages/ops-indexer/test/indexer.test.ts",
+              "symbol": "indexes in small chunks",
+              "role": "test"
+            }
+          ]
+        },
+        {
+          "interface": "proofmeter.registry",
+          "range": "^1.0",
+          "unknownFields": "ignore",
+          "evidence": [
+            {
+              "file": "packages/ops-indexer/src/indexer.ts",
+              "symbol": "export const REGISTRY_EVENTS",
+              "role": "implementation"
+            }
+          ]
+        },
+        {
+          "interface": "erc20.transfer",
+          "range": "^1.0",
+          "unknownFields": "ignore",
+          "evidence": [
+            {
+              "file": "packages/ops-indexer/src/indexer.ts",
+              "symbol": "parseEventLogs({ abi: erc20Abi, eventName: \"Transfer\", logs: txr.logs })",
+              "role": "implementation"
+            }
+          ]
+        }
+      ],
+      "derives": [
+        {
+          "from": "proofmeter.telemetry.attempt",
+          "to": "proofmeter.ops-api",
+          "via": "t4",
+          "propagation": "projection",
+          "evidence": [
+            {
+              "file": "packages/shared/src/visuals.ts",
+              "symbol": "export interface TimelineEntry",
+              "role": "implementation"
+            }
+          ]
+        },
+        {
+          "from": "proofmeter.vault-events",
+          "to": "proofmeter.ops-api",
+          "propagation": "projection",
+          "evidence": [
+            {
+              "file": "packages/shared/src/ops.ts",
+              "symbol": "export interface OpsReceipt",
+              "role": "implementation"
+            }
+          ]
+        }
+      ],
+      "effects": [
+        {
+          "id": "index-rows",
+          "kind": "local_record",
+          "recovery": "reversible",
+          "finality": "local",
+          "retention": "ephemeral",
+          "prerequisites": ["proofmeter.vault-events", "proofmeter.registry", "erc20.transfer"],
+          "evidence": [
+            {
+              "file": "packages/ops-indexer/src/indexer.ts",
+              "symbol": "INSERT OR IGNORE INTO receipts",
+              "role": "implementation"
+            },
+            {
+              "file": "packages/ops-indexer/test/indexer.test.ts",
+              "symbol": "never duplicates",
+              "role": "test"
+            }
+          ]
+        },
+        {
+          "id": "ops-disclosure",
+          "kind": "disclosure",
+          "recovery": "irreversible",
+          "finality": "external_irreversible",
+          "retention": "retain",
+          "prerequisites": [
+            "proofmeter.telemetry.attempt",
+            "proofmeter.vault-events",
+            "proofmeter.registry",
+            "proofmeter.ops-api"
+          ],
+          "evidence": [
+            {
+              "file": "packages/ops-indexer/src/api.ts",
+              "symbol": "app.get(\"/ops/timeline\"",
+              "role": "implementation"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dashboard",
+      "version": "0.3.0",
+      "kind": "offchain",
+      "package": "@proofmeter/dashboard",
+      "evidence": [
+        {
+          "file": "apps/dashboard/src/App.tsx",
+          "symbol": "export function App",
+          "role": "implementation"
+        }
+      ],
+      "consumes": [
+        {
+          "interface": "proofmeter.ops-api",
+          "range": "^1.0",
+          "unknownFields": "ignore",
+          "evidence": [
+            {
+              "file": "apps/dashboard/src/api.ts",
+              "symbol": "return (await r.json()) as T;",
+              "role": "implementation"
+            }
+          ]
+        }
+      ],
+      "effects": [
+        {
+          "id": "revoke-session",
+          "kind": "external_emission",
+          "recovery": "compensatable",
+          "finality": "external_irreversible",
+          "retention": "retain",
+          "prerequisites": ["proofmeter.vault-calls"],
+          "evidence": [
+            {
+              "file": "apps/dashboard/src/revoke.ts",
+              "symbol": "functionName: \"revokeSession\"",
+              "role": "implementation"
+            },
+            {
+              "file": "apps/dashboard/test/revoke.test.ts",
+              "symbol": "allows only the Owner on the expected chain with confirmation",
+              "role": "test"
+            }
+          ],
+          "compensationScope": "access_restoration",
+          "compensatedBy": "owner/create-session",
+          "limits": [
+            "createSession starts a new generation with spent = 0: the session budget is reset, not restored",
+            "the revoked generation can never be un-revoked; the allowlist must be re-specified"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "owner",
+      "version": "unversioned",
+      "kind": "external",
+      "package": "deployments/aevum-testnet.json",
+      "evidence": [
+        {
+          "file": "deployments/aevum-testnet.json",
+          "symbol": "\"owner\": \"0x2C58AfB04FD526618F06006C39EE5923b546C716\"",
+          "role": "implementation"
+        }
+      ],
+      "effects": [
+        {
+          "id": "set-owner-cap",
+          "kind": "external_emission",
+          "recovery": "compensatable",
+          "finality": "external_irreversible",
+          "retention": "retain",
+          "prerequisites": ["proofmeter.vault-calls"],
+          "evidence": [
+            {
+              "file": "contracts/src/PolicyVault.sol",
+              "symbol": "function setOwnerCap(uint256 cap)",
+              "role": "implementation"
+            },
+            {
+              "file": "contracts/test/PolicyVault.t.sol",
+              "symbol": "IPolicyVault.OwnerCapBelowSpent.selector",
+              "role": "test"
+            }
+          ],
+          "compensationScope": "configuration_only",
+          "compensatedBy": "owner/set-owner-cap",
+          "limits": [
+            "restoring a value requires value >= ownerSpent (OwnerCapBelowSpent)",
+            "ownerSpent and payments made meanwhile are not undone"
+          ]
+        },
+        {
+          "id": "set-velocity",
+          "kind": "external_emission",
+          "recovery": "compensatable",
+          "finality": "external_irreversible",
+          "retention": "retain",
+          "prerequisites": ["proofmeter.vault-calls"],
+          "evidence": [
+            {
+              "file": "contracts/src/PolicyVault.sol",
+              "symbol": "function setVelocity(uint256 baseCap, uint256 halfLife_)",
+              "role": "implementation"
+            },
+            {
+              "file": "contracts/test/PolicyVault.t.sol",
+              "symbol": "IPolicyVault.InvalidHalfLife.selector",
+              "role": "test"
+            }
+          ],
+          "compensationScope": "configuration_only",
+          "compensatedBy": "owner/set-velocity",
+          "limits": [
+            "requires 0 < halfLife <= MAX_HALF_LIFE and baseCap <= MAX_VELOCITY_CAP",
+            "the accumulator is checkpointed at each call: the earlier decay path is not restored"
+          ]
+        },
+        {
+          "id": "create-session",
+          "kind": "external_emission",
+          "recovery": "compensatable",
+          "finality": "external_irreversible",
+          "retention": "retain",
+          "prerequisites": ["proofmeter.vault-calls", "proofmeter.registry"],
+          "evidence": [
+            {
+              "file": "contracts/src/PolicyVault.sol",
+              "symbol": "function createSession(",
+              "role": "implementation"
+            },
+            {
+              "file": "contracts/test/PolicyVault.t.sol",
+              "symbol": "IPolicyVault.SessionStillActive.selector",
+              "role": "test"
+            }
+          ],
+          "compensationScope": "access_restoration",
+          "compensatedBy": "owner/revoke-session",
+          "limits": [
+            "reverts while an unexpired, unrevoked session exists",
+            "the generation stays incremented; payments made under it remain irreversible"
+          ]
+        },
+        {
+          "id": "revoke-session",
+          "kind": "external_emission",
+          "recovery": "compensatable",
+          "finality": "external_irreversible",
+          "retention": "retain",
+          "prerequisites": ["proofmeter.vault-calls"],
+          "evidence": [
+            {
+              "file": "contracts/src/PolicyVault.sol",
+              "symbol": "function revokeSession(address key)",
+              "role": "implementation"
+            },
+            {
+              "file": "contracts/test/PolicyVault.t.sol",
+              "symbol": "IPolicyVault.SessionRevoked.selector",
+              "role": "test"
+            }
+          ],
+          "compensationScope": "access_restoration",
+          "compensatedBy": "owner/create-session",
+          "limits": [
+            "createSession starts a new generation with spent = 0: the session budget is reset, not restored",
+            "the revoked generation can never be un-revoked; the allowlist must be re-specified"
+          ]
+        }
+      ]
+    }
+  ],
+  "migrations": []
+}

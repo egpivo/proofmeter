@@ -1,5 +1,5 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { safeMessage } from "@proofmeter/shared";
+import { buildOutcome, safeMessage } from "@proofmeter/shared";
 import { z } from "zod";
 import { PaymentRefused, type ProofMeterAgent } from "./agent.js";
 
@@ -11,37 +11,36 @@ const json = (v: unknown) => ({
     },
   ],
 });
-const fail = (e: unknown) => ({
-  isError: true,
-  content: [
-    {
-      type: "text" as const,
-      text: JSON.stringify(
-        e instanceof PaymentRefused
-          ? {
-              blocked: true,
-              reason: e.reason,
-              stage: e.stage,
-              message: e.message,
-              ...(e.meter
-                ? {
-                    accumulator: e.meter.accumulatorRaw,
-                    velocityCap: e.meter.velocityCapRaw,
-                    halfLifeSec: e.meter.halfLifeSec,
-                    estimatedRetryAfterSec: e.meter.estimatedRetryAfterSec,
-                    estimatedRetryAfterIsEstimate: true,
-                    remainingSessionBudget: e.meter.remainingSessionBudgetRaw,
-                    remainingOwnerBudget: e.meter.remainingOwnerBudgetRaw,
-                    forAmountRaw: e.meter.forAmountRaw,
-                    estimateNote: e.meter.estimateNote,
-                  }
-                : {}),
-            }
-          : { blocked: true, reason: "error", message: safeMessage(e) },
-      ),
-    },
-  ],
-});
+const fail = (e: unknown) => {
+  const outcome =
+    e instanceof PaymentRefused
+      ? e.outcome
+      : buildOutcome({
+          reasonCode: "internal_error",
+          stage: "preflight",
+          transactionState: "not_signed",
+          message: safeMessage(e),
+        });
+  const body = {
+    ...outcome,
+    // legacy fields kept for existing clients
+    blocked: outcome.status === "blocked",
+    reason: outcome.reasonCode,
+    ...(e instanceof PaymentRefused && e.meter && e.reason === "VelocityCapExceeded"
+      ? {
+          accumulator: e.meter.accumulatorRaw,
+          velocityCap: e.meter.velocityCapRaw,
+          halfLifeSec: e.meter.halfLifeSec,
+          estimatedRetryAfterIsEstimate: true,
+          remainingSessionBudget: e.meter.remainingSessionBudgetRaw,
+          remainingOwnerBudget: e.meter.remainingOwnerBudgetRaw,
+          forAmountRaw: e.meter.forAmountRaw,
+          estimateNote: e.meter.estimateNote,
+        }
+      : {}),
+  };
+  return { isError: true, content: [{ type: "text" as const, text: JSON.stringify(body, null, 2) }] };
+};
 
 /** Registers exactly the four ProofMeter tools. Outputs never contain key material. */
 export function createMcpServer(agent: ProofMeterAgent): McpServer {

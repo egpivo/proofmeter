@@ -1,5 +1,14 @@
-export { type AgentOptions, PaymentRefused, ProofMeterAgent } from "./agent.js";
+export { type AgentOptions, PaymentRefused, type PayResult, ProofMeterAgent } from "./agent.js";
 export { AuditStore } from "./audit-store.js";
+export { DEFAULT_FINALITY, type FinalityPolicy, finalHead, isFinalCanonical } from "./finality.js";
+export {
+  type AttemptRow,
+  type JournalRow,
+  LeaseLostError,
+  PaymentJournal,
+  UNRESOLVED_STATES,
+  UnresolvedExistsError,
+} from "./journal.js";
 export {
   assertPayTransaction,
   KeystoreError,
@@ -8,6 +17,7 @@ export {
   type SigningPolicy,
   SigningPolicyViolation,
 } from "./keystore-signer.js";
+export { bindSessionDatabase } from "./session-binding.js";
 export {
   anvilUnlockedSigner,
   injectedAccountSigner,

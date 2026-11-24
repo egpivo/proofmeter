@@ -93,7 +93,7 @@ Acceptance criteria:
 ### Proposed design
 
 - Three role-specific Guardian evaluations: Security, Financial Risk, and Task Intent. Use different model providers where practical and distinct prompts/context/evidence. In v1 they share one Attestor process, host, deployment, control plane, and signing authority; they are not independent failure domains.
-- At least 2 of 3 Guardians sign the same canonical off-chain approval envelope before the Attestor may issue a higher-tier certificate.
+- At least 2 of 3 Guardian evaluations approve the same canonical off-chain approval envelope before the Attestor may issue a higher-tier certificate.
 - The Attestor verifies the quorum and signs the existing `RiskAttestation`, bound to the session and current generation, with the existing maximum 1-hour TTL and attestor-epoch rules.
 - This is a **session-level risk-tier certificate, not a per-payment vote**.
 - If quorum is absent or invalid, no higher-tier certificate is issued and PolicyVault falls back to tier 0. All existing Owner/session/service/velocity limits remain enforced.
@@ -101,7 +101,7 @@ Acceptance criteria:
 
 ### Trust boundary
 
-The quorum is enforced off-chain by one Attestor process. PolicyVault verifies only the configured Attestor signature; it does not independently verify Guardian signatures or the 2-of-3 threshold. All three Guardian evaluations share one process, host, deployment, control plane, and signing authority; a compromised Attestor process can bypass the quorum. The Attestor key remains a trust root for tier elevation and must have no fund-moving permissions. This is a policy gate, not BFT. On-chain M-of-N verification or separately hosted Guardian failure domains are explicitly outside this timebox.
+The quorum is enforced off-chain by one Attestor process. PolicyVault verifies only the configured Attestor signature; it does not independently verify Guardian approvals or the 2-of-3 threshold. All three Guardian evaluations share one process, host, deployment, control plane, and signing authority; a compromised Attestor process can bypass the quorum. The Attestor key remains a trust root for tier elevation and must have no fund-moving permissions. This is a policy gate, not BFT. On-chain M-of-N verification or separately hosted Guardian failure domains are explicitly outside this timebox.
 
 ### Start gate
 

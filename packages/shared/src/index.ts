@@ -5,6 +5,7 @@ export * from "./errors.js";
 export * from "./logs.js";
 export * from "./meter.js";
 export * from "./ops.js";
+export * from "./outcome.js";
 export * from "./payment.js";
 export * from "./summaries.js";
 export * from "./telemetry.js";

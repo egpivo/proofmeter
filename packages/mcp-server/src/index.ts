@@ -1,5 +1,6 @@
-export { type AgentOptions, PaymentRefused, ProofMeterAgent } from "./agent.js";
+export { type AgentOptions, PaymentRefused, type PayResult, ProofMeterAgent } from "./agent.js";
 export { AuditStore } from "./audit-store.js";
+export { type JournalRow, PaymentJournal, UNRESOLVED_STATES } from "./journal.js";
 export {
   assertPayTransaction,
   KeystoreError,

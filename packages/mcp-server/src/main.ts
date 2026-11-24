@@ -68,6 +68,16 @@ async function main() {
     audits: new AuditStore(mcpDb),
     telemetry: new TelemetryStore(opsDb),
   });
+  // Reconcile any payment left unresolved by a previous process (never signs or broadcasts).
+  try {
+    const open = await agent.reconcilePending();
+    if (open.length > 0)
+      console.error(`${open.length} payment(s) still unresolved; new payments are held until reconciled`);
+  } catch (e) {
+    console.error(
+      `startup reconciliation unavailable: ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`,
+    );
+  }
   const { createMcpServer } = await import("./tools.js");
   await createMcpServer(agent).connect(new StdioServerTransport());
 }

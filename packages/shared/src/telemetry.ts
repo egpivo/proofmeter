@@ -4,7 +4,15 @@ import { z } from "zod";
  * Off-chain payment-attempt telemetry. Failed transactions emit no Receipt, so blocked/failed
  * attempts are only ever known from this explicitly labelled, off-chain record.
  */
-export const AttemptStageSchema = z.enum(["preflight", "simulation", "broadcast", "provider"]);
+export const AttemptStageSchema = z.enum([
+  "preflight",
+  "simulation",
+  "signing",
+  "broadcast",
+  "confirmation",
+  "provider",
+  "reconciliation",
+]);
 export const AttemptOutcomeSchema = z.enum(["success", "blocked", "failed", "pending"]);
 
 export const PaymentAttemptSchema = z.object({

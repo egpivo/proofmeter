@@ -384,7 +384,7 @@ export class ProofMeterAgent {
         ctx.retry = true;
         ctx.requestId = resumed.retry.requestId;
         ctx.amount = BigInt(resumed.retry.amountRaw);
-        if (!this.journal.transition(resumed.retry.requestId, ["retry_ready"], "validated"))
+        if (!this.journal.transition(resumed.retry.requestId, ["retry_ready"], "validated", {}, this.owner))
           throw this.unresolvedError(this.journal.get(resumed.retry.requestId) as JournalRow);
         return await this.executePayment(resumed.retry.requestId, maxAmountRaw, ctx);
       }
@@ -435,7 +435,20 @@ export class ProofMeterAgent {
   private releasePreSign(ctx: Ctx, reason: string): void {
     if (!ctx.requestId) return;
     const back = ctx.retry && RETRYABLE_REASONS.has(reason);
-    this.journal.transition(ctx.requestId, PRE_SIGN, back ? "retry_ready" : "rejected", { reason });
+    try {
+      // Fenced: a process whose lease expired must never touch the row again. On the retry path the
+      // new lease holder may already be working on this same requestId.
+      this.journal.transition(
+        ctx.requestId,
+        PRE_SIGN,
+        back ? "retry_ready" : "rejected",
+        { reason },
+        this.owner,
+      );
+    } catch (e) {
+      if (!(e instanceof LeaseLostError)) throw e;
+      // lease lost: leave the row to its current owner (or to the next holder's abandoned-row sweep)
+    }
   }
 
   /**
@@ -500,7 +513,7 @@ export class ProofMeterAgent {
 
     // 3. validate the requirement against our own configuration (never trust the provider)
     this.validateRequirement(req, (reason, stage, detail) => this.refuse(ctx, reason, stage, detail));
-    this.journal.transition(req.requestId, ["quoted"], "validated");
+    this.journal.transition(req.requestId, ["quoted"], "validated", {}, this.owner);
     return this.executePayment(req.requestId, maxAmountRaw, ctx);
   }
 
@@ -620,7 +633,7 @@ export class ProofMeterAgent {
       return refuse(revertErrorName(e) ?? "simulation_failed", "simulation", safeMessage(e));
     }
 
-    this.journal.transition(q.requestId, ["validated"], "simulated");
+    this.journal.transition(q.requestId, ["validated"], "simulated", {}, this.owner);
 
     // 6. sign locally, derive the hash from the signed bytes, persist it BEFORE broadcasting
     ctx.stage = "signing";
@@ -735,9 +748,13 @@ export class ProofMeterAgent {
     const j = this.journal;
     // a crashed retry keeps its proven-reverted quote; a fresh quote that never signed is closed
     for (const r of j.abandonedPreSign(this.address))
-      j.transition(r.requestId, PRE_SIGN, r.attempt > 0 ? "retry_ready" : "rejected", {
-        reason: r.attempt > 0 ? "retry_interrupted" : "abandoned_before_signing",
-      });
+      j.transition(
+        r.requestId,
+        PRE_SIGN,
+        r.attempt > 0 ? "retry_ready" : "rejected",
+        { reason: r.attempt > 0 ? "retry_interrupted" : "abandoned_before_signing" },
+        this.owner,
+      );
     let delivered: PayResult | undefined;
     for (const row of j.unresolved(this.address)) {
       try {
@@ -774,7 +791,13 @@ export class ProofMeterAgent {
     // close it rather than hold the session forever. Its history stays in the journal.
     for (const r of still)
       if (r !== retry)
-        j.transition(r.requestId, ["retry_ready"], "rejected", { reason: "abandoned_after_proven_revert" });
+        j.transition(
+          r.requestId,
+          ["retry_ready"],
+          "rejected",
+          { reason: "abandoned_after_proven_revert" },
+          this.owner,
+        );
     return retry ? { retry } : undefined;
   }
 

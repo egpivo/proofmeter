@@ -33,6 +33,7 @@ import {
   type Hex,
   http,
   keccak256,
+  type PublicClient,
   parseEther,
   sha256,
   toBytes,
@@ -624,6 +625,88 @@ describe("R3: one payment at a time per session across processes sharing the jou
     expect(j.get(row.requestId)?.state).toBe("simulated");
     expect(j.attempts(row.requestId)).toHaveLength(0);
     s2.close();
+  }, 90_000);
+
+  it("R3-1: a stale lease holder paused mid-retry cannot mutate the new holder's retry row", async () => {
+    const resource = "/v1/market-data/ETH";
+    const db = "r3-stale-retry.sqlite";
+    const { acct, q, bad } = await revertedAttempt(resource, db);
+    await finalize();
+    const prep = agentFor(acct, db);
+    expect((await prep.agent.reconcilePending())[0]?.state).toBe("retry_ready");
+    prep.audits.close();
+    const before = await chainState(acct.address);
+
+    /** Public client whose estimateContractGas parks until released (deterministic interleaving). */
+    const gated = () => {
+      let release!: () => void;
+      let entered!: () => void;
+      const gate = new Promise<void>((r) => {
+        release = r;
+      });
+      const reached = new Promise<void>((r) => {
+        entered = r;
+      });
+      const client = {
+        ...fx.publicClient,
+        estimateContractGas: async (args: Parameters<PublicClient["estimateContractGas"]>[0]) => {
+          entered();
+          await gate;
+          return fx.publicClient.estimateContractGas(args);
+        },
+      } as PublicClient;
+      return { client, release, reached };
+    };
+    const ga = gated();
+    const gb = gated();
+    const A = agentFor(acct, db, { publicClient: ga.client, leaseTtlMs: 600_000 });
+    const B = agentFor(acct, db, { publicClient: gb.client, leaseTtlMs: 600_000, leaseWaitMs: 10_000 });
+
+    // 1. A starts the retry and parks in estimateContractGas (row: validated, A holds the lease)
+    const pA = A.agent.payAndCall(resource).then(
+      (r) => ({ ok: true as const, r }),
+      (e: PaymentRefused) => ({ ok: false as const, e }),
+    );
+    await ga.reached;
+    expect(A.agent.journal.get(q.requestId)?.state).toBe("validated");
+    // 2. A's lease expires while A is still alive (stalled)
+    const raw = new DatabaseSync(join(dir, db));
+    raw.exec("UPDATE session_leases SET expires_at_ms = 0");
+    raw.close();
+    // 3. B takes over and starts the SAME retry; it parks too (row: validated again, B holds the lease)
+    const pB = B.agent.payAndCall(resource);
+    await gb.reached;
+    const rowB = B.agent.journal.get(q.requestId);
+    expect(rowB?.state).toBe("validated");
+    const historyAtB = B.agent.journal.transitions(q.requestId).length;
+    // 4. resume A: every write it attempts is fenced out; it must not touch B's row
+    ga.release();
+    const a = await pA;
+    expect(a.ok).toBe(false);
+    const ea = (a as { e: PaymentRefused }).e;
+    expect(ea.outcome).toMatchObject({ reasonCode: "session_busy", transactionState: "not_signed" });
+    expect(B.agent.journal.get(q.requestId)?.state).toBe("validated");
+    expect(B.agent.journal.transitions(q.requestId)).toHaveLength(historyAtB);
+    // 5. resume B: it persists its signature and completes the payment with the original requestId
+    gb.release();
+    const res = await pB;
+    expect(res.outcome.status).toBe("delivered");
+    expect(res.audit.requestId.toLowerCase()).toBe(q.requestId.toLowerCase());
+    const attempts = B.agent.journal.attempts(q.requestId);
+    expect(attempts.map((x) => x.txHash)).toEqual([
+      bad.hash.toLowerCase(),
+      res.audit.transactionHash.toLowerCase(),
+    ]);
+    const after = await chainState(acct.address);
+    expect(after.receipts.length - before.receipts.length).toBe(1);
+    expect(after.transfers.length - before.transfers.length).toBe(1);
+    expect(after.ownerSpent - before.ownerSpent).toBe(PRICE);
+    expect(after.nonce - before.nonce).toBe(1);
+    expect((await receiptsFor(q.requestId)).length).toBe(1);
+    expect(providerRow(q.requestId)?.status).toBe("delivered");
+    expect(B.agent.journal.get(q.requestId)?.state).toBe("delivered");
+    A.audits.close();
+    B.audits.close();
   }, 90_000);
 
   it("a second journal database for the same session is refused at startup", () => {

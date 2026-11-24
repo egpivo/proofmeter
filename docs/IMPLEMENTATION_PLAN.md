@@ -1,6 +1,6 @@
 # Implementation Plan
 
-Issue specifications. Created as GitHub issues #1–#10 (in this order) on 2026-11-22; dependencies refer to those numbers. Total estimate: 110 engineering hours.
+Issue specifications. Created as GitHub issues #1–#10 (in this order) on 2026-11-22; dependencies refer to those numbers. Original estimates total 110 engineering hours; current delivery order and optional work are governed by [docs/ROADMAP.md](ROADMAP.md).
 
 | # | Title | Estimate (h) | Depends on |
 |---|---|---|---|
@@ -10,10 +10,10 @@ Issue specifications. Created as GitHub issues #1–#10 (in this order) on 2026-
 | 4 | Aevum deployment and verification | 6 | #2 |
 | 5 | Provider API with HTTP 402 payment flow | 16 | #4 |
 | 6 | MCP server integration | 12 | #5 |
-| 7 | Risk Attestor | 12 | #4 |
-| 8 | Evidence CLI | 10 | #4 |
-| 9 | Owner dashboard | 14 | #4,#8 |
-| 10 | Demo and submission | 8 | #5,#6,#7,#8,#9 |
+| 7 | Optional 2-of-3 Guardian Risk Attestor stretch | 12 | #4; gated on live demo completion |
+| 8 | Post-MVP Evidence CLI | 10 | #4; not a demo dependency |
+| 9 | Owner dashboard | 14 | #4,#5,#6 |
+| 10 | Demo and submission | 8 | #5,#6,#9 |
 
 ## 1. Repository bootstrap and CI
 
@@ -81,22 +81,42 @@ Acceptance criteria:
 - [ ] Key material never logged; per-runtime config
 - [ ] Integration test: Claude and Codex instances share one vault; revoking one leaves the other working
 
-## 7. Risk Attestor
+## 7. Optional 2-of-3 Guardian Risk Attestor stretch
 
-- Estimate: 12h · Depends on: #4 · Area: attestor
+- Estimate: maximum 12 engineering hours across 2026-12-05–2026-12-06.
+- Depends on: live Aevum payment plus all four demo scenarios passing on Aevum Testnet.
+- Area: attestor, guardian-consensus.
+- **Not an MVP dependency.** If the gate is not met, or the work is not complete within the timebox, defer it to the README/roadmap. Do not delay the 2026-12-10 submission.
+- **No Solidity changes:** reuse the existing EIP-712 `RiskAttestation`.
 
-Acceptance criteria:
-- [ ] Off-chain signer producing EIP-712 RiskAttestation (domain: "ProofMeter PolicyVault", "1", chainId 44005, vault)
-- [ ] Binds session + current generation; short validUntil
-- [ ] Consumes off-chain failed-request telemetry (failed txs emit no events)
-- [ ] dataWatermark = dataset/version hash; documented as reference, not truth proof
-- [ ] Key isolation: attestor key has no vault permissions
+### Proposed design
 
-## 8. Evidence CLI
+- Three heterogeneous Guardians: Security, Financial Risk, and Task Intent. Use different model providers and independently isolated processes, keys, prompts/context, and evidence inputs.
+- At least 2 of 3 Guardians sign the same canonical off-chain approval envelope before the Attestor may issue a higher-tier certificate.
+- The Attestor verifies the quorum and signs the existing `RiskAttestation`, bound to the session and current generation, with the existing maximum 1-hour TTL and attestor-epoch rules.
+- This is a **session-level risk-tier certificate, not a per-payment vote**.
+- If quorum is absent or invalid, no higher-tier certificate is issued and PolicyVault falls back to tier 0. All existing Owner/session/service/velocity limits remain enforced.
+- Retain the Guardian decision bundle off-chain; `dataWatermark` may commit to its digest.
 
-- Estimate: 10h · Depends on: #4 · Area: evidence-cli
+### Trust boundary
 
-Acceptance criteria:
+The quorum is enforced off-chain. PolicyVault verifies only the configured Attestor signature; it does not independently verify Guardian signatures or the 2-of-3 threshold. The Attestor key remains a trust root for tier elevation and must have no fund-moving permissions. A compromised Attestor can issue a higher-tier certificate without quorum. On-chain M-of-N verification is explicitly outside this timebox.
+
+### Start gate
+
+Do not start until the following four Aevum Testnet scenarios pass:
+1. A real Claude MCP/provider purchase with independently verified Receipt.
+2. Claude and Codex both pay from the shared Owner budget.
+3. A burst is blocked by `VelocityCapExceeded` and a retry succeeds after decay.
+4. Owner revokes Claude and Codex continues to pay.
+
+## 8. Post-MVP Evidence CLI
+
+- Estimate: 10h · Depends on: #4 · Area: evidence-cli.
+- **Not required for the hackathon demo:** the Provider/API flow already verifies payment receipts and emits audit JSON. Keep the standalone CLI deferred unless a later user need justifies it.
+
+### Future acceptance criteria
+
 - [ ] packages/evidence-cli: fetch Receipt logs by vault / requestId
 - [ ] Cross-check against registry ServiceRegistered/ServiceUpdated history (price + payee at version)
 - [ ] Verify token Transfer log matches Receipt amount/payee in same tx
@@ -104,14 +124,14 @@ Acceptance criteria:
 
 ## 9. Owner dashboard
 
-- Estimate: 14h · Depends on: #4,#8 · Area: dashboard
+- Estimate: 14h · Depends on: #4,#5,#6 · Area: dashboard
 
 Acceptance criteria:
 - [ ] apps/dashboard: vault balance, ownerCap/ownerSpent, live decaying accumulator vs tier caps
 - [ ] Sessions table with generation, caps, expiry, revoke action
 - [ ] Receipt feed with explorer links
 
-## 10. Demo and submission
+
 
 - Estimate: 8h · Depends on: #5,#6,#7,#8,#9 · Area: demo
 

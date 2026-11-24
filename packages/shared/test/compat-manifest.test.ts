@@ -2,7 +2,12 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { type ManifestInput, rangeAccepts, validateManifest } from "../src/compat/index.js";
+import {
+  type ManifestInput,
+  rangeAccepts,
+  validateManifest,
+  WARNING_CONSEQUENCE,
+} from "../src/compat/index.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, "../../..");
@@ -446,7 +451,75 @@ describe("compat manifest: the real ProofMeter manifest", () => {
   });
   it("reports unresolved declarations as warnings instead of inferring them", () => {
     const w = r.warnings.map((x) => `${x.code}@${x.at}`);
-    expect(w).toContain("fields_not_enumerated@interfaces[proofmeter.ops-api]");
-    expect(w).toContain("consumer_contract_missing@components[dashboard].consumes[proofmeter.ops-api]");
+    expect(w).toContain("fields_not_enumerated@interfaces[proofmeter.vault-events]");
+    expect(w).toContain(
+      "consumer_contract_missing@components[ops-indexer].consumes[proofmeter.vault-events]",
+    );
+    expect(w).toContain("no_declared_consumer@interfaces[proofmeter.eip712-attestation]");
+  });
+  it("declares the ops-api fields and exactly which of them the Dashboard reads", () => {
+    const ops = r.manifest?.interfaces.find((i) => i.id === "proofmeter.ops-api");
+    const dash = r.manifest?.components.find((c) => c.id === "dashboard")?.consumes[0];
+    const all = Object.keys(ops?.fields ?? {});
+    const read = Object.keys(dash?.fieldsUsed ?? {});
+    expect(all.length).toBeGreaterThan(0);
+    expect(read.every((f) => all.includes(f))).toBe(true);
+    // fields the Dashboard does not read, from the source of App.tsx / blocks.tsx
+    const ignored = all.filter((f) => !read.includes(f)).sort();
+    expect(ignored).toEqual(
+      [
+        "overview.derived.receiptsLast60m",
+        "overview.network.explorerUrl",
+        "overview.network.registry",
+        "overview.network.token",
+        "receipts.receipts[].blockNumber",
+        "receipts.receipts[].session",
+        "receipts.source",
+        "sessions.source",
+        "summaries.generatedAt",
+        "summaries.rules.attemptWindowSec",
+        "timeline.entries[].session",
+        "timeline.generatedAt",
+        "timeline.vault",
+        "visuals.budget.reconciliation.differenceRaw",
+        "visuals.budget.reconciliation.source",
+        "visuals.budget.segments[].sessions",
+        "visuals.budget.segments[].source",
+        "visuals.readAtBlock",
+        "visuals.velocity.activeBlock.session",
+        "visuals.velocity.activeBlock.source",
+        "visuals.velocity.projection.source",
+        "visuals.velocity.source",
+      ].sort(),
+    );
+  });
+  it("the Dashboard's revokeSession depends on ops-api values it sends on chain", () => {
+    const eff = r.manifest?.components.find((c) => c.id === "dashboard")?.effects[0];
+    expect(eff?.prerequisites).toContain("proofmeter.ops-api");
+    expect(eff?.finality).toBe("external_irreversible");
+  });
+});
+
+describe("compat manifest: unresolved declarations can only become UNKNOWN", () => {
+  it("every warning code emitted (real manifest and fixtures) has a declared UNKNOWN consequence", () => {
+    const real = validateManifest(realManifest(), { readSource });
+    const bare = validateManifest(realManifest()); // evidence unchecked
+    const seen = new Set([...real.warnings, ...bare.warnings].map((w) => w.code));
+    for (const c of seen) expect(Object.keys(WARNING_CONSEQUENCE)).toContain(c);
+    expect(seen.has("evidence_unchecked")).toBe(true);
+  });
+  it("a consumer edge without fieldsUsed or unknownFields is reported, never treated as resolved", () => {
+    const m = realManifest() as Fx;
+    const dash = m.components.find((c: { id: string }) => c.id === "dashboard");
+    delete dash.consumes[0].fieldsUsed;
+    delete dash.consumes[0].unknownFields;
+    const v = validateManifest(m, { readSource });
+    const at = "components[dashboard].consumes[proofmeter.ops-api]";
+    expect(v.warnings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ at, code: "consumer_contract_missing" }),
+        expect.objectContaining({ at, code: "unknown_fields_undeclared" }),
+      ]),
+    );
   });
 });

@@ -647,10 +647,963 @@
       "definition": [
         {
           "file": "packages/shared/src/ops.ts",
+          "symbol": "export interface OpsOverview",
+          "role": "implementation"
+        },
+        {
+          "file": "packages/shared/src/ops.ts",
+          "symbol": "export interface OpsSession",
+          "role": "implementation"
+        },
+        {
+          "file": "packages/shared/src/ops.ts",
+          "symbol": "export interface OpsReceipt",
+          "role": "implementation"
+        },
+        {
+          "file": "packages/shared/src/ops.ts",
+          "symbol": "export interface OpsSummaries",
+          "role": "implementation"
+        },
+        {
+          "file": "packages/shared/src/ops.ts",
+          "symbol": "export interface OpsVisuals",
+          "role": "implementation"
+        },
+        {
+          "file": "packages/shared/src/ops.ts",
           "symbol": "export interface OpsTimeline",
           "role": "implementation"
+        },
+        {
+          "file": "packages/shared/src/visuals.ts",
+          "symbol": "export interface BudgetBar",
+          "role": "implementation"
+        },
+        {
+          "file": "packages/shared/src/visuals.ts",
+          "symbol": "export interface ActiveVelocityBlock",
+          "role": "implementation"
+        },
+        {
+          "file": "packages/shared/src/summaries.ts",
+          "symbol": "export interface SummaryConfig",
+          "role": "implementation"
+        },
+        {
+          "file": "packages/ops-indexer/src/api.ts",
+          "symbol": "sessions: await sessions()",
+          "role": "implementation"
+        },
+        {
+          "file": "packages/ops-indexer/src/api.ts",
+          "symbol": "return { source: \"onchain (indexed vault Receipt events)\", receipts }",
+          "role": "implementation"
         }
-      ]
+      ],
+      "fields": {
+        "overview.network.name": {
+          "type": "string",
+          "optional": false,
+          "semantic": "network.name",
+          "meaning": 1,
+          "unit": "label"
+        },
+        "overview.network.chainId": {
+          "type": "int",
+          "optional": false,
+          "semantic": "network.chain_id",
+          "meaning": 1,
+          "unit": "eip155_chain_id",
+          "constraints": {
+            "min": 1
+          }
+        },
+        "overview.network.vault": {
+          "type": "address",
+          "optional": false,
+          "semantic": "deployment.vault",
+          "meaning": 1,
+          "unit": "evm_address"
+        },
+        "overview.network.registry": {
+          "type": "address",
+          "optional": false,
+          "semantic": "deployment.registry",
+          "meaning": 1,
+          "unit": "evm_address"
+        },
+        "overview.network.token": {
+          "type": "address",
+          "optional": false,
+          "semantic": "deployment.token",
+          "meaning": 1,
+          "unit": "evm_address"
+        },
+        "overview.network.tokenDecimals": {
+          "type": "int",
+          "optional": false,
+          "semantic": "token.decimals",
+          "meaning": 1,
+          "unit": "decimals",
+          "constraints": {
+            "min": 0
+          }
+        },
+        "overview.network.explorerUrl": {
+          "type": "string",
+          "optional": true,
+          "semantic": "network.explorer_url",
+          "meaning": 1,
+          "unit": "url"
+        },
+        "overview.network.owner": {
+          "type": "address",
+          "optional": false,
+          "semantic": "vault.owner",
+          "meaning": 1,
+          "unit": "evm_address"
+        },
+        "overview.onchain.readAtBlock": {
+          "type": "uint-string",
+          "optional": false,
+          "semantic": "read.block_number",
+          "meaning": 1,
+          "unit": "block_number(decimal_string)"
+        },
+        "overview.onchain.vaultBalanceRaw": {
+          "type": "uint-string",
+          "optional": false,
+          "semantic": "vault.balance",
+          "meaning": 1,
+          "unit": "token_base_units(decimal_string)",
+          "constraints": {
+            "pattern": "^[0-9]+$"
+          }
+        },
+        "overview.onchain.ownerCapRaw": {
+          "type": "uint-string",
+          "optional": false,
+          "semantic": "vault.owner_cap",
+          "meaning": 1,
+          "unit": "token_base_units(decimal_string)",
+          "constraints": {
+            "pattern": "^[0-9]+$"
+          }
+        },
+        "overview.onchain.ownerSpentRaw": {
+          "type": "uint-string",
+          "optional": false,
+          "semantic": "vault.owner_spent",
+          "meaning": 1,
+          "unit": "token_base_units(decimal_string)",
+          "constraints": {
+            "pattern": "^[0-9]+$"
+          }
+        },
+        "overview.onchain.ownerRemainingRaw": {
+          "type": "uint-string",
+          "optional": false,
+          "semantic": "vault.owner_remaining",
+          "meaning": 1,
+          "unit": "token_base_units(decimal_string)",
+          "constraints": {
+            "pattern": "^[0-9]+$"
+          }
+        },
+        "overview.onchain.accumulatorRaw": {
+          "type": "uint-string",
+          "optional": false,
+          "semantic": "vault.velocity_accumulator",
+          "meaning": 1,
+          "unit": "token_base_units(decimal_string)",
+          "constraints": {
+            "pattern": "^[0-9]+$"
+          }
+        },
+        "overview.onchain.velocityCapRaw": {
+          "type": "uint-string",
+          "optional": false,
+          "semantic": "vault.velocity_cap_tier0",
+          "meaning": 1,
+          "unit": "token_base_units(decimal_string)",
+          "constraints": {
+            "pattern": "^[0-9]+$"
+          }
+        },
+        "overview.onchain.halfLifeSeconds": {
+          "type": "int",
+          "optional": false,
+          "semantic": "vault.half_life",
+          "meaning": 1,
+          "unit": "seconds",
+          "constraints": {
+            "min": 0
+          }
+        },
+        "overview.derived.spentLast10mRaw": {
+          "type": "uint-string",
+          "optional": false,
+          "semantic": "derived.spent_10m",
+          "meaning": 1,
+          "unit": "token_base_units(decimal_string)",
+          "constraints": {
+            "pattern": "^[0-9]+$"
+          }
+        },
+        "overview.derived.spentLast60mRaw": {
+          "type": "uint-string",
+          "optional": false,
+          "semantic": "derived.spent_60m",
+          "meaning": 1,
+          "unit": "token_base_units(decimal_string)",
+          "constraints": {
+            "pattern": "^[0-9]+$"
+          }
+        },
+        "overview.derived.receiptsLast60m": {
+          "type": "int",
+          "optional": false,
+          "semantic": "derived.receipts_60m",
+          "meaning": 1,
+          "unit": "count",
+          "constraints": {
+            "min": 0
+          }
+        },
+        "overview.indexer.checkpointBlock": {
+          "type": "uint-string",
+          "optional": true,
+          "semantic": "indexer.checkpoint",
+          "meaning": 1,
+          "unit": "block_number(decimal_string)"
+        },
+        "sessions.source": {
+          "type": "string",
+          "optional": false,
+          "semantic": "response.source",
+          "meaning": 1,
+          "unit": "label"
+        },
+        "sessions.sessions[].label": {
+          "type": "string",
+          "optional": false,
+          "semantic": "session.label",
+          "meaning": 1,
+          "unit": "label"
+        },
+        "sessions.sessions[].address": {
+          "type": "address",
+          "optional": false,
+          "semantic": "session.key",
+          "meaning": 1,
+          "unit": "evm_address"
+        },
+        "sessions.sessions[].generation": {
+          "type": "uint-string",
+          "optional": false,
+          "semantic": "session.generation",
+          "meaning": 1,
+          "unit": "generation(decimal_string)"
+        },
+        "sessions.sessions[].perTxCapRaw": {
+          "type": "uint-string",
+          "optional": false,
+          "semantic": "session.per_tx_cap",
+          "meaning": 1,
+          "unit": "token_base_units(decimal_string)",
+          "constraints": {
+            "pattern": "^[0-9]+$"
+          }
+        },
+        "sessions.sessions[].sessionCapRaw": {
+          "type": "uint-string",
+          "optional": false,
+          "semantic": "session.cap",
+          "meaning": 1,
+          "unit": "token_base_units(decimal_string)",
+          "constraints": {
+            "pattern": "^[0-9]+$"
+          }
+        },
+        "sessions.sessions[].spentRaw": {
+          "type": "uint-string",
+          "optional": false,
+          "semantic": "session.spent",
+          "meaning": 1,
+          "unit": "token_base_units(decimal_string)",
+          "constraints": {
+            "pattern": "^[0-9]+$"
+          }
+        },
+        "sessions.sessions[].remainingRaw": {
+          "type": "uint-string",
+          "optional": false,
+          "semantic": "session.remaining",
+          "meaning": 1,
+          "unit": "token_base_units(decimal_string)",
+          "constraints": {
+            "pattern": "^[0-9]+$"
+          }
+        },
+        "sessions.sessions[].remainingPct": {
+          "type": "number",
+          "optional": false,
+          "semantic": "session.remaining_pct",
+          "meaning": 1,
+          "unit": "percent",
+          "constraints": {
+            "min": 0,
+            "max": 100
+          }
+        },
+        "sessions.sessions[].expiry": {
+          "type": "int",
+          "optional": false,
+          "semantic": "session.expiry",
+          "meaning": 1,
+          "unit": "unix_seconds(chain)",
+          "constraints": {
+            "min": 0
+          }
+        },
+        "sessions.sessions[].status": {
+          "type": "string",
+          "optional": false,
+          "semantic": "session.status",
+          "meaning": 1,
+          "unit": "enum",
+          "constraints": {
+            "enum": ["active", "revoked", "expired"]
+          }
+        },
+        "receipts.source": {
+          "type": "string",
+          "optional": false,
+          "semantic": "response.source",
+          "meaning": 1,
+          "unit": "label"
+        },
+        "receipts.receipts[].requestId": {
+          "type": "bytes32",
+          "optional": false,
+          "semantic": "receipt.request_id",
+          "meaning": 1,
+          "unit": "bytes32_hex"
+        },
+        "receipts.receipts[].session": {
+          "type": "address",
+          "optional": false,
+          "semantic": "receipt.session",
+          "meaning": 1,
+          "unit": "evm_address"
+        },
+        "receipts.receipts[].runtime": {
+          "type": "string",
+          "optional": false,
+          "semantic": "receipt.runtime_label",
+          "meaning": 1,
+          "unit": "label_or_address"
+        },
+        "receipts.receipts[].serviceId": {
+          "type": "bytes32",
+          "optional": false,
+          "semantic": "receipt.service_id",
+          "meaning": 1,
+          "unit": "bytes32_hex"
+        },
+        "receipts.receipts[].serviceLabel": {
+          "type": "string",
+          "optional": true,
+          "semantic": "service.label",
+          "meaning": 1,
+          "unit": "label"
+        },
+        "receipts.receipts[].amountRaw": {
+          "type": "uint-string",
+          "optional": false,
+          "semantic": "receipt.amount",
+          "meaning": 1,
+          "unit": "token_base_units(decimal_string)",
+          "constraints": {
+            "pattern": "^[0-9]+$"
+          }
+        },
+        "receipts.receipts[].timestamp": {
+          "type": "int",
+          "optional": false,
+          "semantic": "receipt.block_time",
+          "meaning": 1,
+          "unit": "unix_seconds(chain)",
+          "constraints": {
+            "min": 0
+          }
+        },
+        "receipts.receipts[].txHash": {
+          "type": "bytes32",
+          "optional": false,
+          "semantic": "receipt.tx_hash",
+          "meaning": 1,
+          "unit": "bytes32_hex"
+        },
+        "receipts.receipts[].blockNumber": {
+          "type": "uint-string",
+          "optional": false,
+          "semantic": "receipt.block_number",
+          "meaning": 1,
+          "unit": "block_number(decimal_string)"
+        },
+        "receipts.receipts[].explorerUrl": {
+          "type": "string",
+          "optional": true,
+          "semantic": "receipt.explorer_url",
+          "meaning": 1,
+          "unit": "url"
+        },
+        "receipts.receipts[].verification": {
+          "type": "string",
+          "optional": false,
+          "semantic": "receipt.transfer_match",
+          "meaning": 1,
+          "unit": "enum",
+          "constraints": {
+            "enum": ["verified", "mismatch"]
+          }
+        },
+        "summaries.generatedAt": {
+          "type": "int",
+          "optional": false,
+          "semantic": "summaries.generated_at",
+          "meaning": 1,
+          "unit": "unix_seconds",
+          "constraints": {
+            "min": 0
+          }
+        },
+        "summaries.rules.windowSec": {
+          "type": "int",
+          "optional": false,
+          "semantic": "rules.window",
+          "meaning": 1,
+          "unit": "seconds",
+          "constraints": {
+            "min": 1
+          }
+        },
+        "summaries.rules.baselineSec": {
+          "type": "int",
+          "optional": false,
+          "semantic": "rules.baseline",
+          "meaning": 1,
+          "unit": "seconds",
+          "constraints": {
+            "min": 1
+          }
+        },
+        "summaries.rules.minBaselineObservations": {
+          "type": "int",
+          "optional": false,
+          "semantic": "rules.min_baseline_obs",
+          "meaning": 1,
+          "unit": "count",
+          "constraints": {
+            "min": 0
+          }
+        },
+        "summaries.rules.rateMultiplierThreshold": {
+          "type": "number",
+          "optional": false,
+          "semantic": "rules.rate_multiplier",
+          "meaning": 1,
+          "unit": "ratio",
+          "constraints": {
+            "min": 0
+          }
+        },
+        "summaries.rules.lowBudgetPct": {
+          "type": "number",
+          "optional": false,
+          "semantic": "rules.low_budget_pct",
+          "meaning": 1,
+          "unit": "percent",
+          "constraints": {
+            "min": 0,
+            "max": 100
+          }
+        },
+        "summaries.rules.attemptWindowSec": {
+          "type": "int",
+          "optional": false,
+          "semantic": "rules.attempt_window",
+          "meaning": 1,
+          "unit": "seconds",
+          "constraints": {
+            "min": 0
+          }
+        },
+        "summaries.items[].kind": {
+          "type": "string",
+          "optional": false,
+          "semantic": "summary.kind",
+          "meaning": 1,
+          "unit": "enum",
+          "constraints": {
+            "enum": ["summary", "exception"]
+          }
+        },
+        "summaries.items[].source": {
+          "type": "string",
+          "optional": false,
+          "semantic": "summary.source",
+          "meaning": 1,
+          "unit": "enum",
+          "constraints": {
+            "enum": ["onchain", "offchain-telemetry", "derived"]
+          }
+        },
+        "summaries.items[].code": {
+          "type": "string",
+          "optional": false,
+          "semantic": "summary.code",
+          "meaning": 1,
+          "unit": "code"
+        },
+        "summaries.items[].text": {
+          "type": "string",
+          "optional": false,
+          "semantic": "summary.text",
+          "meaning": 1,
+          "unit": "free_text"
+        },
+        "summaries.items[].subject": {
+          "type": "string",
+          "optional": true,
+          "semantic": "summary.subject",
+          "meaning": 1,
+          "unit": "label"
+        },
+        "visuals.readAtBlock": {
+          "type": "uint-string",
+          "optional": false,
+          "semantic": "read.block_number",
+          "meaning": 1,
+          "unit": "block_number(decimal_string)"
+        },
+        "visuals.budget.ownerCapRaw": {
+          "type": "uint-string",
+          "optional": false,
+          "semantic": "vault.owner_cap",
+          "meaning": 1,
+          "unit": "token_base_units(decimal_string)",
+          "constraints": {
+            "pattern": "^[0-9]+$"
+          }
+        },
+        "visuals.budget.ownerSpentRaw": {
+          "type": "uint-string",
+          "optional": false,
+          "semantic": "vault.owner_spent",
+          "meaning": 1,
+          "unit": "token_base_units(decimal_string)",
+          "constraints": {
+            "pattern": "^[0-9]+$"
+          }
+        },
+        "visuals.budget.receiptsTotalRaw": {
+          "type": "uint-string",
+          "optional": false,
+          "semantic": "derived.receipts_total",
+          "meaning": 1,
+          "unit": "token_base_units(decimal_string)",
+          "constraints": {
+            "pattern": "^[0-9]+$"
+          }
+        },
+        "visuals.budget.remainingRaw": {
+          "type": "uint-string",
+          "optional": false,
+          "semantic": "vault.owner_remaining",
+          "meaning": 1,
+          "unit": "token_base_units(decimal_string)",
+          "constraints": {
+            "pattern": "^[0-9]+$"
+          }
+        },
+        "visuals.budget.segments[].runtime": {
+          "type": "string",
+          "optional": false,
+          "semantic": "segment.runtime_label",
+          "meaning": 1,
+          "unit": "label"
+        },
+        "visuals.budget.segments[].sessions": {
+          "type": "array",
+          "optional": false,
+          "semantic": "segment.session_keys",
+          "meaning": 1,
+          "unit": "evm_address_list"
+        },
+        "visuals.budget.segments[].amountRaw": {
+          "type": "uint-string",
+          "optional": false,
+          "semantic": "segment.spent",
+          "meaning": 1,
+          "unit": "token_base_units(decimal_string)",
+          "constraints": {
+            "pattern": "^[0-9]+$"
+          }
+        },
+        "visuals.budget.segments[].receipts": {
+          "type": "int",
+          "optional": false,
+          "semantic": "segment.receipt_count",
+          "meaning": 1,
+          "unit": "count",
+          "constraints": {
+            "min": 0
+          }
+        },
+        "visuals.budget.segments[].generations": {
+          "type": "array",
+          "optional": false,
+          "semantic": "segment.generations",
+          "meaning": 1,
+          "unit": "generation_list"
+        },
+        "visuals.budget.segments[].source": {
+          "type": "string",
+          "optional": false,
+          "semantic": "segment.source",
+          "meaning": 1,
+          "unit": "enum",
+          "constraints": {
+            "enum": ["onchain"]
+          }
+        },
+        "visuals.budget.reconciliation.status": {
+          "type": "string",
+          "optional": false,
+          "semantic": "budget.reconciliation",
+          "meaning": 1,
+          "unit": "enum",
+          "constraints": {
+            "enum": ["reconciled", "discrepancy", "indexing_incomplete"]
+          }
+        },
+        "visuals.budget.reconciliation.source": {
+          "type": "string",
+          "optional": false,
+          "semantic": "budget.reconciliation_source",
+          "meaning": 1,
+          "unit": "enum",
+          "constraints": {
+            "enum": ["derived"]
+          }
+        },
+        "visuals.budget.reconciliation.message": {
+          "type": "string",
+          "optional": false,
+          "semantic": "budget.reconciliation_message",
+          "meaning": 1,
+          "unit": "free_text"
+        },
+        "visuals.budget.reconciliation.differenceRaw": {
+          "type": "uint-string",
+          "optional": true,
+          "semantic": "budget.reconciliation_difference",
+          "meaning": 1,
+          "unit": "token_base_units(decimal_string)"
+        },
+        "visuals.velocity.source": {
+          "type": "string",
+          "optional": false,
+          "semantic": "velocity.source",
+          "meaning": 1,
+          "unit": "enum",
+          "constraints": {
+            "enum": ["onchain"]
+          }
+        },
+        "visuals.velocity.accumulatorRaw": {
+          "type": "uint-string",
+          "optional": false,
+          "semantic": "vault.velocity_accumulator",
+          "meaning": 1,
+          "unit": "token_base_units(decimal_string)",
+          "constraints": {
+            "pattern": "^[0-9]+$"
+          }
+        },
+        "visuals.velocity.velocityCapRaw": {
+          "type": "uint-string",
+          "optional": false,
+          "semantic": "vault.velocity_cap_tier0",
+          "meaning": 1,
+          "unit": "token_base_units(decimal_string)",
+          "constraints": {
+            "pattern": "^[0-9]+$"
+          }
+        },
+        "visuals.velocity.halfLifeSec": {
+          "type": "int",
+          "optional": false,
+          "semantic": "vault.half_life",
+          "meaning": 1,
+          "unit": "seconds",
+          "constraints": {
+            "min": 0
+          }
+        },
+        "visuals.velocity.utilizationPct": {
+          "type": "number",
+          "optional": false,
+          "semantic": "velocity.utilization",
+          "meaning": 1,
+          "unit": "percent",
+          "constraints": {
+            "min": 0
+          }
+        },
+        "visuals.velocity.projection.source": {
+          "type": "string",
+          "optional": false,
+          "semantic": "projection.source",
+          "meaning": 1,
+          "unit": "enum",
+          "constraints": {
+            "enum": ["derived"]
+          }
+        },
+        "visuals.velocity.projection.label": {
+          "type": "string",
+          "optional": false,
+          "semantic": "projection.label",
+          "meaning": 1,
+          "unit": "free_text"
+        },
+        "visuals.velocity.projection.points[].tSec": {
+          "type": "number",
+          "optional": false,
+          "semantic": "projection.t",
+          "meaning": 1,
+          "unit": "seconds_from_now",
+          "constraints": {
+            "min": 0
+          }
+        },
+        "visuals.velocity.projection.points[].accumulatorRaw": {
+          "type": "number",
+          "optional": false,
+          "semantic": "projection.accumulator",
+          "meaning": 1,
+          "unit": "token_base_units(number)",
+          "constraints": {
+            "min": 0
+          }
+        },
+        "visuals.velocity.status": {
+          "type": "string",
+          "optional": false,
+          "semantic": "velocity.status",
+          "meaning": 1,
+          "unit": "enum",
+          "constraints": {
+            "enum": ["ok", "blocked"]
+          }
+        },
+        "visuals.velocity.activeBlock": {
+          "type": "object",
+          "optional": true,
+          "semantic": "velocity.active_block",
+          "meaning": 1,
+          "unit": "object"
+        },
+        "visuals.velocity.activeBlock.runtime": {
+          "type": "string",
+          "optional": true,
+          "semantic": "block.runtime_label",
+          "meaning": 1,
+          "unit": "label"
+        },
+        "visuals.velocity.activeBlock.session": {
+          "type": "string",
+          "optional": true,
+          "semantic": "block.session_key",
+          "meaning": 1,
+          "unit": "evm_address"
+        },
+        "visuals.velocity.activeBlock.ts": {
+          "type": "int",
+          "optional": true,
+          "semantic": "block.time",
+          "meaning": 1,
+          "unit": "unix_seconds(chain_or_wall)",
+          "constraints": {
+            "min": 0
+          }
+        },
+        "visuals.velocity.activeBlock.amountRaw": {
+          "type": "uint-string",
+          "optional": true,
+          "semantic": "block.amount",
+          "meaning": 1,
+          "unit": "token_base_units(decimal_string)"
+        },
+        "visuals.velocity.activeBlock.reason": {
+          "type": "string",
+          "optional": true,
+          "semantic": "block.reason_code",
+          "meaning": 1,
+          "unit": "code"
+        },
+        "visuals.velocity.activeBlock.stage": {
+          "type": "string",
+          "optional": true,
+          "semantic": "block.stage",
+          "meaning": 1,
+          "unit": "code"
+        },
+        "visuals.velocity.activeBlock.source": {
+          "type": "string",
+          "optional": true,
+          "semantic": "block.source",
+          "meaning": 1,
+          "unit": "enum",
+          "constraints": {
+            "enum": ["offchain-telemetry"]
+          }
+        },
+        "timeline.generatedAt": {
+          "type": "int",
+          "optional": false,
+          "semantic": "timeline.generated_at",
+          "meaning": 1,
+          "unit": "unix_seconds",
+          "constraints": {
+            "min": 0
+          }
+        },
+        "timeline.vault": {
+          "type": "address",
+          "optional": false,
+          "semantic": "deployment.vault",
+          "meaning": 1,
+          "unit": "evm_address"
+        },
+        "timeline.entries[].id": {
+          "type": "string",
+          "optional": false,
+          "semantic": "entry.id",
+          "meaning": 1,
+          "unit": "opaque_id"
+        },
+        "timeline.entries[].ts": {
+          "type": "int",
+          "optional": false,
+          "semantic": "entry.time",
+          "meaning": 1,
+          "unit": "unix_seconds(chain_or_wall)",
+          "constraints": {
+            "min": 0
+          }
+        },
+        "timeline.entries[].source": {
+          "type": "string",
+          "optional": false,
+          "semantic": "entry.source",
+          "meaning": 1,
+          "unit": "enum",
+          "constraints": {
+            "enum": ["onchain", "offchain-telemetry", "derived"]
+          }
+        },
+        "timeline.entries[].type": {
+          "type": "string",
+          "optional": false,
+          "semantic": "entry.type",
+          "meaning": 1,
+          "unit": "enum",
+          "constraints": {
+            "enum": ["payment", "revocation", "attempt", "annotation"]
+          }
+        },
+        "timeline.entries[].runtime": {
+          "type": "string",
+          "optional": false,
+          "semantic": "entry.runtime_label",
+          "meaning": 1,
+          "unit": "label_or_address"
+        },
+        "timeline.entries[].session": {
+          "type": "string",
+          "optional": true,
+          "semantic": "entry.session_key",
+          "meaning": 1,
+          "unit": "evm_address"
+        },
+        "timeline.entries[].outcome": {
+          "type": "string",
+          "optional": false,
+          "semantic": "entry.outcome",
+          "meaning": 1,
+          "unit": "enum",
+          "constraints": {
+            "enum": ["success", "revoked", "blocked", "failed", "pending", "note"]
+          }
+        },
+        "timeline.entries[].amountRaw": {
+          "type": "uint-string",
+          "optional": true,
+          "semantic": "entry.amount",
+          "meaning": 1,
+          "unit": "token_base_units(decimal_string)"
+        },
+        "timeline.entries[].reason": {
+          "type": "string",
+          "optional": true,
+          "semantic": "entry.reason_code",
+          "meaning": 1,
+          "unit": "code"
+        },
+        "timeline.entries[].text": {
+          "type": "string",
+          "optional": false,
+          "semantic": "entry.text",
+          "meaning": 1,
+          "unit": "free_text"
+        },
+        "timeline.entries[].txHash": {
+          "type": "bytes32",
+          "optional": true,
+          "semantic": "entry.tx_hash",
+          "meaning": 1,
+          "unit": "bytes32_hex"
+        },
+        "timeline.entries[].link.url": {
+          "type": "string",
+          "optional": true,
+          "semantic": "entry.link_url",
+          "meaning": 1,
+          "unit": "url"
+        },
+        "timeline.entries[].link.label": {
+          "type": "string",
+          "optional": false,
+          "semantic": "entry.link_label",
+          "meaning": 1,
+          "unit": "label"
+        },
+        "timeline.entries[].link.kind": {
+          "type": "string",
+          "optional": false,
+          "semantic": "entry.link_kind",
+          "meaning": 1,
+          "unit": "enum",
+          "constraints": {
+            "enum": ["transaction", "vault-address", "none"]
+          }
+        }
+      }
     },
     {
       "id": "proofmeter.outcome",
@@ -661,6 +1614,83 @@
         {
           "file": "packages/shared/src/outcome.ts",
           "symbol": "OUTCOME_SCHEMA_VERSION = \"proofmeter.outcome/v1\"",
+          "role": "implementation"
+        }
+      ]
+    },
+    {
+      "id": "proofmeter.mcp-tools",
+      "version": "1.0",
+      "kind": "mcp",
+      "definition": [
+        {
+          "file": "packages/mcp-server/src/tools.ts",
+          "symbol": "server.registerTool(",
+          "role": "implementation"
+        }
+      ],
+      "fields": {
+        "get_budget.amountRaw": {
+          "type": "uint-string",
+          "optional": true,
+          "semantic": "tool.get_budget.amount",
+          "meaning": 1,
+          "unit": "token_base_units(decimal_string)",
+          "constraints": {
+            "pattern": "^[0-9]+$"
+          }
+        },
+        "pay_and_call.resource": {
+          "type": "string",
+          "optional": false,
+          "semantic": "tool.pay_and_call.resource",
+          "meaning": 1,
+          "unit": "url_path",
+          "constraints": {
+            "pattern": "^\\/[A-Za-z0-9/_-]{1,200}$"
+          }
+        },
+        "pay_and_call.maxAmountRaw": {
+          "type": "uint-string",
+          "optional": true,
+          "semantic": "tool.pay_and_call.max_amount",
+          "meaning": 1,
+          "unit": "token_base_units(decimal_string)",
+          "constraints": {
+            "pattern": "^[0-9]+$"
+          }
+        },
+        "get_receipts.limit": {
+          "type": "int",
+          "optional": true,
+          "semantic": "tool.get_receipts.limit",
+          "meaning": 1,
+          "unit": "count",
+          "constraints": {
+            "min": 1,
+            "max": 100
+          }
+        }
+      }
+    },
+    {
+      "id": "proofmeter.eip712-attestation",
+      "version": "1.0",
+      "kind": "evm-calls",
+      "definition": [
+        {
+          "file": "contracts/src/PolicyVault.sol",
+          "symbol": "EIP712(\"ProofMeter PolicyVault\", \"1\")",
+          "role": "implementation"
+        },
+        {
+          "file": "contracts/src/PolicyVault.sol",
+          "symbol": "function hashAttestation(RiskAttestation calldata a)",
+          "role": "implementation"
+        },
+        {
+          "file": "deployments/aevum-testnet.json",
+          "symbol": "\"eip712Domain\": { \"name\": \"ProofMeter PolicyVault\", \"version\": \"1\" }",
           "role": "implementation"
         }
       ]
@@ -836,6 +1866,17 @@
             {
               "file": "contracts/src/PolicyVault.sol",
               "symbol": "function pay(",
+              "role": "implementation"
+            }
+          ]
+        },
+        {
+          "interface": "proofmeter.eip712-attestation",
+          "version": "1.0",
+          "evidence": [
+            {
+              "file": "contracts/src/PolicyVault.sol",
+              "symbol": "function domainSeparator()",
               "role": "implementation"
             }
           ]
@@ -1300,6 +2341,28 @@
             {
               "file": "packages/mcp-server/src/tools.ts",
               "symbol": "buildOutcome",
+              "role": "implementation"
+            }
+          ]
+        },
+        {
+          "interface": "proofmeter.mcp-tools",
+          "version": "1.0",
+          "fieldsSupplied": [
+            "get_budget.amountRaw",
+            "pay_and_call.resource",
+            "pay_and_call.maxAmountRaw",
+            "get_receipts.limit"
+          ],
+          "evidence": [
+            {
+              "file": "packages/mcp-server/src/tools.ts",
+              "symbol": "\"pay_and_call\",",
+              "role": "implementation"
+            },
+            {
+              "file": "packages/mcp-server/src/tools.ts",
+              "symbol": "inputSchema: { limit: z.number().int().min(1).max(100).optional() }",
               "role": "implementation"
             }
           ]
@@ -2117,6 +3180,112 @@
               "symbol": "export function buildOpsApi",
               "role": "implementation"
             }
+          ],
+          "fieldsSupplied": [
+            "overview.network.name",
+            "overview.network.chainId",
+            "overview.network.vault",
+            "overview.network.registry",
+            "overview.network.token",
+            "overview.network.tokenDecimals",
+            "overview.network.explorerUrl",
+            "overview.network.owner",
+            "overview.onchain.readAtBlock",
+            "overview.onchain.vaultBalanceRaw",
+            "overview.onchain.ownerCapRaw",
+            "overview.onchain.ownerSpentRaw",
+            "overview.onchain.ownerRemainingRaw",
+            "overview.onchain.accumulatorRaw",
+            "overview.onchain.velocityCapRaw",
+            "overview.onchain.halfLifeSeconds",
+            "overview.derived.spentLast10mRaw",
+            "overview.derived.spentLast60mRaw",
+            "overview.derived.receiptsLast60m",
+            "overview.indexer.checkpointBlock",
+            "sessions.source",
+            "sessions.sessions[].label",
+            "sessions.sessions[].address",
+            "sessions.sessions[].generation",
+            "sessions.sessions[].perTxCapRaw",
+            "sessions.sessions[].sessionCapRaw",
+            "sessions.sessions[].spentRaw",
+            "sessions.sessions[].remainingRaw",
+            "sessions.sessions[].remainingPct",
+            "sessions.sessions[].expiry",
+            "sessions.sessions[].status",
+            "receipts.source",
+            "receipts.receipts[].requestId",
+            "receipts.receipts[].session",
+            "receipts.receipts[].runtime",
+            "receipts.receipts[].serviceId",
+            "receipts.receipts[].serviceLabel",
+            "receipts.receipts[].amountRaw",
+            "receipts.receipts[].timestamp",
+            "receipts.receipts[].txHash",
+            "receipts.receipts[].blockNumber",
+            "receipts.receipts[].explorerUrl",
+            "receipts.receipts[].verification",
+            "summaries.generatedAt",
+            "summaries.rules.windowSec",
+            "summaries.rules.baselineSec",
+            "summaries.rules.minBaselineObservations",
+            "summaries.rules.rateMultiplierThreshold",
+            "summaries.rules.lowBudgetPct",
+            "summaries.rules.attemptWindowSec",
+            "summaries.items[].kind",
+            "summaries.items[].source",
+            "summaries.items[].code",
+            "summaries.items[].text",
+            "summaries.items[].subject",
+            "visuals.readAtBlock",
+            "visuals.budget.ownerCapRaw",
+            "visuals.budget.ownerSpentRaw",
+            "visuals.budget.receiptsTotalRaw",
+            "visuals.budget.remainingRaw",
+            "visuals.budget.segments[].runtime",
+            "visuals.budget.segments[].sessions",
+            "visuals.budget.segments[].amountRaw",
+            "visuals.budget.segments[].receipts",
+            "visuals.budget.segments[].generations",
+            "visuals.budget.segments[].source",
+            "visuals.budget.reconciliation.status",
+            "visuals.budget.reconciliation.source",
+            "visuals.budget.reconciliation.message",
+            "visuals.budget.reconciliation.differenceRaw",
+            "visuals.velocity.source",
+            "visuals.velocity.accumulatorRaw",
+            "visuals.velocity.velocityCapRaw",
+            "visuals.velocity.halfLifeSec",
+            "visuals.velocity.utilizationPct",
+            "visuals.velocity.projection.source",
+            "visuals.velocity.projection.label",
+            "visuals.velocity.projection.points[].tSec",
+            "visuals.velocity.projection.points[].accumulatorRaw",
+            "visuals.velocity.status",
+            "visuals.velocity.activeBlock",
+            "visuals.velocity.activeBlock.runtime",
+            "visuals.velocity.activeBlock.session",
+            "visuals.velocity.activeBlock.ts",
+            "visuals.velocity.activeBlock.amountRaw",
+            "visuals.velocity.activeBlock.reason",
+            "visuals.velocity.activeBlock.stage",
+            "visuals.velocity.activeBlock.source",
+            "timeline.generatedAt",
+            "timeline.vault",
+            "timeline.entries[].id",
+            "timeline.entries[].ts",
+            "timeline.entries[].source",
+            "timeline.entries[].type",
+            "timeline.entries[].runtime",
+            "timeline.entries[].session",
+            "timeline.entries[].outcome",
+            "timeline.entries[].amountRaw",
+            "timeline.entries[].reason",
+            "timeline.entries[].text",
+            "timeline.entries[].txHash",
+            "timeline.entries[].link.url",
+            "timeline.entries[].link.label",
+            "timeline.entries[].link.kind"
           ]
         }
       ],
@@ -2413,8 +3582,1249 @@
               "file": "apps/dashboard/src/api.ts",
               "symbol": "return (await r.json()) as T;",
               "role": "implementation"
+            },
+            {
+              "file": "apps/dashboard/src/api.ts",
+              "symbol": "get<OpsOverview>(\"/ops/overview\")",
+              "role": "implementation"
             }
-          ]
+          ],
+          "fieldsUsed": {
+            "overview.network.name": {
+              "semantic": "network.name",
+              "meaning": 1,
+              "unit": "label",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "o.network.name",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "overview.network.chainId": {
+              "semantic": "network.chain_id",
+              "meaning": 1,
+              "unit": "eip155_chain_id",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "o.network.chainId",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "overview.network.vault": {
+              "semantic": "deployment.vault",
+              "meaning": 1,
+              "unit": "evm_address",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "o.network.vault",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "overview.network.owner": {
+              "semantic": "vault.owner",
+              "meaning": 1,
+              "unit": "evm_address",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "o.network.owner",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "overview.network.tokenDecimals": {
+              "semantic": "token.decimals",
+              "meaning": 1,
+              "unit": "decimals",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "o.network.tokenDecimals",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "overview.onchain.readAtBlock": {
+              "semantic": "read.block_number",
+              "meaning": 1,
+              "unit": "block_number(decimal_string)",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "o.onchain.readAtBlock",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "overview.onchain.vaultBalanceRaw": {
+              "semantic": "vault.balance",
+              "meaning": 1,
+              "unit": "token_base_units(decimal_string)",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "o.onchain.vaultBalanceRaw",
+                  "role": "implementation"
+                },
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "formatUnits(",
+                  "role": "implementation"
+                }
+              ],
+              "accepts": {
+                "pattern": "^[0-9]+$"
+              }
+            },
+            "overview.onchain.ownerCapRaw": {
+              "semantic": "vault.owner_cap",
+              "meaning": 1,
+              "unit": "token_base_units(decimal_string)",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "o.onchain.ownerCapRaw",
+                  "role": "implementation"
+                },
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "formatUnits(",
+                  "role": "implementation"
+                }
+              ],
+              "accepts": {
+                "pattern": "^[0-9]+$"
+              }
+            },
+            "overview.onchain.ownerSpentRaw": {
+              "semantic": "vault.owner_spent",
+              "meaning": 1,
+              "unit": "token_base_units(decimal_string)",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "o.onchain.ownerSpentRaw",
+                  "role": "implementation"
+                },
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "formatUnits(",
+                  "role": "implementation"
+                }
+              ],
+              "accepts": {
+                "pattern": "^[0-9]+$"
+              }
+            },
+            "overview.onchain.ownerRemainingRaw": {
+              "semantic": "vault.owner_remaining",
+              "meaning": 1,
+              "unit": "token_base_units(decimal_string)",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "o.onchain.ownerRemainingRaw",
+                  "role": "implementation"
+                },
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "formatUnits(",
+                  "role": "implementation"
+                }
+              ],
+              "accepts": {
+                "pattern": "^[0-9]+$"
+              }
+            },
+            "overview.onchain.accumulatorRaw": {
+              "semantic": "vault.velocity_accumulator",
+              "meaning": 1,
+              "unit": "token_base_units(decimal_string)",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "o.onchain.accumulatorRaw",
+                  "role": "implementation"
+                },
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "formatUnits(",
+                  "role": "implementation"
+                }
+              ],
+              "accepts": {
+                "pattern": "^[0-9]+$"
+              }
+            },
+            "overview.onchain.velocityCapRaw": {
+              "semantic": "vault.velocity_cap_tier0",
+              "meaning": 1,
+              "unit": "token_base_units(decimal_string)",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "o.onchain.velocityCapRaw",
+                  "role": "implementation"
+                },
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "formatUnits(",
+                  "role": "implementation"
+                }
+              ],
+              "accepts": {
+                "pattern": "^[0-9]+$"
+              }
+            },
+            "overview.onchain.halfLifeSeconds": {
+              "semantic": "vault.half_life",
+              "meaning": 1,
+              "unit": "seconds",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "o.onchain.halfLifeSeconds",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "overview.derived.spentLast10mRaw": {
+              "semantic": "derived.spent_10m",
+              "meaning": 1,
+              "unit": "token_base_units(decimal_string)",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "o.derived.spentLast10mRaw",
+                  "role": "implementation"
+                },
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "formatUnits(",
+                  "role": "implementation"
+                }
+              ],
+              "accepts": {
+                "pattern": "^[0-9]+$"
+              }
+            },
+            "overview.derived.spentLast60mRaw": {
+              "semantic": "derived.spent_60m",
+              "meaning": 1,
+              "unit": "token_base_units(decimal_string)",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "o.derived.spentLast60mRaw",
+                  "role": "implementation"
+                },
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "formatUnits(",
+                  "role": "implementation"
+                }
+              ],
+              "accepts": {
+                "pattern": "^[0-9]+$"
+              }
+            },
+            "overview.indexer.checkpointBlock": {
+              "semantic": "indexer.checkpoint",
+              "meaning": 1,
+              "unit": "block_number(decimal_string)",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "o.indexer.checkpointBlock ?? \"\u2014\"",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "sessions.sessions[].label": {
+              "semantic": "session.label",
+              "meaning": 1,
+              "unit": "label",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "s.label",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "sessions.sessions[].address": {
+              "semantic": "session.key",
+              "meaning": 1,
+              "unit": "evm_address",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "s.address",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "sessions.sessions[].generation": {
+              "semantic": "session.generation",
+              "meaning": 1,
+              "unit": "generation(decimal_string)",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "s.generation",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "sessions.sessions[].perTxCapRaw": {
+              "semantic": "session.per_tx_cap",
+              "meaning": 1,
+              "unit": "token_base_units(decimal_string)",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "s.perTxCapRaw",
+                  "role": "implementation"
+                },
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "formatUnits(",
+                  "role": "implementation"
+                }
+              ],
+              "accepts": {
+                "pattern": "^[0-9]+$"
+              }
+            },
+            "sessions.sessions[].sessionCapRaw": {
+              "semantic": "session.cap",
+              "meaning": 1,
+              "unit": "token_base_units(decimal_string)",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "s.sessionCapRaw",
+                  "role": "implementation"
+                },
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "formatUnits(",
+                  "role": "implementation"
+                }
+              ],
+              "accepts": {
+                "pattern": "^[0-9]+$"
+              }
+            },
+            "sessions.sessions[].spentRaw": {
+              "semantic": "session.spent",
+              "meaning": 1,
+              "unit": "token_base_units(decimal_string)",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "s.spentRaw",
+                  "role": "implementation"
+                },
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "formatUnits(",
+                  "role": "implementation"
+                }
+              ],
+              "accepts": {
+                "pattern": "^[0-9]+$"
+              }
+            },
+            "sessions.sessions[].remainingRaw": {
+              "semantic": "session.remaining",
+              "meaning": 1,
+              "unit": "token_base_units(decimal_string)",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "s.remainingRaw",
+                  "role": "implementation"
+                },
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "formatUnits(",
+                  "role": "implementation"
+                }
+              ],
+              "accepts": {
+                "pattern": "^[0-9]+$"
+              }
+            },
+            "sessions.sessions[].remainingPct": {
+              "semantic": "session.remaining_pct",
+              "meaning": 1,
+              "unit": "percent",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "s.remainingPct",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "sessions.sessions[].expiry": {
+              "semantic": "session.expiry",
+              "meaning": 1,
+              "unit": "unix_seconds(chain)",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "s.expiry",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "sessions.sessions[].status": {
+              "semantic": "session.status",
+              "meaning": 1,
+              "unit": "enum",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "s.status",
+                  "role": "implementation"
+                },
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "s.status === \"active\"",
+                  "role": "implementation"
+                }
+              ],
+              "accepts": {
+                "enum": ["active", "revoked", "expired"]
+              },
+              "enumPolicy": "ignore_unknown"
+            },
+            "receipts.receipts[].requestId": {
+              "semantic": "receipt.request_id",
+              "meaning": 1,
+              "unit": "bytes32_hex",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "r.requestId",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "receipts.receipts[].runtime": {
+              "semantic": "receipt.runtime_label",
+              "meaning": 1,
+              "unit": "label_or_address",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "r.runtime",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "receipts.receipts[].serviceId": {
+              "semantic": "receipt.service_id",
+              "meaning": 1,
+              "unit": "bytes32_hex",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "r.serviceId",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "receipts.receipts[].serviceLabel": {
+              "semantic": "service.label",
+              "meaning": 1,
+              "unit": "label",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "r.serviceLabel",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "receipts.receipts[].amountRaw": {
+              "semantic": "receipt.amount",
+              "meaning": 1,
+              "unit": "token_base_units(decimal_string)",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "r.amountRaw",
+                  "role": "implementation"
+                },
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "formatUnits(",
+                  "role": "implementation"
+                }
+              ],
+              "accepts": {
+                "pattern": "^[0-9]+$"
+              }
+            },
+            "receipts.receipts[].timestamp": {
+              "semantic": "receipt.block_time",
+              "meaning": 1,
+              "unit": "unix_seconds(chain)",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "r.timestamp",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "receipts.receipts[].txHash": {
+              "semantic": "receipt.tx_hash",
+              "meaning": 1,
+              "unit": "bytes32_hex",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "r.txHash",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "receipts.receipts[].explorerUrl": {
+              "semantic": "receipt.explorer_url",
+              "meaning": 1,
+              "unit": "url",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "r.explorerUrl",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "receipts.receipts[].verification": {
+              "semantic": "receipt.transfer_match",
+              "meaning": 1,
+              "unit": "enum",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "r.verification",
+                  "role": "implementation"
+                },
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "r.verification === \"verified\"",
+                  "role": "implementation"
+                }
+              ],
+              "accepts": {
+                "enum": ["verified", "mismatch"]
+              },
+              "enumPolicy": "ignore_unknown"
+            },
+            "summaries.rules.windowSec": {
+              "semantic": "rules.window",
+              "meaning": 1,
+              "unit": "seconds",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "summaries.rules.windowSec",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "summaries.rules.baselineSec": {
+              "semantic": "rules.baseline",
+              "meaning": 1,
+              "unit": "seconds",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "summaries.rules.baselineSec",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "summaries.rules.minBaselineObservations": {
+              "semantic": "rules.min_baseline_obs",
+              "meaning": 1,
+              "unit": "count",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "summaries.rules.minBaselineObservations",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "summaries.rules.rateMultiplierThreshold": {
+              "semantic": "rules.rate_multiplier",
+              "meaning": 1,
+              "unit": "ratio",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "summaries.rules.rateMultiplierThreshold",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "summaries.rules.lowBudgetPct": {
+              "semantic": "rules.low_budget_pct",
+              "meaning": 1,
+              "unit": "percent",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "summaries.rules.lowBudgetPct",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "summaries.items[].kind": {
+              "semantic": "summary.kind",
+              "meaning": 1,
+              "unit": "enum",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "i.kind === \"exception\"",
+                  "role": "implementation"
+                },
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "i.kind === \"exception\"",
+                  "role": "implementation"
+                }
+              ],
+              "accepts": {
+                "enum": ["summary", "exception"]
+              },
+              "enumPolicy": "ignore_unknown"
+            },
+            "summaries.items[].source": {
+              "semantic": "summary.source",
+              "meaning": 1,
+              "unit": "enum",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "SOURCE_LABEL[i.source]",
+                  "role": "implementation"
+                },
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "SOURCE_LABEL[i.source]",
+                  "role": "implementation"
+                }
+              ],
+              "accepts": {
+                "enum": ["onchain", "offchain-telemetry", "derived"]
+              },
+              "enumPolicy": "ignore_unknown"
+            },
+            "summaries.items[].code": {
+              "semantic": "summary.code",
+              "meaning": 1,
+              "unit": "code",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "i.code",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "summaries.items[].text": {
+              "semantic": "summary.text",
+              "meaning": 1,
+              "unit": "free_text",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "{i.text}",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "summaries.items[].subject": {
+              "semantic": "summary.subject",
+              "meaning": 1,
+              "unit": "label",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/App.tsx",
+                  "symbol": "i.subject ?? \"\"",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "visuals.budget.ownerCapRaw": {
+              "semantic": "vault.owner_cap",
+              "meaning": 1,
+              "unit": "token_base_units(decimal_string)",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "b.ownerCapRaw",
+                  "role": "implementation"
+                },
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "formatUnits(",
+                  "role": "implementation"
+                }
+              ],
+              "accepts": {
+                "pattern": "^[0-9]+$"
+              }
+            },
+            "visuals.budget.ownerSpentRaw": {
+              "semantic": "vault.owner_spent",
+              "meaning": 1,
+              "unit": "token_base_units(decimal_string)",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "b.ownerSpentRaw",
+                  "role": "implementation"
+                },
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "formatUnits(",
+                  "role": "implementation"
+                }
+              ],
+              "accepts": {
+                "pattern": "^[0-9]+$"
+              }
+            },
+            "visuals.budget.receiptsTotalRaw": {
+              "semantic": "derived.receipts_total",
+              "meaning": 1,
+              "unit": "token_base_units(decimal_string)",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "b.receiptsTotalRaw",
+                  "role": "implementation"
+                },
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "formatUnits(",
+                  "role": "implementation"
+                }
+              ],
+              "accepts": {
+                "pattern": "^[0-9]+$"
+              }
+            },
+            "visuals.budget.remainingRaw": {
+              "semantic": "vault.owner_remaining",
+              "meaning": 1,
+              "unit": "token_base_units(decimal_string)",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "b.remainingRaw",
+                  "role": "implementation"
+                },
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "formatUnits(",
+                  "role": "implementation"
+                }
+              ],
+              "accepts": {
+                "pattern": "^[0-9]+$"
+              }
+            },
+            "visuals.budget.segments[].runtime": {
+              "semantic": "segment.runtime_label",
+              "meaning": 1,
+              "unit": "label",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "s.runtime",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "visuals.budget.segments[].amountRaw": {
+              "semantic": "segment.spent",
+              "meaning": 1,
+              "unit": "token_base_units(decimal_string)",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "BigInt(s.amountRaw)",
+                  "role": "implementation"
+                },
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "formatUnits(",
+                  "role": "implementation"
+                }
+              ],
+              "accepts": {
+                "pattern": "^[0-9]+$"
+              }
+            },
+            "visuals.budget.segments[].receipts": {
+              "semantic": "segment.receipt_count",
+              "meaning": 1,
+              "unit": "count",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "s.receipts",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "visuals.budget.segments[].generations": {
+              "semantic": "segment.generations",
+              "meaning": 1,
+              "unit": "generation_list",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "s.generations.length",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "visuals.budget.reconciliation.status": {
+              "semantic": "budget.reconciliation",
+              "meaning": 1,
+              "unit": "enum",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "rec.status === \"reconciled\"",
+                  "role": "implementation"
+                },
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "rec.status === \"reconciled\"",
+                  "role": "implementation"
+                }
+              ],
+              "accepts": {
+                "enum": ["reconciled", "discrepancy", "indexing_incomplete"]
+              },
+              "enumPolicy": "ignore_unknown"
+            },
+            "visuals.budget.reconciliation.message": {
+              "semantic": "budget.reconciliation_message",
+              "meaning": 1,
+              "unit": "free_text",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "rec.message",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "visuals.velocity.accumulatorRaw": {
+              "semantic": "vault.velocity_accumulator",
+              "meaning": 1,
+              "unit": "token_base_units(decimal_string)",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "v.accumulatorRaw",
+                  "role": "implementation"
+                },
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "formatUnits(",
+                  "role": "implementation"
+                }
+              ],
+              "accepts": {
+                "pattern": "^[0-9]+$"
+              }
+            },
+            "visuals.velocity.velocityCapRaw": {
+              "semantic": "vault.velocity_cap_tier0",
+              "meaning": 1,
+              "unit": "token_base_units(decimal_string)",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "v.velocityCapRaw",
+                  "role": "implementation"
+                },
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "formatUnits(",
+                  "role": "implementation"
+                }
+              ],
+              "accepts": {
+                "pattern": "^[0-9]+$"
+              }
+            },
+            "visuals.velocity.halfLifeSec": {
+              "semantic": "vault.half_life",
+              "meaning": 1,
+              "unit": "seconds",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "v.halfLifeSec",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "visuals.velocity.utilizationPct": {
+              "semantic": "velocity.utilization",
+              "meaning": 1,
+              "unit": "percent",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "v.utilizationPct",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "visuals.velocity.projection.label": {
+              "semantic": "projection.label",
+              "meaning": 1,
+              "unit": "free_text",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "v.projection.label",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "visuals.velocity.projection.points[].tSec": {
+              "semantic": "projection.t",
+              "meaning": 1,
+              "unit": "seconds_from_now",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "p.tSec",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "visuals.velocity.projection.points[].accumulatorRaw": {
+              "semantic": "projection.accumulator",
+              "meaning": 1,
+              "unit": "token_base_units(number)",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "p.accumulatorRaw",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "visuals.velocity.status": {
+              "semantic": "velocity.status",
+              "meaning": 1,
+              "unit": "enum",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "v.status === \"blocked\"",
+                  "role": "implementation"
+                },
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "v.status === \"blocked\"",
+                  "role": "implementation"
+                }
+              ],
+              "accepts": {
+                "enum": ["ok", "blocked"]
+              },
+              "enumPolicy": "ignore_unknown"
+            },
+            "visuals.velocity.activeBlock": {
+              "semantic": "velocity.active_block",
+              "meaning": 1,
+              "unit": "object",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "v.activeBlock &&",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "visuals.velocity.activeBlock.runtime": {
+              "semantic": "block.runtime_label",
+              "meaning": 1,
+              "unit": "label",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "v.activeBlock.runtime",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "visuals.velocity.activeBlock.ts": {
+              "semantic": "block.time",
+              "meaning": 1,
+              "unit": "unix_seconds(chain_or_wall)",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "v.activeBlock.ts",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "visuals.velocity.activeBlock.amountRaw": {
+              "semantic": "block.amount",
+              "meaning": 1,
+              "unit": "token_base_units(decimal_string)",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "v.activeBlock.amountRaw",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "visuals.velocity.activeBlock.reason": {
+              "semantic": "block.reason_code",
+              "meaning": 1,
+              "unit": "code",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "v.activeBlock.reason",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "visuals.velocity.activeBlock.stage": {
+              "semantic": "block.stage",
+              "meaning": 1,
+              "unit": "code",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "v.activeBlock.stage",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "timeline.entries[].id": {
+              "semantic": "entry.id",
+              "meaning": 1,
+              "unit": "opaque_id",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "e.id",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "timeline.entries[].ts": {
+              "semantic": "entry.time",
+              "meaning": 1,
+              "unit": "unix_seconds(chain_or_wall)",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "e.ts",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "timeline.entries[].source": {
+              "semantic": "entry.source",
+              "meaning": 1,
+              "unit": "enum",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "source={e.source}",
+                  "role": "implementation"
+                },
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "SOURCE_LABEL[source]",
+                  "role": "implementation"
+                }
+              ],
+              "accepts": {
+                "enum": ["onchain", "offchain-telemetry", "derived"]
+              },
+              "enumPolicy": "ignore_unknown"
+            },
+            "timeline.entries[].type": {
+              "semantic": "entry.type",
+              "meaning": 1,
+              "unit": "enum",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "e.type",
+                  "role": "implementation"
+                },
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "e.type === \"annotation\"",
+                  "role": "implementation"
+                }
+              ],
+              "accepts": {
+                "enum": ["payment", "revocation", "attempt", "annotation"]
+              },
+              "enumPolicy": "ignore_unknown"
+            },
+            "timeline.entries[].runtime": {
+              "semantic": "entry.runtime_label",
+              "meaning": 1,
+              "unit": "label_or_address",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "e.runtime",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "timeline.entries[].outcome": {
+              "semantic": "entry.outcome",
+              "meaning": 1,
+              "unit": "enum",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "OUTCOME_CLASS[e.outcome]",
+                  "role": "implementation"
+                },
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "OUTCOME_CLASS[e.outcome]",
+                  "role": "implementation"
+                }
+              ],
+              "accepts": {
+                "enum": ["success", "revoked", "blocked", "failed", "pending", "note"]
+              },
+              "enumPolicy": "ignore_unknown"
+            },
+            "timeline.entries[].amountRaw": {
+              "semantic": "entry.amount",
+              "meaning": 1,
+              "unit": "token_base_units(decimal_string)",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "e.amountRaw",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "timeline.entries[].reason": {
+              "semantic": "entry.reason_code",
+              "meaning": 1,
+              "unit": "code",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "e.reason",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "timeline.entries[].text": {
+              "semantic": "entry.text",
+              "meaning": 1,
+              "unit": "free_text",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "e.text",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "timeline.entries[].txHash": {
+              "semantic": "entry.tx_hash",
+              "meaning": 1,
+              "unit": "bytes32_hex",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "e.txHash",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "timeline.entries[].link.url": {
+              "semantic": "entry.link_url",
+              "meaning": 1,
+              "unit": "url",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "e.link.url",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "timeline.entries[].link.label": {
+              "semantic": "entry.link_label",
+              "meaning": 1,
+              "unit": "label",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "e.link.label",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "timeline.entries[].link.kind": {
+              "semantic": "entry.link_kind",
+              "meaning": 1,
+              "unit": "enum",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "e.link.kind",
+                  "role": "implementation"
+                },
+                {
+                  "file": "apps/dashboard/src/blocks.tsx",
+                  "symbol": "e.link.kind !== \"none\"",
+                  "role": "implementation"
+                }
+              ],
+              "accepts": {
+                "enum": ["transaction", "vault-address", "none"]
+              },
+              "enumPolicy": "ignore_unknown"
+            }
+          }
         }
       ],
       "effects": [
@@ -2424,7 +4834,7 @@
           "recovery": "compensatable",
           "finality": "external_irreversible",
           "retention": "retain",
-          "prerequisites": ["proofmeter.vault-calls"],
+          "prerequisites": ["proofmeter.vault-calls", "proofmeter.ops-api"],
           "evidence": [
             {
               "file": "apps/dashboard/src/revoke.ts",
@@ -2435,6 +4845,11 @@
               "file": "apps/dashboard/test/revoke.test.ts",
               "symbol": "allows only the Owner on the expected chain with confirmation",
               "role": "test"
+            },
+            {
+              "file": "apps/dashboard/src/App.tsx",
+              "symbol": "vault: o.network.vault as Address",
+              "role": "implementation"
             }
           ],
           "compensationScope": "access_restoration",

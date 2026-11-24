@@ -5,4 +5,6 @@ export {
   rangeAccepts,
   type ValidateOptions,
   validateManifest,
+  WARNING_CONSEQUENCE,
+  type WarningCode,
 } from "./validate.js";

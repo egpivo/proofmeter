@@ -24,6 +24,25 @@ export interface ValidateOptions {
   readSource?: (path: string) => string | undefined;
 }
 
+/**
+ * Every warning the validator can emit, and what it means for later evaluation (M2). A warning is an
+ * unresolved declaration: the evaluation it affects must be UNKNOWN, never an implicit PASS.
+ */
+export const WARNING_CONSEQUENCE = {
+  fields_not_enumerated: "semantic evaluation of every consumer of the interface is UNKNOWN",
+  consumer_contract_missing: "semantic evaluation of this consumer edge is UNKNOWN",
+  unknown_fields_undeclared: "execution evaluation of this consumer edge is UNKNOWN",
+  enum_policy_missing: "semantic evaluation of an enum widening on this field is UNKNOWN",
+  fields_supplied_undeclared: "the emitter check for this interface is UNKNOWN",
+  no_declared_consumer:
+    "no in-repository consumer is declared; consumers outside the manifest are not evaluated (UNKNOWN)",
+  component_unversioned:
+    "informational: no package version, so changes to this component cannot be versioned",
+  migration_open: "the migration is not complete; it remains open (never treated as done)",
+  evidence_unchecked: "no declaration has been checked against source; every evaluation is UNKNOWN",
+} as const;
+export type WarningCode = keyof typeof WARNING_CONSEQUENCE;
+
 const parseVer = (v: string) => v.replace(/^\^/, "").split(".").map(Number) as [number, number];
 /** ^A.B accepts A.C for C >= B (same MAJOR). */
 export function rangeAccepts(range: string, version: string): boolean {
@@ -52,7 +71,7 @@ export function validateManifest(input: unknown, opts: ValidateOptions = {}): Ma
   const errors: ManifestIssue[] = [];
   const warnings: ManifestIssue[] = [];
   const err = (at: string, code: string, message: string) => errors.push({ at, code, message });
-  const warn = (at: string, code: string, message: string) => warnings.push({ at, code, message });
+  const warn = (at: string, code: WarningCode, message: string) => warnings.push({ at, code, message });
   const evidenceRefs: Array<[string, Evidence]> = [];
   const cite = (at: string, ev: Evidence[]) => {
     for (const e of ev) evidenceRefs.push([at, e]);
@@ -112,6 +131,8 @@ export function validateManifest(input: unknown, opts: ValidateOptions = {}): Ma
       }
     const emitters = m.components.filter((c) => c.emits.some((e) => e.interface === i.id));
     if (emitters.length === 0) err(at, "no_emitter", `interface ${i.id} has no emitting component`);
+    if (!m.components.some((c) => c.consumes.some((u) => u.interface === i.id)))
+      warn(at, "no_declared_consumer", `no component in the manifest consumes ${i.id}`);
   }
   const fieldOf = (iface: string, f: string) => ifaces.get(iface)?.fields?.[f];
 

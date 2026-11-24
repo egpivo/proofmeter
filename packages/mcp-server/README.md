@@ -36,7 +36,8 @@ Any failure refuses with a machine-readable `reason` (for example `SessionRevoke
 - `SessionSigner` exposes only `address`. Available implementations:
   - `injectedAccountSigner(account)`: an in-process viem account, used for tests with ephemeral anvil keys;
   - `anvilUnlockedSigner(address)`: anvil's unlocked accounts via `eth_sendTransaction`, so no key is in the process. Chain 31337 only.
-- **Live signing is disabled.** Every signer refuses chain 44005. There is no private-key environment variable, CLI flag or tool input. Enabling Aevum needs separate Owner approval and a keystore-backed signer, which this build does not include.
+  - `keystoreSessionSigner(...)` (`PROOFMETER_SIGNER=keystore`): one Agent Session Key from an encrypted V3 keystore (the `cast wallet` format). It signs **only** tier-0 `PolicyVault.pay` to the configured vault on the configured chain, within a per-payment amount ceiling and a fee ceiling. It refuses message, typed-data and any other transaction, and refuses to load the Owner's key. The keystore and password file are given as paths, must be outside the working directory, and must be mode 600.
+- **Live signing is off by default.** On chain 44005 only the keystore signer can sign, and only with `PROOFMETER_ENABLE_LIVE_SIGNING=44005`. There is no private-key or password environment variable, CLI flag or tool input. See [docs/AEVUM_LIVE_MILESTONE1.md](../../docs/AEVUM_LIVE_MILESTONE1.md).
 - Tool outputs and errors are single-line, structured and key-free; a test asserts that the key never appears in tool output.
 
 ## Use with Claude Code / Codex (local anvil)

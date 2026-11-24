@@ -2,12 +2,25 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { AEVUM_TESTNET, chainFor, type NetworkConfig } from "@proofmeter/shared";
+import {
+  AEVUM_CHAIN_ID,
+  AEVUM_TESTNET,
+  chainFor,
+  type NetworkConfig,
+  policyVaultAbi,
+} from "@proofmeter/shared";
 import { TelemetryStore } from "@proofmeter/shared/node";
 import { type Address, createPublicClient, http, isAddress, type PublicClient } from "viem";
 import { ProofMeterAgent } from "./agent.js";
 import { AuditStore } from "./audit-store.js";
-import { anvilUnlockedSigner } from "./signer.js";
+import { keystoreSessionSigner } from "./keystore-signer.js";
+import { anvilUnlockedSigner, type SessionSigner } from "./signer.js";
+
+/** Never usable as a session signer: the Aevum Owner and the mainnet-linked funding faucet. */
+const FORBIDDEN_SIGNERS: Address[] = [
+  "0x2C58AfB04FD526618F06006C39EE5923b546C716",
+  "0x3dCe28873Fe151475D01522BA242C0859800d8aE",
+];
 
 /**
  * MCP stdio server for ONE runtime. Configuration (no secrets, by design):
@@ -16,8 +29,16 @@ import { anvilUnlockedSigner } from "./signer.js";
  *   PROOFMETER_NETWORK_JSON     NetworkConfig JSON path (defaults to Aevum Testnet, read-only)
  *   PROOFMETER_PROVIDER_URL     Provider API base URL (default http://127.0.0.1:8402)
  *   MCP_DB / OPS_DB             SQLite paths
- * Signing: only the anvil-unlocked signer (chain 31337) is available from the CLI. There is no
- * private-key environment variable and live (Aevum) signing is disabled in this build.
+ * Signing (PROOFMETER_SIGNER):
+ *   anvil-unlocked (default)    anvil dev accounts via eth_sendTransaction, chain 31337 only
+ *   keystore                    one Agent Session Key from an encrypted V3 keystore:
+ *     PROOFMETER_KEYSTORE_PATH          absolute path, outside the repository, mode 600
+ *     PROOFMETER_KEYSTORE_PASSWORD_FILE absolute path, outside the repository, mode 600
+ *     PROOFMETER_MAX_PAYMENT_RAW        signer-side per-payment ceiling (default 10000)
+ *     PROOFMETER_MAX_FEE_WEI            gas x price ceiling per payment (default 2e15)
+ *     PROOFMETER_ENABLE_LIVE_SIGNING    must be "44005" to sign on Aevum; unset = refuse (default)
+ * There is no private-key or password environment variable. Only file paths are configured, and the
+ * keystore signer signs nothing but tier-0 PolicyVault.pay on the configured chain and vault.
  */
 async function main() {
   const runtime = process.env.PROOFMETER_RUNTIME ?? "unknown";
@@ -33,10 +54,15 @@ async function main() {
   const mcpDb = process.env.MCP_DB ?? `.proofmeter/mcp-${runtime}.sqlite`;
   const opsDb = process.env.OPS_DB ?? ".proofmeter/ops.sqlite";
   for (const p of [mcpDb, opsDb]) mkdirSync(dirname(p), { recursive: true });
+  const publicClient = createPublicClient({
+    chain: chainFor(cfg),
+    transport: http(cfg.rpcUrl),
+  }) as PublicClient;
+  const signer = await buildSigner(cfg, publicClient, addr as Address);
   const agent = new ProofMeterAgent({
     cfg,
-    publicClient: createPublicClient({ chain: chainFor(cfg), transport: http(cfg.rpcUrl) }) as PublicClient,
-    signer: anvilUnlockedSigner(addr as Address),
+    publicClient,
+    signer,
     runtime,
     providerUrl: process.env.PROOFMETER_PROVIDER_URL ?? "http://127.0.0.1:8402",
     audits: new AuditStore(mcpDb),
@@ -44,6 +70,36 @@ async function main() {
   });
   const { createMcpServer } = await import("./tools.js");
   await createMcpServer(agent).connect(new StdioServerTransport());
+}
+
+async function buildSigner(cfg: NetworkConfig, client: PublicClient, addr: Address): Promise<SessionSigner> {
+  const mode = process.env.PROOFMETER_SIGNER ?? "anvil-unlocked";
+  if (mode === "anvil-unlocked") return anvilUnlockedSigner(addr);
+  if (mode !== "keystore") throw new Error(`unknown PROOFMETER_SIGNER ${mode}`);
+  const keystorePath = process.env.PROOFMETER_KEYSTORE_PATH;
+  const passwordFile = process.env.PROOFMETER_KEYSTORE_PASSWORD_FILE;
+  if (!keystorePath || !passwordFile)
+    throw new Error("keystore signer needs PROOFMETER_KEYSTORE_PATH and PROOFMETER_KEYSTORE_PASSWORD_FILE");
+  const vaultOwner = await client.readContract({
+    address: cfg.vault,
+    abi: policyVaultAbi,
+    functionName: "owner",
+  });
+  const live = process.env.PROOFMETER_ENABLE_LIVE_SIGNING;
+  return keystoreSessionSigner({
+    keystorePath,
+    passwordFile,
+    expectedAddress: addr,
+    forbiddenAddresses: [...FORBIDDEN_SIGNERS, vaultOwner],
+    forbiddenDirs: [process.cwd()],
+    policy: {
+      chainId: cfg.chainId,
+      vault: cfg.vault,
+      maxAmountRaw: BigInt(process.env.PROOFMETER_MAX_PAYMENT_RAW ?? "10000"),
+      maxFeeWei: BigInt(process.env.PROOFMETER_MAX_FEE_WEI ?? "2000000000000000"),
+      ...(live === String(AEVUM_CHAIN_ID) ? { liveSigningEnabledFor: AEVUM_CHAIN_ID } : {}),
+    },
+  });
 }
 
 main().catch((e) => {

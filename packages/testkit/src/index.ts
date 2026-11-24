@@ -212,3 +212,4 @@ export async function deployFixture(rpcUrl: string, o: FixtureOptions = {}): Pro
     },
   };
 }
+export { writeEphemeralKeystore } from "./keystore.js";

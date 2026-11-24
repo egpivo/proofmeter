@@ -6,7 +6,7 @@ import type { Account, Address, JsonRpcAccount } from "viem";
  * material: callers only ever see `address`. Each runtime (Claude, Codex) gets its own signer.
  */
 export interface SessionSigner {
-  readonly kind: "injected-account" | "anvil-unlocked";
+  readonly kind: "injected-account" | "anvil-unlocked" | "keystore";
   readonly address: Address;
   /** viem account used for signing; may be a JSON-RPC account (no local key). */
   readonly account: Account | JsonRpcAccount;
@@ -17,7 +17,7 @@ export interface SessionSigner {
 export class LiveSigningDisabledError extends Error {
   constructor(chainId: number) {
     super(
-      `live signing on chain ${chainId} is disabled; it requires separate Owner approval and a keystore signer, which this build does not include`,
+      `live signing on chain ${chainId} is disabled; it is only available through the keystore session signer with PROOFMETER_ENABLE_LIVE_SIGNING=44005`,
     );
   }
 }

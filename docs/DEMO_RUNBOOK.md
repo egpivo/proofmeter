@@ -94,10 +94,8 @@ Each one is run by the Owner from their own terminal with `--account pm-owner --
 7. `revokeSession(codex)` then `createSession` for Codex (generation 2).
 8. During the demo: revoking Claude, and the Codex renewal step of the scenario.
 
-### Further blocker for an MCP-driven Aevum run
-The MCP server **refuses chain 44005**: live signing is disabled, and this build has no keystore-backed signer. Session payments on Aevum therefore need one of these, each a separate decision:
-- (a) Approve and implement an encrypted-keystore signer with secure local password entry (legacy type-0 transactions are already selected for 44005).
-- (b) Restrict the live demo to Owner-run `cast send --account pm-claude|pm-codex --legacy` payments, with the dashboard and ops indexer observing read-only. Blocked attempts are then visible only if the payer records telemetry.
+### MCP-driven Aevum payments
+The keystore Agent Session Signer (`PROOFMETER_SIGNER=keystore`) signs only tier-0 `PolicyVault.pay`. On 44005 it signs only with `PROOFMETER_ENABLE_LIVE_SIGNING=44005`; live signing is off by default. The preflight, the exact Owner plan and the first Claude purchase procedure are in [AEVUM_LIVE_MILESTONE1.md](AEVUM_LIVE_MILESTONE1.md). Nothing there has been executed yet.
 
 ### Gas
 The fork-measured `pay()` costs 135k–205k gas, about 0.0002 tQDAY at 1 gwei. The session wallets hold about 0.0097 tQDAY each, which covers more than 40 payments each.

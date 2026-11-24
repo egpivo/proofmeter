@@ -88,7 +88,10 @@ Future directions. These are not Phase 3 implementation items:
 - **Independent Verifiers**
 - **Reputation and Accountability**
 
-Also outside Phase 3: the Risk Attestor and the standalone Evidence CLI. See [docs/ROADMAP.md](docs/ROADMAP.md).
+### Post-MVP: Risk Attestation
+The contracts support attestor-signed risk tiers: per-tier velocity caps, ≤ 1 h attestations, and epoch revocation. They are **not part of the hackathon MVP**. The live deployment has no attestor (`attestor = 0x0`, `maxTier = 0`), so every payment is **tier 0**: a zero `RiskAttestation` and an empty signature. The keystore session signer refuses to sign anything else. A Risk Attestor service and tier policy come after the MVP.
+
+Also post-MVP: the standalone Evidence CLI. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## License
 MIT — see [LICENSE](LICENSE) and [NOTICE](NOTICE).

@@ -34,6 +34,8 @@ The 2-of-3 quorum is enforced by the off-chain Attestor service. The current Pol
 
 The Guardian approval bundle should be retained as off-chain audit evidence; its digest may be committed through the existing `dataWatermark` field. The contract treats that field as an opaque reference, not proof that the underlying Guardian review was correct.
 
+The current Aevum deployment has `attestor = 0x0` and `maxTier = 0`. Attempting this stretch on Aevum would therefore require separate, explicit Owner approval for the existing `setTierVelocityCap`, `setMaxTier`, and `setAttestor` transactions. `setAttestor` increments the attestor epoch and invalidates all previously issued attestations. This roadmap does not authorize any of those transactions.
+
 ### Start gate and stop rule
 
 Do not begin this work until all of the following are complete on Aevum Testnet:

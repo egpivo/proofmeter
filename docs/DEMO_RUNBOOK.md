@@ -68,7 +68,8 @@ Place a fault-injection JSON-RPC proxy between the MCP signer and Anvil. Configu
 3. Drop the JSON-RPC acknowledgement or return a simulated transport timeout to the MCP process.
 
 The harness must then:
-- keep the original requestId and payment intent in a durable pending/broadcast-unknown state;
+- derive and persist the transaction hash from the locally signed raw transaction before broadcast, and keep the original requestId and payment intent in a durable pending/broadcast-unknown state;
+- never replace the signed transaction with a new nonce/hash while its outcome is ambiguous; if rebroadcasting, use the exact same signed bytes;
 - query the original transaction hash, sender nonce/pending state, PolicyVault.isRequestIdUsed(requestId), and the matching Receipt;
 - recover the already accepted payment and continue to Provider verification without creating a new quote, requestId, or second payment;
 - require RPC and explorer evidence to agree before Provider delivery; if the explorer is delayed, show pending/reconciliation rather than a false failure or duplicate payment;

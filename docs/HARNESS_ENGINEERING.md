@@ -59,17 +59,17 @@ Use a durable transaction state machine:
 
 Terminal or holding states include **rejected**, **reverted**, and **reconciliation_required**.
 
-Persist the payment intent before broadcast: requestId, quote/resource binding, sender/session, chain ID, vault, service/amount/version, nonce and transaction hash when available, and each state transition. The journal must survive MCP/provider process restarts and must not contain private keys or passwords.
+Sign the exact transaction locally before broadcast, derive its transaction hash from the serialized signed transaction, and persist the hash, nonce, requestId, calldata/quote binding, sender/session, chain ID, vault, and state transition before invoking eth_sendRawTransaction. The journal must survive MCP/provider process restarts and must not contain private keys or passwords. If automatic same-transaction rebroadcast across restarts is required, retain the signed raw transaction in a restricted mode-600 journal; it is a bearer authorization and must never be logged. If the raw transaction is not retained, an ambiguous transaction remains pending for reconciliation rather than being replaced by a newly signed payment.
 
 After broadcast, wait for the configured confirmation policy. If the send acknowledgement or receipt wait times out:
 
 1. Do **not** create a new quote or requestId, and do not sign a second payment.
-2. Query the known transaction hash on the configured RPC and a second read source where available.
+2. Query the locally precomputed transaction hash on the configured RPC and a second read source where available.
 3. Query PolicyVault.isRequestIdUsed(requestId) and search for the matching Receipt from the exact vault.
 4. If a successful transaction and matching Receipt are found, continue through Provider verification; do not send another payment.
 5. If the requestId is used but the Receipt or transaction evidence is incomplete or inconsistent, hold in reconciliation_required; do not retry or deliver.
 6. If the result remains ambiguous, remain pending and keep reconciling. One RPC's missing response, missing transaction lookup, or missing explorer index is not proof that the payment failed.
-7. Retry only after the previous transaction is proven reverted or definitively not accepted under a documented reconciliation rule. Reuse the same quote/requestId. If rebroadcasting, rebroadcast only the exact same signed transaction (same hash and nonce); never create a second payment with a fresh requestId to recover an uncertain first attempt.
+7. Retry only after the previous transaction is proven reverted or definitively not accepted under a documented reconciliation rule. Reuse the same quote/requestId. If rebroadcasting, rebroadcast only the exact same signed raw transaction (same locally precomputed hash and nonce); never create a second payment with a fresh requestId to recover an uncertain first attempt.
 
 Safety takes precedence over liveness: an unresolved transaction may remain pending for operator review. The harness must never turn uncertainty into a second debit.
 

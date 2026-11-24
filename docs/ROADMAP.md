@@ -4,7 +4,7 @@
 
 **Hackathon submission target: 2026-12-10 (Taiwan time).** 2026-12-11 is buffer only.
 
-The MVP remains frozen around the existing PR #11 contracts and PR #12 application layer. Do not start optional Guardian consensus until required Harness Engineering (#13), the live Aevum payment path, and all five demo scenarios have passed on Aevum Testnet.
+The MVP remains frozen around the existing PR #11 contracts and PR #12 application layer. Do not start the optional Guardian approval gate until required Harness Engineering (#13), the live Aevum payment path, and all five demo scenarios have passed on Aevum Testnet.
 
 | Phase | Component | Status |
 |---|---|---|
@@ -16,13 +16,13 @@ The MVP remains frozen around the existing PR #11 contracts and PR #12 applicati
 | post-MVP | Standalone Evidence CLI | Not required for the hackathon demo; audit JSON and receipt verification already exist in the application flow |
 | later | On-chain M-of-N Guardian verification / threshold authorization | Requires a separate contract or smart-account design; not part of this hackathon |
 
-## Conditional stretch: 2-of-3 Guardian Consensus
+## Conditional stretch: 2-of-3 Guardian Approval Gate
 
 This is an optional, timeboxed extension of the existing EIP-712 Risk Attestation—not a change to the hackathon MVP.
 
 - **Guardian roles:** Security, Financial Risk, and Task Intent.
 - **Heterogeneity:** use different model providers where practical and distinct role-specific prompts/context and evidence inputs. In v1, all three Guardian evaluations share **one Attestor process**, host, deployment, control plane, and signing authority; they are not independent failure domains. Three copies of one model sharing the same context do not count as meaningfully heterogeneous evaluations.
-- **Quorum:** at least 2 of the 3 Guardians must sign the same canonical off-chain approval envelope before the Attestor may issue a higher-tier attestation.
+- **Quorum:** at least 2 of the 3 Guardian evaluations must approve the same canonical off-chain approval envelope before the Attestor may issue a higher-tier attestation.
 - **Existing on-chain mechanism:** the Attestor then signs the existing `RiskAttestation` EIP-712 structure. No Solidity change is required for this first version.
 - **What the attestation means:** it authorizes a time-bounded risk tier for a specific session and session generation. It is a session-level risk certificate, **not a fresh vote for each individual payment**. Its lifetime remains subject to the contract's maximum 1-hour TTL and attestor-epoch invalidation.
 - **Fallback:** absent, invalid, expired, or insufficient Guardian approval means no higher-tier attestation is issued; the contract falls back to tier 0.
@@ -30,7 +30,7 @@ This is an optional, timeboxed extension of the existing EIP-712 Risk Attestatio
 
 ### Trust boundary
 
-The 2-of-3 quorum is enforced by the off-chain Attestor service. The current PolicyVault verifies the single configured Attestor signature; it does **not** independently verify the three Guardian signatures or the quorum. In v1 the three evaluations share one Attestor process and therefore one critical failure domain: a compromised process can bypass the quorum and issue a higher-tier certificate. Different model providers do not change this. The Attestor key remains the on-chain trust root for tier elevation and must have no fund-moving permissions. Actual on-chain M-of-N verification or separately hosted Guardian services/keys are separate future projects and are not included in this timebox.
+The 2-of-3 quorum is enforced by the off-chain Attestor service. The current PolicyVault verifies the single configured Attestor signature; it does **not** independently verify the three Guardian evaluations/approvals or the quorum. In v1 the three evaluations share one Attestor process and therefore one critical failure domain: a compromised process can bypass the quorum and issue a higher-tier certificate. Different model providers do not change this. The Attestor key remains the on-chain trust root for tier elevation and must have no fund-moving permissions. Actual on-chain M-of-N verification or separately hosted Guardian services/keys are separate future projects and are not included in this timebox.
 
 The Guardian approval bundle should be retained as off-chain audit evidence; its digest may be committed through the existing `dataWatermark` field. The contract treats that field as an opaque reference, not proof that the underlying Guardian review was correct.
 

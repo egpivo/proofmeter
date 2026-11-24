@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { mkdirSync, readFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
   AEVUM_CHAIN_ID,
@@ -14,6 +15,7 @@ import { type Address, createPublicClient, http, isAddress, type PublicClient } 
 import { ProofMeterAgent } from "./agent.js";
 import { AuditStore } from "./audit-store.js";
 import { keystoreSessionSigner } from "./keystore-signer.js";
+import { bindSessionDatabase } from "./session-binding.js";
 import { anvilUnlockedSigner, type SessionSigner } from "./signer.js";
 
 /** Never usable as a session signer: the Aevum Owner and the mainnet-linked funding faucet. */
@@ -28,7 +30,9 @@ const FORBIDDEN_SIGNERS: Address[] = [
  *   PROOFMETER_SESSION_ADDRESS  public address of this runtime's session key
  *   PROOFMETER_NETWORK_JSON     NetworkConfig JSON path (defaults to Aevum Testnet, read-only)
  *   PROOFMETER_PROVIDER_URL     Provider API base URL (default http://127.0.0.1:8402)
- *   MCP_DB / OPS_DB             SQLite paths
+ *   MCP_DB / OPS_DB             SQLite paths. Every process of one session key MUST use the same MCP_DB:
+ *                               the payment journal and session lease live there. Enforced at startup via
+ *                               PROOFMETER_SESSION_REGISTRY_DIR (default ~/.proofmeter/sessions).
  * Signing (PROOFMETER_SIGNER):
  *   anvil-unlocked (default)    anvil dev accounts via eth_sendTransaction, chain 31337 only
  *   keystore                    one Agent Session Key from an encrypted V3 keystore:
@@ -54,6 +58,12 @@ async function main() {
   const mcpDb = process.env.MCP_DB ?? `.proofmeter/mcp-${runtime}.sqlite`;
   const opsDb = process.env.OPS_DB ?? ".proofmeter/ops.sqlite";
   for (const p of [mcpDb, opsDb]) mkdirSync(dirname(p), { recursive: true });
+  // fail closed: a second journal for the same session would bypass the session payment lease
+  bindSessionDatabase(
+    process.env.PROOFMETER_SESSION_REGISTRY_DIR ?? join(homedir(), ".proofmeter", "sessions"),
+    addr,
+    mcpDb,
+  );
   const publicClient = createPublicClient({
     chain: chainFor(cfg),
     transport: http(cfg.rpcUrl),

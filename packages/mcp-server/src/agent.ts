@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   type AuditRecord,
   AuditRecordSchema,
@@ -17,6 +18,7 @@ import {
   PaymentRequiredBodySchema,
   type PaymentRequirement,
   policyVaultAbi,
+  RETRYABLE_REASONS,
   requiresLegacyTx,
   revertErrorName,
   safeMessage,
@@ -44,7 +46,8 @@ import {
   WaitForTransactionReceiptTimeoutError,
 } from "viem";
 import type { AuditStore } from "./audit-store.js";
-import { type JournalRow, PaymentJournal } from "./journal.js";
+import { DEFAULT_FINALITY, type FinalityPolicy, finalHead, isFinalCanonical } from "./finality.js";
+import { type JournalRow, LeaseLostError, PaymentJournal, UnresolvedExistsError } from "./journal.js";
 import type { SessionSigner } from "./signer.js";
 
 export interface AgentOptions {
@@ -64,6 +67,12 @@ export interface AgentOptions {
   journal?: PaymentJournal;
   /** How long a fresh payment waits for its receipt before reporting `pending` (default 60 s). */
   receiptTimeoutMs?: number;
+  /** Finality required before evidence may release a payment hold (default: `finalized` tag). */
+  finality?: FinalityPolicy;
+  /** Session payment lease time-to-live; renewed every ttl/3 while held (default 30 s). */
+  leaseTtlMs?: number;
+  /** How long to wait for another process's lease before refusing with `session_busy` (default 20 s). */
+  leaseWaitMs?: number;
 }
 
 export interface PayResult {
@@ -77,6 +86,17 @@ export interface PayResult {
 
 const PRE_SIGN: TransactionState[] = ["quoted", "validated", "simulated"];
 const CHAIN_UNKNOWN: TransactionState[] = ["signed", "broadcast_unknown", "pending"];
+/** States from which an observed successful receipt for our own hash may be applied. */
+const RECEIPT_FROM: TransactionState[] = [...CHAIN_UNKNOWN, "reverted"];
+type Ctx = {
+  amount?: bigint;
+  requestId?: string;
+  signed?: boolean;
+  stage?: OutcomeStage;
+  /** Executing a retry of a proven-reverted quote (same requestId). */
+  retry?: boolean;
+};
+type Rcpt = Awaited<ReturnType<PublicClient["getTransactionReceipt"]>>;
 /** Never let a signed raw transaction (or any long hex blob) reach telemetry or tool output. */
 const redact = (msg: string) => msg.replace(/0x[0-9a-fA-F]{200,}/g, "0x[redacted]");
 
@@ -122,11 +142,64 @@ const fmt = (raw: bigint, decimals: number) => {
 
 export class ProofMeterAgent {
   readonly journal: PaymentJournal;
-  /** Serializes payments of this runtime: one quote/sign/broadcast at a time (nonce ordering). */
+  /** In-process queue; cross-process admission is the session lease in the journal database. */
   private lock: Promise<unknown> = Promise.resolve();
+  /** Lease owner identity of this agent instance (not the session key). */
+  private readonly owner = randomUUID();
+  private leaseLost = false;
 
   constructor(private readonly o: AgentOptions) {
     this.journal = o.journal ?? new PaymentJournal(o.audits.db);
+  }
+
+  private get finality(): FinalityPolicy {
+    return this.o.finality ?? DEFAULT_FINALITY;
+  }
+
+  /**
+   * Session-level admission: one payment operation (quote/sign/broadcast or reconciliation) per session
+   * across every agent instance and process that shares this journal database. The lease is renewed
+   * while held; if renewal fails the operation is fenced out (no further quote or signature commits).
+   * A process killed while holding it blocks the session only until the lease expires.
+   */
+  private withSession<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.lock.then(async () => {
+      const ttl = this.o.leaseTtlMs ?? 30_000;
+      const deadline = Date.now() + (this.o.leaseWaitMs ?? 20_000);
+      while (!this.journal.acquireLease(this.address, this.owner, ttl)) {
+        if (Date.now() >= deadline)
+          throw new PaymentRefused(
+            "session_busy",
+            "preflight",
+            "another process of this session holds the payment lease",
+          );
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      this.leaseLost = false;
+      const hb = setInterval(
+        () => {
+          try {
+            if (!this.journal.renewLease(this.address, this.owner, ttl)) this.leaseLost = true;
+          } catch {
+            this.leaseLost = true;
+          }
+        },
+        Math.max(50, Math.floor(ttl / 3)),
+      );
+      hb.unref?.();
+      try {
+        return await fn();
+      } finally {
+        clearInterval(hb);
+        try {
+          this.journal.releaseLease(this.address, this.owner);
+        } catch {
+          // an unreleased lease simply expires
+        }
+      }
+    });
+    this.lock = run.catch(() => undefined);
+    return run;
   }
 
   get address(): Address {
@@ -244,20 +317,39 @@ export class ProofMeterAgent {
 
   // ------------------------------------------------------------------ pay_and_call
   async payAndCall(resourcePath: string, maxAmountRaw?: bigint): Promise<PayResult> {
-    const run = this.lock.then(() => this.payAndCallExclusive(resourcePath, maxAmountRaw));
-    this.lock = run.catch(() => undefined);
-    return run;
+    return this.withSession(() => this.payAndCallExclusive(resourcePath, maxAmountRaw));
   }
 
   private async payAndCallExclusive(resourcePath: string, maxAmountRaw?: bigint): Promise<PayResult> {
-    const ctx: { amount?: bigint; requestId?: string; signed?: boolean; stage?: OutcomeStage } = {};
+    const ctx: Ctx = {};
     this.chainTs = undefined;
     try {
       // Never quote again while an earlier payment of this session is unresolved: reconcile it first.
       const resumed = await this.resumeUnresolved(resourcePath);
+      if (resumed && "retry" in resumed) {
+        // proven non-payment of this resource: pay again under the ORIGINAL quote/requestId
+        ctx.retry = true;
+        ctx.requestId = resumed.retry.requestId;
+        ctx.amount = BigInt(resumed.retry.amountRaw);
+        if (!this.journal.transition(resumed.retry.requestId, ["retry_ready"], "validated"))
+          throw this.unresolvedError(this.journal.get(resumed.retry.requestId) as JournalRow);
+        return await this.executePayment(resumed.retry.requestId, maxAmountRaw, ctx);
+      }
       if (resumed) return resumed;
       return await this.payAndCallInner(resourcePath, maxAmountRaw, ctx);
     } catch (e) {
+      if (e instanceof UnresolvedExistsError)
+        throw this.unresolvedError(
+          e.row,
+          e.row.resource === resourcePath ? undefined : "unresolved_payment_exists",
+        );
+      if (e instanceof LeaseLostError) {
+        this.releasePreSign(ctx, "session_busy");
+        throw new PaymentRefused("session_busy", ctx.stage ?? "preflight", "payment lease lost", {
+          ...(ctx.requestId ? { requestId: ctx.requestId } : {}),
+          transactionState: "not_signed",
+        });
+      }
       if (e instanceof PaymentRefused) {
         if (e.reason === "VelocityCapExceeded" && ctx.amount !== undefined) {
           try {
@@ -273,8 +365,7 @@ export class ProofMeterAgent {
         const row = this.journal.get(ctx.requestId);
         if (row) throw this.unresolvedError(row);
       }
-      if (ctx.requestId)
-        this.journal.transition(ctx.requestId, PRE_SIGN, "rejected", { reason: "rpc_unavailable" });
+      this.releasePreSign(ctx, "rpc_unavailable");
       throw new PaymentRefused(
         ctx.requestId ? "rpc_unavailable" : "provider_unavailable",
         ctx.stage ?? "preflight",
@@ -285,28 +376,36 @@ export class ProofMeterAgent {
   }
 
   /**
+   * Closes a pre-sign row after a refusal. A retry of a proven-reverted quote goes back to
+   * `retry_ready` on a transient reason (keeping its requestId); otherwise the row is rejected.
+   */
+  private releasePreSign(ctx: Ctx, reason: string): void {
+    if (!ctx.requestId) return;
+    const back = ctx.retry && RETRYABLE_REASONS.has(reason);
+    this.journal.transition(ctx.requestId, PRE_SIGN, back ? "retry_ready" : "rejected", { reason });
+  }
+
+  /**
    * Reconciles every unresolved payment of this session (startup / before any new quote). Never signs
    * or broadcasts. Returns the journal rows' states afterwards.
    */
   async reconcilePending(): Promise<
     Array<{ requestId: string; state: TransactionState; txHash: string | null }>
   > {
-    const run = this.lock.then(async () => {
+    return this.withSession(async () => {
       await this.resumeUnresolved(undefined).catch(() => undefined);
       return this.journal
         .unresolved(this.address)
         .map((r) => ({ requestId: r.requestId, state: r.state, txHash: r.txHash }));
     });
-    this.lock = run.catch(() => undefined);
-    return run;
   }
 
   private async payAndCallInner(
     resourcePath: string,
     maxAmountRaw: bigint | undefined,
-    ctx: { amount?: bigint; requestId?: string; signed?: boolean; stage?: OutcomeStage },
+    ctx: Ctx,
   ): Promise<PayResult> {
-    const { cfg, publicClient, signer } = this.o;
+    const { cfg, signer } = this.o;
     const f = this.o.fetchImpl ?? fetch;
     if (!resourcePath.startsWith("/")) throw new PaymentRefused("invalid_resource", "preflight");
     const url = new URL(resourcePath, this.o.providerUrl).toString();
@@ -318,33 +417,28 @@ export class ProofMeterAgent {
     const parsed = PaymentRequiredBodySchema.safeParse(await first.json());
     if (!parsed.success) throw new PaymentRefused("malformed_payment_requirement", "preflight");
     const req = parsed.data.requirement;
-    const amount = BigInt(req.amountRaw);
-    ctx.amount = amount;
-    const base = { serviceId: req.serviceId, requestId: req.requestId, amountRaw: req.amountRaw };
-    const refuse = (reason: string, stage: PaymentAttempt["stage"], detail?: string): never => {
-      this.record({ stage, outcome: "blocked", reason, ...base, ...(detail ? { detail } : {}) });
-      this.journal.transition(req.requestId, PRE_SIGN, "rejected", { reason });
-      throw new PaymentRefused(reason, stage, detail, {
-        requestId: req.requestId,
-        transactionState: "not_signed",
-      });
-    };
-    // journal the intent before anything else (quote binding: requestId, resource, terms)
+    ctx.amount = BigInt(req.amountRaw);
+    // journal the intent before anything else (quote binding: requestId, resource, terms). Fenced: the
+    // lease check, the "no unresolved payment" check and the insert are one SQLite transaction.
     try {
-      this.journal.insertQuoted({
-        requestId: req.requestId,
-        session: signer.address,
-        runtime: this.o.runtime,
-        resource: resourcePath,
-        providerUrl: this.o.providerUrl,
-        chainId: cfg.chainId,
-        vault: cfg.vault,
-        serviceId: req.serviceId,
-        serviceVersion: req.serviceVersion,
-        amountRaw: req.amountRaw,
-        payee: req.payee,
-      });
-    } catch {
+      this.journal.insertQuoted(
+        {
+          requestId: req.requestId,
+          session: signer.address,
+          runtime: this.o.runtime,
+          resource: resourcePath,
+          providerUrl: this.o.providerUrl,
+          chainId: cfg.chainId,
+          vault: cfg.vault,
+          serviceId: req.serviceId,
+          serviceVersion: req.serviceVersion,
+          amountRaw: req.amountRaw,
+          payee: req.payee,
+        },
+        this.owner,
+      );
+    } catch (e) {
+      if (e instanceof LeaseLostError || e instanceof UnresolvedExistsError) throw e;
       throw new PaymentRefused("DuplicateRequestId", "preflight", "provider re-issued a known requestId", {
         requestId: req.requestId,
       });
@@ -352,9 +446,46 @@ export class ProofMeterAgent {
     ctx.requestId = req.requestId;
 
     // 3. validate the requirement against our own configuration (never trust the provider)
-    this.validateRequirement(req, refuse);
-    if (maxAmountRaw !== undefined && amount > maxAmountRaw) refuse("amount_above_caller_limit", "preflight");
+    this.validateRequirement(req, (reason, stage, detail) => this.refuse(ctx, reason, stage, detail));
     this.journal.transition(req.requestId, ["quoted"], "validated");
+    return this.executePayment(req.requestId, maxAmountRaw, ctx);
+  }
+
+  private refuse(ctx: Ctx, reason: string, stage: PaymentAttempt["stage"], detail?: string): never {
+    const row = ctx.requestId ? this.journal.get(ctx.requestId) : undefined;
+    this.record({
+      stage,
+      outcome: "blocked",
+      reason,
+      ...(row ? { serviceId: row.serviceId, requestId: row.requestId, amountRaw: row.amountRaw } : {}),
+      ...(detail ? { detail } : {}),
+    });
+    this.releasePreSign(ctx, reason);
+    throw new PaymentRefused(reason, stage, detail, {
+      ...(ctx.requestId ? { requestId: ctx.requestId } : {}),
+      transactionState: "not_signed",
+    });
+  }
+
+  /**
+   * Steps 3-10 for a journaled quote in `validated`: everything is checked against the journaled
+   * terms (never re-read from the Provider), so a retry pays exactly the original quote/requestId.
+   */
+  private async executePayment(
+    requestId: string,
+    maxAmountRaw: bigint | undefined,
+    ctx: Ctx,
+  ): Promise<PayResult> {
+    const { cfg, publicClient, signer } = this.o;
+    const q = this.journal.get(requestId) as JournalRow;
+    const amount = BigInt(q.amountRaw);
+    ctx.amount = amount;
+    ctx.requestId = q.requestId;
+    const refuse = (reason: string, stage: PaymentAttempt["stage"], detail?: string): never =>
+      this.refuse(ctx, reason, stage, detail);
+    const base = { serviceId: q.serviceId, requestId: q.requestId, amountRaw: q.amountRaw };
+
+    if (maxAmountRaw !== undefined && amount > maxAmountRaw) refuse("amount_above_caller_limit", "preflight");
     const rpcChain = await publicClient.getChainId();
     if (rpcChain !== cfg.chainId) refuse("wrong_chain", "preflight", `rpc ${rpcChain}`);
     try {
@@ -368,12 +499,12 @@ export class ProofMeterAgent {
       address: cfg.registry,
       abi: serviceRegistryAbi,
       functionName: "getService",
-      args: [req.serviceId as Hex],
+      args: [q.serviceId as Hex],
     });
     if (!active) refuse("ServiceUnavailable", "preflight");
     if (price !== amount) refuse("PriceMismatch", "preflight", `registry ${price}`);
-    if (Number(version) !== req.serviceVersion) refuse("ServiceVersionMismatch", "preflight");
-    if (!isAddressEqual(payee, req.payee as Address)) refuse("payee_mismatch", "preflight");
+    if (Number(version) !== q.serviceVersion) refuse("ServiceVersionMismatch", "preflight");
+    if (!isAddressEqual(payee, q.payee as Address)) refuse("payee_mismatch", "preflight");
 
     const v = { address: cfg.vault, abi: policyVaultAbi } as const;
     const [s, allowed, ownerCap, ownerSpent, balance, used, block] = await Promise.all([
@@ -381,7 +512,7 @@ export class ProofMeterAgent {
       publicClient.readContract({
         ...v,
         functionName: "isServiceAllowed",
-        args: [signer.address, req.serviceId as Hex],
+        args: [signer.address, q.serviceId as Hex],
       }),
       publicClient.readContract({ ...v, functionName: "ownerCap" }),
       publicClient.readContract({ ...v, functionName: "ownerSpent" }),
@@ -394,7 +525,7 @@ export class ProofMeterAgent {
       publicClient.readContract({
         ...v,
         functionName: "isRequestIdUsed",
-        args: [req.requestId as Hex],
+        args: [q.requestId as Hex],
       }),
       publicClient.getBlock(),
     ]);
@@ -411,10 +542,10 @@ export class ProofMeterAgent {
 
     // 5. simulate the exact payment (catches velocity and anything else the vault enforces)
     const args = [
-      req.serviceId as Hex,
-      req.requestId as Hex,
+      q.serviceId as Hex,
+      q.requestId as Hex,
       amount,
-      req.serviceVersion,
+      q.serviceVersion,
       ZERO_ATTESTATION,
       "0x",
     ] as const;
@@ -436,10 +567,11 @@ export class ProofMeterAgent {
       return refuse(revertErrorName(e) ?? "simulation_failed", "simulation", safeMessage(e));
     }
 
-    this.journal.transition(req.requestId, ["validated"], "simulated");
+    this.journal.transition(q.requestId, ["validated"], "simulated");
 
     // 6. sign locally, derive the hash from the signed bytes, persist it BEFORE broadcasting
     ctx.stage = "signing";
+    if (this.leaseLost) refuse("session_busy", "signing", "payment lease lost before signing");
     const wallet = createWalletClient({
       account: signer.account,
       chain: chainFor(cfg),
@@ -474,37 +606,51 @@ export class ProofMeterAgent {
       return refuse("signing_not_allowed", "signing", redact(safeMessage(e)));
     }
     const txHash = keccak256(raw);
-    ctx.signed = true;
-    if (
-      !this.journal.transition(req.requestId, ["simulated"], "signed", {
-        txHash,
-        nonce,
-        gas: gasLimit.toString(),
-        feePerGas: feePerGas.toString(),
-        calldataHash: keccak256(data),
-        signBlock: block.number.toString(),
-      })
-    )
+    // Fenced: commits only while this process holds the session lease and no other payment of the
+    // session is unresolved. If it does not commit, the signed bytes are discarded, never broadcast.
+    let persisted = false;
+    try {
+      persisted = this.journal.transition(
+        q.requestId,
+        ["simulated"],
+        "signed",
+        {
+          txHash,
+          nonce,
+          gas: gasLimit.toString(),
+          feePerGas: feePerGas.toString(),
+          calldataHash: keccak256(data),
+          signBlock: block.number.toString(),
+        },
+        this.owner,
+      );
+    } catch (e) {
+      if (e instanceof LeaseLostError)
+        refuse("session_busy", "signing", "payment lease lost before broadcast");
+      throw e;
+    }
+    if (!persisted)
       // could not persist: never broadcast an unjournaled payment
       throw new PaymentRefused("journal_unavailable", "signing", undefined, {
-        requestId: req.requestId,
+        requestId: q.requestId,
         transactionState: "not_signed",
       });
+    ctx.signed = true;
 
     // 7. broadcast. A lost acknowledgement is NOT a failure: the outcome is unknown until reconciled.
     ctx.stage = "broadcast";
     try {
       const returned = await wallet.sendRawTransaction({ serializedTransaction: raw });
       if (returned.toLowerCase() !== txHash.toLowerCase()) {
-        this.journal.transition(req.requestId, ["signed"], "reconciliation_required", {
+        this.journal.transition(q.requestId, ["signed"], "reconciliation_required", {
           reason: "rpc_returned_different_hash",
         });
-        throw this.unresolvedError(this.journal.get(req.requestId) as JournalRow);
+        throw this.unresolvedError(this.journal.get(q.requestId) as JournalRow);
       }
-      this.journal.transition(req.requestId, ["signed"], "pending");
+      this.journal.transition(q.requestId, ["signed"], "pending");
     } catch (e) {
       if (e instanceof PaymentRefused) throw e;
-      this.journal.transition(req.requestId, ["signed"], "broadcast_unknown", {
+      this.journal.transition(q.requestId, ["signed"], "broadcast_unknown", {
         reason: "broadcast_unknown",
       });
       this.record({
@@ -515,22 +661,30 @@ export class ProofMeterAgent {
         txHash,
         ...base,
       });
-      throw this.unresolvedError(this.journal.get(req.requestId) as JournalRow);
+      throw this.unresolvedError(this.journal.get(q.requestId) as JournalRow);
     }
 
     // 8-10. confirm, verify, claim: the same state machine reconciliation uses
     ctx.stage = "confirmation";
-    const out = await this.advance(req.requestId, this.o.receiptTimeoutMs ?? 60_000);
-    if (out) return { ...out, recovered: false };
-    throw this.unresolvedError(this.journal.get(req.requestId) as JournalRow);
+    const out = await this.advance(q.requestId, this.o.receiptTimeoutMs ?? 60_000);
+    if (out) return { ...out, recovered: ctx.retry === true };
+    throw this.unresolvedError(this.journal.get(q.requestId) as JournalRow);
   }
 
   // ------------------------------------------------------------------ reconciliation
-  /** Reconciles unresolved rows; returns a delivery for `resourcePath` if one completes now. */
-  private async resumeUnresolved(resourcePath: string | undefined): Promise<PayResult | undefined> {
+  /**
+   * Reconciles unresolved rows. Returns a delivery for `resourcePath` if one completes now, or a
+   * proven-reverted quote of the same resource to retry with its original requestId.
+   */
+  private async resumeUnresolved(
+    resourcePath: string | undefined,
+  ): Promise<PayResult | { retry: JournalRow } | undefined> {
     const j = this.journal;
+    // a crashed retry keeps its proven-reverted quote; a fresh quote that never signed is closed
     for (const r of j.abandonedPreSign(this.address))
-      j.transition(r.requestId, PRE_SIGN, "rejected", { reason: "abandoned_before_signing" });
+      j.transition(r.requestId, PRE_SIGN, r.attempt > 0 ? "retry_ready" : "rejected", {
+        reason: r.attempt > 0 ? "retry_interrupted" : "abandoned_before_signing",
+      });
     let delivered: PayResult | undefined;
     for (const row of j.unresolved(this.address)) {
       try {
@@ -552,13 +706,23 @@ export class ProofMeterAgent {
     }
     if (delivered) return delivered;
     const still = j.unresolved(this.address);
-    if (still.length === 0) return undefined;
-    const same = resourcePath !== undefined ? still.find((r) => r.resource === resourcePath) : undefined;
-    const row = same ?? (still[0] as JournalRow);
-    throw this.unresolvedError(
-      row,
-      same || resourcePath === undefined ? undefined : "unresolved_payment_exists",
-    );
+    const blocking = still.filter((r) => r.state !== "retry_ready");
+    if (blocking.length > 0) {
+      const same = resourcePath !== undefined ? blocking.find((r) => r.resource === resourcePath) : undefined;
+      const row = same ?? (blocking[0] as JournalRow);
+      throw this.unresolvedError(
+        row,
+        same || resourcePath === undefined ? undefined : "unresolved_payment_exists",
+      );
+    }
+    if (resourcePath === undefined) return undefined; // startup: keep proven-reverted quotes for their resource
+    const retry = still.find((r) => r.resource === resourcePath);
+    // A proven non-payment for ANOTHER resource charged nothing (final, canonical, requestId unused):
+    // close it rather than hold the session forever. Its history stays in the journal.
+    for (const r of still)
+      if (r !== retry)
+        j.transition(r.requestId, ["retry_ready"], "rejected", { reason: "abandoned_after_proven_revert" });
+    return retry ? { retry } : undefined;
   }
 
   private unresolvedError(row: JournalRow, reasonOverride?: string): PaymentRefused {
@@ -567,7 +731,7 @@ export class ProofMeterAgent {
         ? "reconciliation"
         : row.state === "broadcast_unknown" || row.state === "signed"
           ? "broadcast"
-          : row.state === "pending"
+          : row.state === "pending" || row.state === "reverted" || row.state === "retry_ready"
             ? "confirmation"
             : "provider";
     const reason =
@@ -594,6 +758,7 @@ export class ProofMeterAgent {
       if (!row) return undefined;
       const before = row.state;
       if (CHAIN_UNKNOWN.includes(row.state)) await this.reconcileChain(row, waitMs);
+      else if (row.state === "reverted") await this.reconcileRevert(row);
       else if (row.state === "confirmed") await this.verifyOwn(row);
       else if (row.state === "rpc_verified") return this.claim(row);
       else return undefined;
@@ -602,47 +767,53 @@ export class ProofMeterAgent {
     return undefined;
   }
 
+  private async receiptOf(hash: Hex, waitMs = 0): Promise<Rcpt | null> {
+    const { publicClient } = this.o;
+    try {
+      return waitMs > 0
+        ? await publicClient.waitForTransactionReceipt({ hash, timeout: waitMs, pollingInterval: 250 })
+        : await publicClient.getTransactionReceipt({ hash });
+    } catch (e) {
+      if (e instanceof TransactionReceiptNotFoundError || e instanceof WaitForTransactionReceiptTimeoutError)
+        return null;
+      throw e;
+    }
+  }
+
+  private requestIdUsed(row: JournalRow): Promise<boolean> {
+    return this.o.publicClient.readContract({
+      address: this.o.cfg.vault,
+      abi: policyVaultAbi,
+      functionName: "isRequestIdUsed",
+      args: [row.requestId as Hex],
+    });
+  }
+
+  /** Every vault Receipt log for this requestId since the first attempt was signed. */
+  private async receiptLogsFor(row: JournalRow) {
+    const { publicClient, cfg } = this.o;
+    const first = this.journal.attempts(row.requestId)[0]?.signBlock ?? row.signBlock;
+    const ev = getAbiItem({ abi: policyVaultAbi, name: "Receipt" }) as AbiEvent;
+    const logs = await getLogsChunked(publicClient, cfg.vault, [ev], {
+      fromBlock: BigInt(first ?? cfg.deploymentBlock.toString()),
+      toBlock: await publicClient.getBlockNumber({ cacheTime: 0 }),
+    });
+    return logs.filter((l) => (l.topics[3] ?? "").toLowerCase() === row.requestId.toLowerCase());
+  }
+
   /**
    * Determines what happened to a signed transaction using only chain evidence: the precomputed
-   * hash, PolicyVault.isRequestIdUsed, the indexed Receipt log, and the sender's nonce.
-   * Rule for "definitively not accepted": the sender's mined nonce has moved past ours, our hash has
-   * no receipt, and the requestId is still unused (re-checked after reading the nonce). Otherwise the
-   * row stays pending. A missing response is never treated as failure.
+   * hash, PolicyVault.isRequestIdUsed, the indexed Receipt log, and the sender's nonce. Nonce
+   * advancement alone never releases a payment: see proveNonceReplaced. A missing response is never
+   * treated as failure.
    */
   private async reconcileChain(row: JournalRow, waitMs: number): Promise<void> {
-    const { publicClient, cfg } = this.o;
+    const { publicClient } = this.o;
     const hash = row.txHash as Hex;
-    const receipt = async () => {
-      try {
-        return waitMs > 0
-          ? await publicClient.waitForTransactionReceipt({ hash, timeout: waitMs, pollingInterval: 250 })
-          : await publicClient.getTransactionReceipt({ hash });
-      } catch (e) {
-        if (
-          e instanceof TransactionReceiptNotFoundError ||
-          e instanceof WaitForTransactionReceiptTimeoutError
-        )
-          return null;
-        throw e;
-      }
-    };
-    const used = () =>
-      publicClient.readContract({
-        address: cfg.vault,
-        abi: policyVaultAbi,
-        functionName: "isRequestIdUsed",
-        args: [row.requestId as Hex],
-      });
-
-    const r1 = await receipt();
+    const r1 = await this.receiptOf(hash, waitMs);
     if (r1) return this.applyReceipt(row, r1);
-    if (await used()) {
-      const ev = getAbiItem({ abi: policyVaultAbi, name: "Receipt" }) as AbiEvent;
-      const logs = await getLogsChunked(publicClient, cfg.vault, [ev], {
-        fromBlock: BigInt(row.signBlock ?? cfg.deploymentBlock.toString()),
-        toBlock: await publicClient.getBlockNumber({ cacheTime: 0 }),
-      });
-      const matching = logs.filter((l) => (l.topics[3] ?? "").toLowerCase() === row.requestId.toLowerCase());
+    if (await this.requestIdUsed(row)) {
+      const matching = await this.receiptLogsFor(row);
       const ours = matching.find((l) => (l.transactionHash ?? "").toLowerCase() === hash.toLowerCase());
       if (ours) {
         const r2 = await publicClient.getTransactionReceipt({ hash });
@@ -655,31 +826,146 @@ export class ProofMeterAgent {
     }
     if (row.nonce !== null) {
       const mined = await publicClient.getTransactionCount({ address: this.address, blockTag: "latest" });
-      if (mined > row.nonce) {
-        const r3 = await receipt();
-        if (r3) return this.applyReceipt(row, r3);
-        if (await used()) return; // landed between reads; next pass resolves it
-        this.journal.transition(row.requestId, CHAIN_UNKNOWN, "rejected", {
-          reason: "nonce_consumed_without_payment",
-        });
-        return;
-      }
+      if (mined > row.nonce) return this.proveNonceReplaced(row);
     }
     // in the mempool, dropped, or the RPC is lagging: stay unresolved
     if (row.state === "pending" && waitMs > 0)
-      this.journal.transition(row.requestId, ["pending"], "pending", { reason: "confirmation_timeout" });
+      this.journal.setReason(row.requestId, "pending", "confirmation_timeout");
   }
 
-  private applyReceipt(
-    row: JournalRow,
-    rcpt: Awaited<ReturnType<PublicClient["getTransactionReceipt"]>>,
-  ): Promise<void> {
+  /**
+   * Rule for "definitively not accepted" (all must hold, else the row stays unresolved):
+   *  1. the sender's nonce at the FINAL head is past ours (nonce consumed in final history);
+   *  2. the exact transaction that consumed our nonce is identified (binary search of the sender's
+   *     nonce by block, then the block's transactions), is for this chain, and is not ours;
+   *  3. its receipt's block is final and canonical;
+   *  4. the requestId is unused and no vault Receipt exists for it;
+   *  5. our own hash still has no receipt, and the consumer's block is still canonical (re-checked last).
+   * The attempt is then recorded as rejected and the quote becomes `retry_ready` (same requestId, §4.7).
+   */
+  private async proveNonceReplaced(row: JournalRow): Promise<void> {
+    const { publicClient, cfg } = this.o;
+    const nonce = row.nonce as number;
+    const hold = (reason: string) => this.journal.setReason(row.requestId, row.state, reason);
+    const F = await finalHead(publicClient, this.finality);
+    if (F === null) return hold("finality_unavailable");
+    const countAt = (b: bigint) =>
+      publicClient.getTransactionCount({ address: this.address, blockNumber: b });
+    if ((await countAt(F)) <= nonce) return hold("nonce_consumed_awaiting_finality");
+    // binary search: first block in (lo, F] whose post-state nonce exceeds ours
+    let lo = BigInt(row.signBlock ?? cfg.deploymentBlock.toString());
+    if (lo > F || (await countAt(lo)) > nonce) return hold("nonce_consumer_unidentified");
+    let hi = F;
+    while (hi - lo > 1n) {
+      const mid = (lo + hi) / 2n;
+      if ((await countAt(mid)) > nonce) hi = mid;
+      else lo = mid;
+    }
+    const block = await publicClient.getBlock({ blockNumber: hi, includeTransactions: true });
+    const consumer = block.transactions.find(
+      (t) => typeof t === "object" && isAddressEqual(t.from, this.address) && t.nonce === nonce,
+    );
+    if (!consumer || typeof consumer !== "object" || consumer.chainId !== cfg.chainId)
+      return hold("nonce_consumer_unidentified");
+    const ours = (row.txHash ?? "").toLowerCase();
+    if (consumer.hash.toLowerCase() === ours) {
+      const mine = await this.receiptOf(consumer.hash);
+      if (mine) return this.applyReceipt(row, mine);
+      return hold("nonce_consumer_unidentified");
+    }
+    const rc = await this.receiptOf(consumer.hash);
+    if (
+      !rc ||
+      (rc.blockHash ?? "").toLowerCase() !== (block.hash ?? "").toLowerCase() ||
+      !(await isFinalCanonical(publicClient, this.finality, rc.blockNumber, rc.blockHash))
+    )
+      return hold("nonce_consumed_awaiting_finality");
+    if (await this.requestIdUsed(row)) return; // next pass takes the requestId-used path
+    if ((await this.receiptLogsFor(row)).length > 0) {
+      this.journal.transition(row.requestId, CHAIN_UNKNOWN, "reconciliation_required", {
+        reason: "receipt_event_without_matching_tx",
+      });
+      return;
+    }
+    // last re-checks before releasing: our hash still unmined, consumer block still canonical
+    const again = await this.receiptOf(row.txHash as Hex);
+    if (again) return this.applyReceipt(row, again);
+    if (!(await isFinalCanonical(publicClient, this.finality, rc.blockNumber, rc.blockHash)))
+      return hold("nonce_consumed_awaiting_finality");
+    if (await this.requestIdUsed(row)) return;
+    if (
+      this.journal.transition(row.requestId, CHAIN_UNKNOWN, "retry_ready", {
+        reason: `nonce_consumed_by_other_tx:${consumer.hash.toLowerCase()}`,
+      })
+    )
+      this.journal.noteAttempt(ours, {
+        outcome: `rejected:nonce_consumed_by:${consumer.hash.toLowerCase()}`,
+      });
+  }
+
+  /**
+   * A reverted receipt is only a hold: until its block is final and canonical the same signed
+   * transaction may be reorganised and re-included successfully. Release (`retry_ready`, same
+   * requestId) requires: our receipt reverted; its block final and canonical; requestId unused; no
+   * vault Receipt for the requestId; and the receipt re-read unchanged just before release.
+   */
+  private async reconcileRevert(row: JournalRow): Promise<void> {
+    const { publicClient } = this.o;
+    const hash = row.txHash as Hex;
+    const r = await this.receiptOf(hash);
+    if (!r) {
+      // the reverted inclusion was reorganised away: the transaction's outcome is unknown again
+      this.journal.transition(row.requestId, ["reverted"], "broadcast_unknown", {
+        reason: "receipt_disappeared",
+      });
+      this.journal.noteAttempt(hash, { outcome: "receipt_disappeared" });
+      return;
+    }
+    if (r.status === "success") return this.applyReceipt(row, r);
+    if (!(await isFinalCanonical(publicClient, this.finality, r.blockNumber, r.blockHash)))
+      return this.journal.setReason(row.requestId, "reverted", "reverted_awaiting_finality");
+    if (await this.requestIdUsed(row)) {
+      this.journal.transition(row.requestId, ["reverted"], "reconciliation_required", {
+        reason: "request_id_used_after_revert",
+      });
+      return;
+    }
+    if ((await this.receiptLogsFor(row)).length > 0) {
+      this.journal.transition(row.requestId, ["reverted"], "reconciliation_required", {
+        reason: "receipt_event_after_revert",
+      });
+      return;
+    }
+    const r2 = await this.receiptOf(hash);
+    if (
+      r2?.status !== "reverted" ||
+      r2.blockHash.toLowerCase() !== r.blockHash.toLowerCase() ||
+      !(await isFinalCanonical(publicClient, this.finality, r2.blockNumber, r2.blockHash)) ||
+      (await this.requestIdUsed(row))
+    )
+      return; // evidence changed under us: stay held, next pass re-evaluates
+    if (this.journal.transition(row.requestId, ["reverted"], "retry_ready", { reason: "proven_reverted" }))
+      this.journal.noteAttempt(hash, { outcome: "reverted_final" });
+  }
+
+  private applyReceipt(row: JournalRow, rcpt: Rcpt): Promise<void> {
     const base = { serviceId: row.serviceId, requestId: row.requestId, amountRaw: row.amountRaw };
+    this.journal.noteAttempt(rcpt.transactionHash, {
+      receiptStatus: rcpt.status,
+      receiptBlockNumber: rcpt.blockNumber.toString(),
+      receiptBlockHash: rcpt.blockHash,
+    });
     if (rcpt.status !== "success") {
-      this.journal.transition(row.requestId, CHAIN_UNKNOWN, "reverted", { reason: "tx_reverted" });
+      if (row.state === "reverted") {
+        this.journal.setReason(row.requestId, "reverted", "reverted_awaiting_finality");
+        return Promise.resolve();
+      }
+      this.journal.transition(row.requestId, CHAIN_UNKNOWN, "reverted", {
+        reason: "reverted_awaiting_finality",
+      });
       this.record({
         stage: "broadcast",
-        outcome: "failed",
+        outcome: "pending",
         reason: "tx_reverted",
         txHash: rcpt.transactionHash,
         ...base,
@@ -688,7 +974,7 @@ export class ProofMeterAgent {
     }
     return this.o.publicClient.getBlock({ blockNumber: rcpt.blockNumber }).then((b) => {
       this.chainTs = Number(b.timestamp);
-      if (this.journal.transition(row.requestId, CHAIN_UNKNOWN, "confirmed", { reason: null }))
+      if (this.journal.transition(row.requestId, RECEIPT_FROM, "confirmed", { reason: null }))
         this.record({ stage: "broadcast", outcome: "success", txHash: rcpt.transactionHash, ...base });
     });
   }
@@ -740,9 +1026,7 @@ export class ProofMeterAgent {
           headers: { [PAYMENT_HEADERS.requestId]: row.requestId, [PAYMENT_HEADERS.txHash]: txHash },
         });
       } catch (e) {
-        this.journal.transition(row.requestId, ["rpc_verified"], "rpc_verified", {
-          reason: "provider_unavailable",
-        });
+        this.journal.setReason(row.requestId, "rpc_verified", "provider_unavailable");
         this.record({
           stage: "provider",
           outcome: "pending",
@@ -754,7 +1038,11 @@ export class ProofMeterAgent {
         return undefined;
       }
       if (r.status === 200) {
-        body = (await r.json()) as { data: unknown; audit: unknown };
+        try {
+          body = (await r.json()) as { data: unknown; audit: unknown };
+        } catch {
+          body = { data: undefined, audit: undefined }; // unparseable: fails the audit schema below
+        }
         break;
       }
       const err = (await r.json().catch(() => ({}))) as { error?: string };
@@ -764,7 +1052,7 @@ export class ProofMeterAgent {
           continue;
         }
         const reason = r.status >= 500 ? "provider_unavailable" : "provider_claim_pending";
-        this.journal.transition(row.requestId, ["rpc_verified"], "rpc_verified", { reason });
+        this.journal.setReason(row.requestId, "rpc_verified", reason);
         this.record({ stage: "provider", outcome: "pending", reason, txHash, ...base });
         return undefined;
       }
@@ -783,29 +1071,52 @@ export class ProofMeterAgent {
     }
     if (!body) return undefined;
 
-    // independently re-verify the provider's audit before trusting it
-    let audit: AuditRecord;
-    try {
-      audit = AuditRecordSchema.parse(body.audit);
-    } catch {
-      this.journal.transition(row.requestId, ["rpc_verified"], "reconciliation_required", {
-        reason: "audit_mismatch:schema",
-      });
-      return undefined;
-    }
-    const mine = await verifyPayment(this.o.publicClient, this.o.cfg, this.expectation(row), txHash);
-    const hashOk = audit.deliveryMetadata.contentSha256 === sha256(toBytes(JSON.stringify(body.data)));
-    const auditMatches =
-      audit.transactionHash.toLowerCase() === txHash.toLowerCase() &&
-      audit.requestId.toLowerCase() === row.requestId.toLowerCase() &&
-      isAddressEqual(audit.session as Address, this.address);
-    if (mine.status !== "verified" || !auditMatches) {
-      this.journal.transition(row.requestId, ["rpc_verified"], "reconciliation_required", {
+    // Delivery gate: the resource reaches the caller only if EVERY check passes. Any failure holds the
+    // payment in reconciliation_required, withholds `data`, and never leads to another payment.
+    const hold = (failed: string[]) => {
+      const reason = `audit_mismatch:${failed.join(",")}`;
+      this.journal.transition(row.requestId, ["rpc_verified"], "reconciliation_required", { reason });
+      this.record({
+        stage: "provider",
+        outcome: "failed",
         reason: "audit_mismatch",
+        detail: failed.join(","),
+        txHash,
+        ...base,
       });
-      this.record({ stage: "provider", outcome: "failed", reason: "audit_mismatch", txHash, ...base });
       return undefined;
+    };
+    const parsedAudit = AuditRecordSchema.safeParse(body.audit);
+    if (!parsedAudit.success) return hold(["schema"]);
+    const audit = parsedAudit.data;
+    const mine = await verifyPayment(this.o.publicClient, this.o.cfg, this.expectation(row), txHash);
+    // Same representation the Provider hashes: sha256(UTF-8 of JSON.stringify(data)) (provider-api app.ts).
+    let contentSha: string | undefined;
+    try {
+      contentSha = body.data === undefined ? undefined : sha256(toBytes(JSON.stringify(body.data)));
+    } catch {
+      contentSha = undefined;
     }
+    const failed: string[] = [];
+    if (mine.status !== "verified")
+      failed.push(
+        `chain(${
+          mine.checks
+            .filter((c) => !c.ok)
+            .map((c) => c.id)
+            .join("|") || mine.status
+        })`,
+      );
+    if (audit.transactionHash.toLowerCase() !== txHash.toLowerCase()) failed.push("tx_hash");
+    if (audit.requestId.toLowerCase() !== row.requestId.toLowerCase()) failed.push("request_id");
+    if (!isAddressEqual(audit.session as Address, this.address)) failed.push("session");
+    if (
+      contentSha === undefined ||
+      audit.deliveryMetadata.contentSha256.toLowerCase() !== contentSha.toLowerCase()
+    )
+      failed.push("content_sha256");
+    if (failed.length > 0) return hold(failed);
+
     this.o.audits.put(audit);
     this.journal.transition(row.requestId, ["rpc_verified"], "delivered", { reason: null });
     this.record({ stage: "provider", outcome: "success", txHash, ...base });
@@ -814,8 +1125,8 @@ export class ProofMeterAgent {
       audit,
       agentVerification: {
         status: mine.status,
-        failedChecks: mine.checks.filter((c) => !c.ok).map((c) => c.id),
-        contentSha256Matches: hashOk,
+        failedChecks: [],
+        contentSha256Matches: true,
       },
       outcome: buildOutcome({
         reasonCode: "delivered",

@@ -23,6 +23,8 @@ export const TRANSACTION_STATES = [
   "delivered",
   "rejected",
   "reverted",
+  /** Proven non-payment (reverted receipt, final, canonical, requestId unused): retry with the SAME requestId. */
+  "retry_ready",
   "reconciliation_required",
 ] as const;
 export type TransactionState = (typeof TRANSACTION_STATES)[number];
@@ -93,6 +95,8 @@ export const RETRYABLE_REASONS = new Set<string>([
   "rpc_unavailable",
   "provider_unavailable",
   "verification_unavailable",
+  /** Another process of the same session holds the payment lease; nothing was quoted or signed. */
+  "session_busy",
 ]);
 
 /** Ambiguous or in-flight payment conditions: wait / reconcile, never pay again. */
@@ -103,6 +107,12 @@ export const PENDING_REASONS = new Set<string>([
   "payment_not_confirmed",
   "provider_claim_pending",
   "unresolved_payment_exists",
+  "reverted_awaiting_finality",
+  "nonce_consumed_awaiting_finality",
+  "nonce_consumer_unidentified",
+  "finality_unavailable",
+  "receipt_disappeared",
+  "retry_ready",
 ]);
 
 export const PaymentOutcomeSchema = z.object({
@@ -140,7 +150,10 @@ export function buildOutcome(i: OutcomeInput): PaymentOutcome {
     i.transactionState === "pending" ||
     i.transactionState === "confirmed" ||
     i.transactionState === "rpc_verified" ||
-    i.transactionState === "cross_verified";
+    i.transactionState === "cross_verified" ||
+    // a reverted receipt can be reorged into a successful inclusion until it is final
+    i.transactionState === "reverted" ||
+    i.transactionState === "retry_ready";
   const status: OutcomeStatus =
     i.transactionState === "delivered"
       ? "delivered"

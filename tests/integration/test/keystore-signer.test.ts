@@ -34,8 +34,10 @@ import {
   http,
   parseEther,
 } from "viem";
+import { toAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { CHILD_ENV_ALLOWLIST, childEnv } from "../scripts/child-env.ts";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const VAULT: Address = "0xc94a9A0CEDA9e43FFbc686b5212dB74791D847A0";
@@ -103,6 +105,46 @@ describe("signing policy: only tier-0 PolicyVault.pay", () => {
   ])("refuses %s", (_n, o, msg) => {
     expect(() => assertPayTransaction(payTx(o), policy())).toThrow(SigningPolicyViolation);
     expect(() => assertPayTransaction(payTx(o), policy())).toThrow(msg);
+  });
+});
+
+describe("authorizationList handling (EIP-7702)", () => {
+  const AUTH = [{ address: VAULT, chainId: 31337, nonce: 0, r: "0x01", s: "0x01", yParity: 0 }];
+  it("accepts a legacy pay with authorizationList undefined or []", () => {
+    expect(() => assertPayTransaction(payTx({ authorizationList: undefined }), policy())).not.toThrow();
+    expect(() => assertPayTransaction(payTx({ authorizationList: [] }), policy())).not.toThrow();
+    expect(() => assertPayTransaction(payTx({ blobs: [], blobVersionedHashes: [] }), policy())).not.toThrow();
+  });
+  it("refuses a non-empty authorizationList even when the type says legacy", () => {
+    expect(() => assertPayTransaction(payTx({ authorizationList: AUTH }), policy())).toThrow("type");
+  });
+  it("refuses type eip7702 with an empty or non-empty list", () => {
+    expect(() => assertPayTransaction(payTx({ type: "eip7702", authorizationList: [] }), policy())).toThrow(
+      "type",
+    );
+    expect(() => assertPayTransaction(payTx({ type: "eip7702", authorizationList: AUTH }), policy())).toThrow(
+      "type",
+    );
+  });
+});
+
+describe("purchase child-process environment", () => {
+  it("passes only allowlisted variables to the MCP child", () => {
+    const env = childEnv({
+      PATH: "/bin",
+      HOME: "/home/x",
+      PROOFMETER_SIGNER: "keystore",
+      PROOFMETER_KEYSTORE_PASSWORD_FILE: "/secure/pw",
+      AWS_SECRET_ACCESS_KEY: "canary-aws",
+      GITHUB_TOKEN: "canary-gh",
+      ALCHEMY_API_KEY: "canary-alchemy",
+      ETH_PRIVATE_KEY: "canary-key",
+      NODE_OPTIONS: "--require evil.js",
+    });
+    expect(Object.keys(env).every((k) => (CHILD_ENV_ALLOWLIST as readonly string[]).includes(k))).toBe(true);
+    expect(JSON.stringify(env)).not.toContain("canary");
+    expect(env.NODE_OPTIONS).toBeUndefined();
+    expect(env).toMatchObject({ PATH: "/bin", PROOFMETER_SIGNER: "keystore", PROOFMETER_RUNTIME: "claude" });
   });
 });
 
@@ -292,39 +334,88 @@ describe("keystore signer end to end on anvil", () => {
       const net = join(d, "network.json");
       writeFileSync(net, JSON.stringify({ ...fx.cfg, deploymentBlock: fx.cfg.deploymentBlock.toString() }));
       const evidenceDir = join(d, "evidence");
-      const { stdout } = await promisify(execFile)(
-        process.execPath,
-        ["--experimental-strip-types", "--no-warnings", "scripts/claude-purchase.ts"],
-        {
-          cwd: resolve(HERE, ".."),
-          env: {
-            PATH: process.env.PATH ?? "",
-            PROOFMETER_NETWORK_JSON: net,
-            PROOFMETER_PROVIDER_URL: providerUrl,
-            PROOFMETER_SESSION_ADDRESS: ks.address,
-            PROOFMETER_SIGNER: "keystore",
-            PROOFMETER_KEYSTORE_PATH: ks.keystorePath,
-            PROOFMETER_KEYSTORE_PASSWORD_FILE: ks.passwordFile,
-            PROOFMETER_EVIDENCE_DIR: evidenceDir,
-            MCP_DB: join(d, "mcp-stdio.sqlite"),
-            OPS_DB: join(d, "ops-stdio.sqlite"),
+      const run = (extra: string[]) =>
+        promisify(execFile)(
+          process.execPath,
+          ["--experimental-strip-types", "--no-warnings", "scripts/claude-purchase.ts", ...extra],
+          {
+            cwd: resolve(HERE, ".."),
+            env: {
+              PATH: process.env.PATH ?? "",
+              PROOFMETER_NETWORK_JSON: net,
+              PROOFMETER_PROVIDER_URL: providerUrl,
+              PROOFMETER_SESSION_ADDRESS: ks.address,
+              PROOFMETER_SIGNER: "keystore",
+              PROOFMETER_KEYSTORE_PATH: ks.keystorePath,
+              PROOFMETER_KEYSTORE_PASSWORD_FILE: ks.passwordFile,
+              PROOFMETER_EVIDENCE_DIR: evidenceDir,
+              MCP_DB: join(d, "mcp-stdio.sqlite"),
+              OPS_DB: join(d, "ops-stdio.sqlite"),
+            },
           },
-        },
-      );
+        );
+      // the fixture session is generation 1
+      const { stdout } = await run(["--expect-generation", "1"]);
       const ev = JSON.parse(stdout);
       expect(ev.agentVerification.status).toBe("verified");
-      expect(ev.independentCheck).toMatchObject({
-        status: "success",
-        receiptEvent: true,
-        sessionMatches: true,
-        requestIdMatches: true,
-        amountRaw: "10000",
-      });
+      expect(ev.independentCheck.verdict).toBe("pass");
+      expect(ev.independentCheck.assertions.map((x: { id: string }) => x.id)).toEqual([
+        "receipt_status_success",
+        "tx_to_policy_vault",
+        "single_vault_receipt_event",
+        "event_emitter_policy_vault",
+        "session",
+        "request_id",
+        "service_id",
+        "amount_raw",
+        "session_generation",
+      ]);
+      expect(ev.independentCheck.assertions.every((x: { ok: boolean }) => x.ok)).toBe(true);
+
+      // a wrong expectation must fail the purchase (non-zero exit), naming the failed assertion
+      const bad = await run(["--expect-generation", "2"]).catch((e) => e);
+      expect(bad.code).not.toBe(0);
+      expect(String(bad.stderr)).toContain("independent receipt check FAILED: session_generation");
       expect((ev.resource as { symbol: string }).symbol).toBe("ETH");
       expect(stdout).not.toContain(readFileSync(ks.passwordFile, "utf8").trim());
     },
     60_000,
   );
+
+  it("regression: the exact transaction viem passes to signTransaction for a legacy pay is accepted", async () => {
+    let captured: Record<string, unknown> | undefined;
+    const probe = toAccount({
+      address: ks.address,
+      signMessage: async () => "0x",
+      signTypedData: async () => "0x",
+      async signTransaction(tx) {
+        captured = tx as Record<string, unknown>;
+        throw new Error("probe: not sending");
+      },
+    });
+    const w = createWalletClient({ account: probe, chain: foundry, transport: http(anvil.rpcUrl) });
+    await expect(
+      w.writeContract({
+        address: fx.cfg.vault,
+        abi: policyVaultAbi,
+        functionName: "pay",
+        args: [fx.serviceId, `0x${"22".repeat(32)}`, 10_000n, 1, ZERO_ATTESTATION, "0x"],
+        gas: 300_000n,
+        type: "legacy",
+      }),
+    ).rejects.toThrow();
+    expect(captured).toBeDefined();
+    expect(captured?.type).toBe("legacy");
+    expect("authorizationList" in (captured ?? {})).toBe(true); // the key viem actually sets
+    const pol = { chainId: 31337, vault: fx.cfg.vault, maxAmountRaw: 10_000n, maxFeeWei: 2n * 10n ** 15n };
+    expect(() => assertPayTransaction(captured as never, pol)).not.toThrow();
+    expect(() =>
+      assertPayTransaction(
+        { ...(captured as object), authorizationList: [{ address: fx.cfg.vault }] } as never,
+        pol,
+      ),
+    ).toThrow("type");
+  });
 
   it("the same signer cannot be used to move tokens or call other contracts (nothing is broadcast)", async () => {
     const signer = keystoreSessionSigner({

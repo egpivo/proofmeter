@@ -21,11 +21,13 @@ import {
   AEVUM_CHAIN_ID,
   AEVUM_TESTNET,
   chainFor,
+  DEMO_SERVICE_ID,
   explorerTxUrl,
   type NetworkConfig,
   policyVaultAbi,
 } from "@proofmeter/shared";
 import { createPublicClient, type Hex, http, isAddressEqual, parseEventLogs } from "viem";
+import { childEnv } from "./child-env.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(here, "../../..");
@@ -35,6 +37,8 @@ const arg = (k: string) => {
 };
 const resource = arg("--resource") ?? "/v1/market-data/ETH";
 const confirm = process.argv.includes("--confirm-live-payment");
+const expectAmount = BigInt(arg("--expect-amount") ?? "10000");
+const expectGeneration = BigInt(arg("--expect-generation") ?? "2");
 
 async function main() {
   const cfgPath = process.env.PROOFMETER_NETWORK_JSON;
@@ -58,11 +62,7 @@ async function main() {
       `provider at ${providerUrl} serves chain ${health.chainId} / ${health.vault}, not this deployment`,
     );
 
-  const env = Object.fromEntries(
-    Object.entries({ ...process.env, PROOFMETER_RUNTIME: process.env.PROOFMETER_RUNTIME ?? "claude" }).filter(
-      (e): e is [string, string] => typeof e[1] === "string",
-    ),
-  );
+  const env = childEnv(process.env);
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [join(ROOT, "packages/mcp-server/dist/main.js")],
@@ -93,15 +93,43 @@ async function main() {
     const ev = parseEventLogs({ abi: policyVaultAbi, eventName: "Receipt", logs: rcpt.logs }).find((l) =>
       isAddressEqual(l.address, cfg.vault),
     );
+    const serviceId = (
+      (process.env.PROOFMETER_SERVICE_ID as Hex | undefined) ?? DEMO_SERVICE_ID
+    ).toLowerCase();
+    const vaultEvents = parseEventLogs({ abi: policyVaultAbi, eventName: "Receipt", logs: rcpt.logs }).filter(
+      (l) => isAddressEqual(l.address, cfg.vault),
+    );
+    const a = ev?.args;
+    const assertions = [
+      { id: "receipt_status_success", expected: "success", actual: rcpt.status },
+      { id: "tx_to_policy_vault", expected: cfg.vault, actual: rcpt.to ?? null },
+      { id: "single_vault_receipt_event", expected: 1, actual: vaultEvents.length },
+      { id: "event_emitter_policy_vault", expected: cfg.vault, actual: ev?.address ?? null },
+      { id: "session", expected: session, actual: a?.session ?? null },
+      {
+        id: "request_id",
+        expected: String(out.audit.requestId).toLowerCase(),
+        actual: a?.requestId?.toLowerCase() ?? null,
+      },
+      { id: "service_id", expected: serviceId, actual: a?.serviceId?.toLowerCase() ?? null },
+      { id: "amount_raw", expected: expectAmount.toString(), actual: a?.amount.toString() ?? null },
+      {
+        id: "session_generation",
+        expected: expectGeneration.toString(),
+        actual: a?.sessionGeneration.toString() ?? null,
+      },
+    ].map((x) => ({
+      ...x,
+      ok:
+        x.actual !== null &&
+        (typeof x.expected === "string" && /^0x[0-9a-fA-F]{40}$/.test(x.expected)
+          ? isAddressEqual(x.expected as Hex, String(x.actual) as Hex)
+          : String(x.expected) === String(x.actual)),
+    }));
     const independent = {
-      status: rcpt.status,
+      verdict: assertions.every((x) => x.ok) ? "pass" : "FAIL",
       blockNumber: rcpt.blockNumber.toString(),
-      receiptEvent: !!ev,
-      session: ev?.args.session,
-      sessionMatches: !!ev && isAddressEqual(ev.args.session, session),
-      requestIdMatches: ev?.args.requestId === out.audit.requestId,
-      amountRaw: ev?.args.amount.toString(),
-      sessionGeneration: ev?.args.sessionGeneration.toString(),
+      assertions,
     };
     const evidence = {
       network: cfg.name,
@@ -120,8 +148,13 @@ async function main() {
     writeFileSync(file, `${JSON.stringify(evidence, null, 2)}\n`);
     console.log(JSON.stringify(evidence, null, 2));
     console.error(`evidence written to ${file}`);
-    if (rcpt.status !== "success" || !independent.sessionMatches || !independent.requestIdMatches)
-      throw new Error("independent receipt check failed");
+    if (independent.verdict !== "pass")
+      throw new Error(
+        `independent receipt check FAILED: ${assertions
+          .filter((x) => !x.ok)
+          .map((x) => x.id)
+          .join(", ")}`,
+      );
   } finally {
     await client.close();
   }

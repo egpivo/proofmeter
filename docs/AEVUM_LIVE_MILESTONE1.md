@@ -13,11 +13,11 @@ Scope after approval: the approved Owner setup transactions and **one** Claude p
 | Keys | One Agent Session Key per MCP process, from an encrypted V3 keystore: the format `cast wallet new/import` writes, scrypt or pbkdf2 with aes-128-ctr. Decrypted with Node's built-in crypto; no new dependencies. |
 | Never the Owner | Refuses to load if the key's address is the vault's on-chain `owner()`, the recorded Owner `0x2C58…C716`, or the faucet `0x3dCe…d8aE`. The address must also equal `PROOFMETER_SESSION_ADDRESS`. |
 | Secrets | Only **file paths** are configured, never a key or password variable. Both files must be absolute paths, outside the working directory, and mode `600`. Errors are fixed strings that never contain the password, key or file contents. The signer object exposes `kind`, `address`, `account` and `assertChainAllowed`, and nothing else. |
-| What it signs | Only `PolicyVault.pay`, where every condition holds: the EIP-155 chain id equals the configured chain; `to` is the configured vault; value is 0; the calldata decodes as `pay`; the amount is 1..`PROOFMETER_MAX_PAYMENT_RAW` (default 10,000); the attestation is zero and the signature empty (**tier 0 only**); gas × price ≤ `PROOFMETER_MAX_FEE_WEI` (default 0.002 tQDAY). EIP-4844 and EIP-7702 transactions are refused. |
+| What it signs | Only `PolicyVault.pay`, where every condition holds: the EIP-155 chain id equals the configured chain; `to` is the configured vault; value is 0; the calldata decodes as `pay`; the amount is 1..`PROOFMETER_MAX_PAYMENT_RAW` (default 10,000); the attestation is zero and the signature empty (**tier 0 only**); gas × price ≤ `PROOFMETER_MAX_FEE_WEI` (default 0.002 tQDAY). EIP-4844 and EIP-7702 types are refused, as is any non-empty `authorizationList` or blob field. Viem sets an empty `authorizationList` key on ordinary legacy transactions, so an empty one is accepted. |
 | What it refuses | Message signing, typed-data signing, any other contract or function, token transfers and approvals, and native transfers. |
 | Live gate | On 44005 the signer loads but **refuses to sign** unless `PROOFMETER_ENABLE_LIVE_SIGNING=44005`. Default: disabled. |
 
-**Tests (local, ephemeral keys only): 22 in `tests/integration/test/keystore-signer.test.ts`.**
+**Tests (local, ephemeral keys only): 27 in `tests/integration/test/keystore-signer.test.ts`.**
 - 12 policy refusal cases, plus one acceptance case.
 - scrypt and pbkdf2 decryption; wrong password; file-mode, relative-path and forbidden-directory refusals; Owner and address-mismatch refusals.
 - Message and typed-data refusals; the 44005 gate.
@@ -62,57 +62,58 @@ Command: `pnpm --filter @proofmeter/integration-tests preflight:aevum`. It uses 
 
 **Blockers for a Claude payment today:** Claude is revoked, and owner-cap headroom is 0.
 
-## 3. Owner transaction plan (exact, not executed)
+## 3. Owner transaction plan for M1 (least privilege; not executed)
 
-Run by the Owner from their own terminal, with legacy (type 0) transactions at 1 gwei: `--account pm-owner --rpc-url https://rpc-test.qday.info --legacy`. Each row was checked from the Owner address with read-only `eth_estimateGas` on 2026-11-24, except where it depends on an earlier step.
+Only two Owner transactions. **No approve, no deposit, no velocity change.** The vault already holds 20,000, and the current velocity setting (100,000 per 3,600 s, accumulator ≈ 0) admits a 10,000 payment.
+
+Run by the Owner from their own terminal: `--account pm-owner --rpc-url https://rpc-test.qday.info --legacy`, type 0, 1 gwei. Both were checked from the Owner address with read-only `eth_estimateGas` on 2026-11-24 (block 3,961,895; state unchanged since the preflight).
 
 ```bash
 export R=https://rpc-test.qday.info
-export T=0x456569838f1d43009A91ebA4263147Afd7233483   # tUSD8
 export V=0xc94a9A0CEDA9e43FFbc686b5212dB74791D847A0   # PolicyVault
 export CLAUDE=0xaFF4162a12273309944E3a9E018b9e3E1c269eCA
-export CODEX=0xEbE5ce4C139262CC6743cF0ed686744d9EDAC33F
 export SVC=0x9bba7998f8e48b60d3c06e5558d153d5c87cfcf89cda67746621f45c6762a3c0
-export EXPIRY=1797033600   # 2026-12-12 00:00:00 UTC (covers Dec 10 submission + Dec 11 buffer)
+export EXPIRY=1797033600   # 2026-12-12 00:00:00 UTC
 ```
 
-| # | To | Call | Calldata | Gas (est.) | Expected post-state |
-|---|---|---|---|---|---|
-| O1 | tUSD8 `T` | `approve(V, 50000)` | `0x095ea7b3…c350` | 55,951 | `allowance(owner, V)` = 50,000 |
-| O2 | Vault `V` | `deposit(50000)` | `0xb6b55f25…c350` | needs O1. The estimate reverts "exceeds allowance" until O1 is mined | Vault 70,000; Owner 0; allowance 0 |
-| O3 | Vault | `setOwnerCap(120000)` | `0xca400126…01d4c0` | 29,817 | `ownerCap` 120,000; headroom 90,000. Funded 70,000 after O2 |
-| O4 | Vault | `setVelocity(30000, 120)` | `0x54ba23b5…7530…78` | 46,698 | `baseVelocityCap` 30,000, `halfLife` 120. Accumulator checkpointed (≈ 0) |
-| O5 | Vault | `createSession(CLAUDE, 10000, 60000, 1797033600, [SVC])` | `0xe83e7c23…` (full below) | 67,626 | Claude generation **2**: perTxCap 10,000, sessionCap 60,000, spent 0, revoked false, SVC allowed |
-| O6 *(Codex, not needed for M1)* | Vault | `revokeSession(CODEX)` | `0x1fa5d6a4…ebe5ce4c139262cc6743cf0ed686744d9edac33f` | 28,932 | Codex generation 1 revoked |
-| O7 *(Codex, not needed for M1)* | Vault | `createSession(CODEX, 10000, 60000, 1797033600, [SVC])` | `0xe83e7c23…` (full below) | needs O6. Today it reverts `SessionStillActive` (`0x2820e13f`) | Codex generation 2, spent 0 |
+| # | Call | Gas (est.) | Expected post-state |
+|---|---|---|---|
+| O3 | `setOwnerCap(40000)` | 29,805 | `ownerCap` 40,000; `ownerSpent` 30,000; **headroom 10,000 = exactly one payment** |
+| O5 | `createSession(CLAUDE, 10000, 10000, 1797033600, [SVC])` | 67,626 | Claude **generation 2**: perTxCap 10,000, **sessionCap 10,000**, spent 0, revoked false, only SVC allowed |
 
-**Total for O1–O5:** about 260k gas, about 0.00026 tQDAY. The Owner holds 0.046.
-
-**Minimum for one Claude payment:** O3 and O5. The vault already holds 20,000, so O1, O2 and O4 are not strictly required. They set up the demo configuration.
-
-**Funding note:** the full nine-payment velocity scenario needs vault ≥ 90,000. After O2 the vault holds 70,000, so the Codex phase later needs 20,000 more tUSD8 from the Owner's own funding source.
-
-Full calldata:
+Calldata:
 ```
-O1 0x095ea7b3000000000000000000000000c94a9a0ceda9e43ffbc686b5212db74791d847a0000000000000000000000000000000000000000000000000000000000000c350
-O2 0xb6b55f25000000000000000000000000000000000000000000000000000000000000c350
-O3 0xca400126000000000000000000000000000000000000000000000000000000000001d4c0
-O4 0x54ba23b500000000000000000000000000000000000000000000000000000000000075300000000000000000000000000000000000000000000000000000000000000078
-O5 0xe83e7c23000000000000000000000000aff4162a12273309944e3a9e018b9e3e1c269eca0000000000000000000000000000000000000000000000000000000000002710000000000000000000000000000000000000000000000000000000000000ea60000000000000000000000000000000000000000000000000000000006b1c8e8000000000000000000000000000000000000000000000000000000000000000a000000000000000000000000000000000000000000000000000000000000000019bba7998f8e48b60d3c06e5558d153d5c87cfcf89cda67746621f45c6762a3c0
-O6 0x1fa5d6a4000000000000000000000000ebe5ce4c139262cc6743cf0ed686744d9edac33f
-O7 0xe83e7c23000000000000000000000000ebe5ce4c139262cc6743cf0ed686744d9edac33f0000000000000000000000000000000000000000000000000000000000002710000000000000000000000000000000000000000000000000000000000000ea60000000000000000000000000000000000000000000000000000000006b1c8e8000000000000000000000000000000000000000000000000000000000000000a000000000000000000000000000000000000000000000000000000000000000019bba7998f8e48b60d3c06e5558d153d5c87cfcf89cda67746621f45c6762a3c0
+O3 0xca4001260000000000000000000000000000000000000000000000000000000000009c40
+O5 0xe83e7c23000000000000000000000000aff4162a12273309944e3a9e018b9e3e1c269eca00000000000000000000000000000000000000000000000000000000000027100000000000000000000000000000000000000000000000000000000000002710000000000000000000000000000000000000000000000000000000006b1c8e8000000000000000000000000000000000000000000000000000000000000000a000000000000000000000000000000000000000000000000000000000000000019bba7998f8e48b60d3c06e5558d153d5c87cfcf89cda67746621f45c6762a3c0
 ```
 
 Commands:
 ```bash
-cast send $T "approve(address,uint256)" $V 50000 --account pm-owner --rpc-url $R --legacy                     # O1
-cast send $V "deposit(uint256)" 50000 --account pm-owner --rpc-url $R --legacy                               # O2
-cast send $V "setOwnerCap(uint256)" 120000 --account pm-owner --rpc-url $R --legacy                          # O3
-cast send $V "setVelocity(uint256,uint256)" 30000 120 --account pm-owner --rpc-url $R --legacy               # O4
-cast send $V "createSession(address,uint256,uint256,uint48,bytes32[])" $CLAUDE 10000 60000 $EXPIRY "[$SVC]" \
+cast send $V "setOwnerCap(uint256)" 40000 --account pm-owner --rpc-url $R --legacy                          # O3
+cast send $V "createSession(address,uint256,uint256,uint48,bytes32[])" $CLAUDE 10000 10000 $EXPIRY "[$SVC]" \
   --account pm-owner --rpc-url $R --legacy                                                                    # O5
 ```
-After O5, rerun the preflight. Expected: Claude `canPayNow: true` and `claudePaySimulation: would succeed`.
+
+About 97k gas in total, about 0.0001 tQDAY. After O5, rerun `preflight:aevum`. Expected: Claude `canPayNow: true` and `claudePaySimulation: would succeed`.
+
+**Resulting bounds.** The Claude key can make exactly one 10,000 payment, by both its session cap and the owner cap, and only to the demo service. A second payment would revert `SessionCapExceeded` and `OwnerCapExceeded`.
+
+**Shared-headroom caveat.** Codex generation 1 is still active until 2026-11-30 08:15 UTC, with 10,000 of its own session cap left. After O3, a Codex payment could consume the single 10,000 of owner headroom before Claude pays. No Codex process is configured and nothing will run one. If you want that excluded on-chain too, revoking Codex (`revokeSession(CODEX)`, 28,932 gas) is the lever; it is **not** in this plan.
+
+### Later: full-demo configuration (separate authorization, not M1)
+
+For the nine-payment velocity scenario after M1:
+
+| Step | Call |
+|---|---|
+| Funding | Move ≥ 20,000 more tUSD8 to `pm-owner` (outside this repo) |
+| Approve, deposit | `approve(V, ≥70000)`, then `deposit(≥70000)` → vault ≥ 90,000 headroom-funded |
+| Owner cap | `setOwnerCap(spent + 90000)`. That is 130,000 if M1's payment has happened (ownerSpent 40,000) |
+| Velocity | `setVelocity(30000, 120)` |
+| Claude | Generation 2 will have spent its 10,000 cap. Revoke, then `createSession(CLAUDE, 10000, 60000, expiry, [SVC])` → generation 3 |
+| Codex | `revokeSession(CODEX)`, then `createSession(CODEX, 10000, 60000, expiry, [SVC])` → generation 2 |
+
+Exact calldata will be produced from a fresh preflight at that time.
 
 ## 4. First Claude purchase (prepared, not executed)
 
@@ -146,28 +147,38 @@ export PROOFMETER_ENABLE_LIVE_SIGNING=44005
 Then use **either** route:
 - (a) Drive the MCP server and capture evidence:
   ```bash
-  pnpm --filter @proofmeter/integration-tests purchase:claude -- --confirm-live-payment
+  pnpm --filter @proofmeter/integration-tests purchase:claude -- --confirm-live-payment --expect-generation 2
   ```
 - (b) Register the same server in Claude Code (env as above) and have Claude call `pay_and_call {"resource":"/v1/market-data/ETH","maxAmountRaw":"10000"}`.
 
-Route (a) writes `.proofmeter/evidence/claude-payment-<tx>.json` (gitignored). It contains:
-- the transaction hash and explorer link;
-- the agent's verification;
-- an independent read-only re-check (receipt status, `Receipt` event, session, requestId, amount, generation);
-- the delivered resource;
-- the full `proofmeter.audit/v1` JSON.
+Route (a) passes the MCP child **only an explicit environment allowlist**: `PATH`, `HOME`, the `PROOFMETER_*` signer, network and provider settings, `MCP_DB` and `OPS_DB`. Everything else in the parent shell is dropped, including cloud credentials, tokens, `NODE_OPTIONS` and API keys (`scripts/child-env.ts`).
 
-Expected post-state: `ownerSpent` 40,000; vault 60,000 (or 10,000 if O2 is skipped); payee 40,000; Claude spent 10,000 at generation 2; accumulator ≈ 10,000.
+After the agent's own verification, route (a) re-reads the transaction receipt independently. **The purchase fails, with a non-zero exit, unless all of these hold:**
+
+| Assertion | Expected |
+|---|---|
+| Receipt status | `success` |
+| Transaction `to` | PolicyVault `0xc94a…47A0` |
+| `Receipt` events from the vault | Exactly 1, emitted by the PolicyVault |
+| `session` | `0xaFF4…9eCA` (Claude) |
+| `requestId` | The requestId in the provider's audit |
+| `serviceId` | `0x9bba…a3c0` (demo service) |
+| `amount` | 10,000 |
+| `sessionGeneration` | 2 |
+
+It writes `.proofmeter/evidence/claude-payment-<tx>.json` (gitignored). The file contains the transaction hash, the explorer link, the agent verification, every assertion with its expected and actual value and a pass/FAIL verdict, the delivered resource, and the `proofmeter.audit/v1` JSON.
+
+Expected post-state after the payment:
+- `ownerSpent` 40,000 = `ownerCap` (headroom 0)
+- vault 10,000; payee 40,000
+- Claude generation 2 spent 10,000 = sessionCap
+- accumulator ≈ 10,000
 
 ## 5. Approval checklist
 
 **Owner, please approve explicitly:**
-- [ ] O1 `approve(V, 50000)`
-- [ ] O2 `deposit(50000)`
-- [ ] O3 `setOwnerCap(120000)`
-- [ ] O4 `setVelocity(30000, 120)`
-- [ ] O5 `createSession(CLAUDE, 10000, 60000, 1797033600, [SVC])`
+- [ ] O3 `setOwnerCap(40000)`
+- [ ] O5 `createSession(CLAUDE, 10000, 10000, 1797033600, [SVC])`
 - [ ] One Claude payment of 10,000 raw via route (a) or (b)
-- [ ] *(not part of M1)* O6, O7: Codex renewal
 
-Out of scope until further authorization: Codex payments, the velocity scenario on Aevum, further Owner actions, merges.
+Not part of M1: approve, deposit, the velocity change, any Codex action, the full-demo configuration, and merges.

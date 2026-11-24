@@ -53,13 +53,15 @@ export function assertPayTransaction(tx: TransactionSerializable, p: SigningPoli
     throw new SigningPolicyViolation(rule);
   };
   if (tx.chainId !== p.chainId) deny(`chain id must be ${p.chainId}`);
+  // viem may carry these keys as undefined or []: only a non-empty value is a delegation/blob payload.
+  const present = (x: unknown) => x !== undefined && x !== null && (!Array.isArray(x) || x.length > 0);
   const t = tx as { authorizationList?: unknown; blobs?: unknown; blobVersionedHashes?: unknown };
   if (
     tx.type === "eip4844" ||
     tx.type === "eip7702" ||
-    t.authorizationList !== undefined ||
-    t.blobs !== undefined ||
-    t.blobVersionedHashes !== undefined
+    present(t.authorizationList) ||
+    present(t.blobs) ||
+    present(t.blobVersionedHashes)
   )
     deny("transaction type not allowed");
   if (!tx.to || !isAddressEqual(tx.to, p.vault)) deny("destination must be the configured PolicyVault");

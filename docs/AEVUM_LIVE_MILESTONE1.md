@@ -153,7 +153,7 @@ Then use **either** route:
 
 Route (a) passes the MCP child **only an explicit environment allowlist**: `PATH`, `HOME`, the `PROOFMETER_*` signer, network and provider settings, `MCP_DB` and `OPS_DB`. Everything else in the parent shell is dropped, including cloud credentials, tokens, `NODE_OPTIONS` and API keys (`scripts/child-env.ts`).
 
-After the Agent's own verification, route (a) re-reads the transaction receipt independently and cross-checks the same transaction/Receipt through the Aevum explorer API. **The purchase fails closed and does not deliver the resource unless all of these hold:**
+After the Agent's own verification, route (a) must re-read the transaction receipt independently and cross-check the same transaction/Receipt through the Aevum explorer API (this is a required Issue #13 implementation gap, not yet complete in the current baseline). **The purchase fails closed and does not deliver the resource unless all of these hold:**
 
 | Assertion | Expected |
 |---|---|

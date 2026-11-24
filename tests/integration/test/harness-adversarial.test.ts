@@ -932,4 +932,64 @@ describe("R4: content integrity gates delivery", () => {
     audits.close();
   }, 60_000);
 
+  it("R3-2: a stale process cannot deliver after another process moved the payment to reconciliation_required", async () => {
+    const acct = await newSession();
+    const db = "r3-2-stale-delivery.sqlite";
+    // A's claim parks after payment and Provider verification have succeeded, before it reads the response
+    let release!: () => void;
+    let entered!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const reached = new Promise<void>((r) => {
+      entered = r;
+    });
+    const gatedFetch: typeof fetch = async (input, init) => {
+      const r = await countingFetch(input, init);
+      if (new Headers(init?.headers).has(PAYMENT_HEADERS.requestId) && r.status === 200) {
+        entered();
+        await gate;
+      }
+      return r;
+    };
+    const A = agentFor(acct, db, { fetchImpl: gatedFetch });
+    const before = await chainState(acct.address);
+    const pA = A.agent.payAndCall("/v1/market-data/ETH").then(
+      (r) => ({ ok: true as const, r }),
+      (e: PaymentRefused) => ({ ok: false as const, e }),
+    );
+    await reached;
+    const [row] = A.agent.journal.unresolved(acct.address);
+    expect(row?.state).toBe("rpc_verified");
+    // process B (own connection to the same journal) holds the payment for reconciliation
+    const bStore = new AuditStore(join(dir, db));
+    const jB = new PaymentJournal(bStore.db);
+    expect(
+      jB.transition(row?.requestId as string, ["rpc_verified"], "reconciliation_required", {
+        reason: "operator_hold",
+      }),
+    ).toBe(true);
+    bStore.close();
+    // A resumes with an honest, fully valid response: its delivery must not commit
+    release();
+    const a = await pA;
+    expect(a.ok).toBe(false); // the resource is never returned as delivered
+    const err = (a as { e: PaymentRefused }).e;
+    expect(err).toBeInstanceOf(PaymentRefused);
+    expect(err.outcome).toMatchObject({
+      status: "reconciliation_required",
+      transactionState: "reconciliation_required",
+      doNotSubmitAnotherPayment: true,
+    });
+    const final = A.agent.journal.get(row?.requestId as string);
+    expect(final?.state).toBe("reconciliation_required");
+    expect(final?.reason).toBe("operator_hold");
+    expect(A.agent.journal.transitions(row?.requestId as string).map((x) => x.to)).not.toContain("delivered");
+    expect(A.audits.listForSession(acct.address)).toHaveLength(0); // no audit persisted
+    const after = await chainState(acct.address);
+    expect(after.receipts.length - before.receipts.length).toBe(1);
+    expect(after.ownerSpent - before.ownerSpent).toBe(PRICE);
+    expect(after.nonce - before.nonce).toBe(1);
+    A.audits.close();
+  }, 60_000);
 });

@@ -1234,8 +1234,17 @@ export class ProofMeterAgent {
       failed.push("content_sha256");
     if (failed.length > 0) return hold(failed);
 
-    this.o.audits.put(audit);
-    this.journal.transition(row.requestId, ["rpc_verified"], "delivered", { reason: null });
+    // Delivery commits only if THIS process still moves the row out of rpc_verified. Another process may
+    // have held it (reconciliation_required) or delivered it meanwhile; then nothing is stored and the
+    // resource is not returned. The audit is written in the same SQLite transaction as the transition
+    // (both on the journal's connection when the journal shares the AuditStore database, the default).
+    const delivered = this.journal.tx(() => {
+      if (!this.journal.transition(row.requestId, ["rpc_verified"], "delivered", { reason: null }))
+        return false;
+      this.o.audits.put(audit);
+      return true;
+    });
+    if (!delivered) return undefined;
     this.record({ stage: "provider", outcome: "success", txHash, ...base });
     return {
       resource: body.data,

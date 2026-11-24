@@ -93,9 +93,9 @@ The executable transfer is additionally limited by the available vault balance. 
 
 This is **bounded damage, not Byzantine fault tolerance**:
 - A compromised Agent or MCP process can misuse its session authority, but cannot exceed the on-chain caps and allowlist, assuming the deployed contracts behave as reviewed.
+- The Provider has no session signing authority. A compromised Provider can withhold or misstate off-chain resource data, but its claim cannot establish settlement; a Receipt still does not prove API data correctness.
 - The Attestor has no fund-moving permission. A compromised Attestor may select a higher configured tier, but the Owner/session/payment caps still apply.
 - RPC and explorer cross-checking is corroboration, not consensus. Either source can be stale or unavailable; if they disagree, the Provider must withhold delivery and reconcile.
-- A Receipt proves payment and authorization, not the correctness of off-chain API data.
 - A process running as the same OS user may still access files available to that user; the session signer is not an OS sandbox.
 
 The required live-payment harness controls and their current implementation gaps are documented in [docs/HARNESS_ENGINEERING.md](docs/HARNESS_ENGINEERING.md).

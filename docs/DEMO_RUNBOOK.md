@@ -1,4 +1,4 @@
-# Demo Runbook: Owner Dashboard and velocity scenario
+# Demo Runbook: Owner Dashboard, velocity, and harness resilience
 
 Everything in Part A runs on **local Anvil only**. Part B is a **proposal** for Aevum Testnet. Nothing in Part B has been executed, and each Owner action there needs its own explicit approval.
 
@@ -58,6 +58,28 @@ Later receipts can move the rate summary past 3× (for example "4x" at the very 
 ### A.5 Owner revoke from the dashboard
 Import the ephemeral Owner into a browser wallet **only for a local anvil test**. Alternatively, run the scenario with your own anvil account as Owner. The dashboard enforces all of: an injected wallet, chain 31337, connected account equal to `PolicyVault.owner()`, and explicit confirmation. Never import a key that holds real assets.
 
+### A.6 Required harness fault-injection demo (local Anvil)
+
+This scenario is a **required implementation gate**, not yet part of the current baseline. It must be completed before the live demo.
+
+Place a fault-injection JSON-RPC proxy between the MCP signer and Anvil. Configure it to:
+1. Forward the signed payment transaction to Anvil.
+2. Wait until Anvil accepts the broadcast.
+3. Drop the JSON-RPC acknowledgement or return a simulated transport timeout to the MCP process.
+
+The harness must then:
+- keep the original requestId and payment intent in a durable pending/broadcast-unknown state;
+- query the original transaction hash, sender nonce/pending state, PolicyVault.isRequestIdUsed(requestId), and the matching Receipt;
+- recover the already accepted payment and continue to Provider verification without creating a new quote, requestId, or second payment;
+- require RPC and explorer evidence to agree before Provider delivery; if the explorer is delayed, show pending/reconciliation rather than a false failure or duplicate payment;
+- record a structured disagreement/recovery event with source provenance.
+
+**Pass assertions:** exactly one successful PolicyVault Receipt, exactly one matching tUSD8 Transfer, ownerSpent increases by exactly one payment amount, Provider delivers exactly once, and no second transaction/requestId is created. Also test that an unresolved or mismatched result is not delivered.
+
+Use only local Anvil and ephemeral accounts for fault injection. The equivalent live Aevum demonstration requires separate explicit Owner approval for that payment; the proxy must never execute Owner transactions or modify contract policy.
+
+See [HARNESS_ENGINEERING.md](HARNESS_ENGINEERING.md).
+
 ## Part B: proposed Aevum Testnet configuration (not executed)
 
 ### Current live state
@@ -95,7 +117,7 @@ Each one is run by the Owner from their own terminal with `--account pm-owner --
 8. During the demo: revoking Claude, and the Codex renewal step of the scenario.
 
 ### MCP-driven Aevum payments
-The keystore Agent Session Signer (`PROOFMETER_SIGNER=keystore`) signs only tier-0 `PolicyVault.pay`. On 44005 it signs only with `PROOFMETER_ENABLE_LIVE_SIGNING=44005`; live signing is off by default. The preflight, the exact Owner plan and the first Claude purchase procedure are in [AEVUM_LIVE_MILESTONE1.md](AEVUM_LIVE_MILESTONE1.md). Nothing there has been executed yet.
+Before any live signature, the required harness must freshly verify chain ID 44005 and the exact Owner-approved PolicyVault address; it must reconcile any ambiguous broadcast before retrying and require RPC/explorer agreement before delivery. These controls are tracked in [Issue #13](https://github.com/egpivo/proofmeter/issues/13). They are not yet all implemented. The keystore Agent Session Signer (`PROOFMETER_SIGNER=keystore`) signs only tier-0 `PolicyVault.pay`. On 44005 it signs only with `PROOFMETER_ENABLE_LIVE_SIGNING=44005`; live signing is off by default. The preflight, the exact Owner plan and the first Claude purchase procedure are in [AEVUM_LIVE_MILESTONE1.md](AEVUM_LIVE_MILESTONE1.md). Nothing there has been executed yet.
 
 ### Gas
 The fork-measured `pay()` costs 135k–205k gas, about 0.0002 tQDAY at 1 gwei. The session wallets hold about 0.0097 tQDAY each, which covers more than 40 payments each.

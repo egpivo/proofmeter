@@ -1,6 +1,6 @@
 # Implementation Plan
 
-Issue specifications. Created as GitHub issues #1–#10 (in this order) on 2026-11-22; dependencies refer to those numbers. Original estimates total 110 engineering hours; the required live harness work is tracked separately in Issue #13 and governed by [docs/ROADMAP.md](ROADMAP.md).
+Issue specifications. Issues #1–#10 were created on 2026-11-22; Issue #13 is the later cross-cutting harness phase. Dependencies refer to GitHub issue numbers. Original estimates total 110 engineering hours; the required live harness work is tracked separately in Issue #13 and governed by [docs/ROADMAP.md](ROADMAP.md).
 
 | # | Title | Estimate (h) | Depends on |
 |---|---|---|---|
@@ -85,7 +85,7 @@ Acceptance criteria:
 ## 7. Optional 2-of-3 Guardian Risk Attestor stretch
 
 - Estimate: maximum 12 engineering hours across 2026-12-05–2026-12-06.
-- Depends on: live Aevum payment plus all four demo scenarios passing on Aevum Testnet.
+- Depends on: required Harness Engineering (#13) and all five Aevum demo scenarios passing on Aevum Testnet.
 - Area: attestor, guardian-consensus.
 - **Not an MVP dependency.** If the gate is not met, or the work is not complete within the timebox, defer it to the README/roadmap. Do not delay the 2026-12-10 submission.
 - **No Solidity changes:** reuse the existing EIP-712 `RiskAttestation`.
@@ -101,7 +101,7 @@ Acceptance criteria:
 
 ### Trust boundary
 
-The quorum is enforced off-chain. PolicyVault verifies only the configured Attestor signature; it does not independently verify Guardian signatures or the 2-of-3 threshold. The Attestor key remains a trust root for tier elevation and must have no fund-moving permissions. A compromised Attestor can issue a higher-tier certificate without quorum. On-chain M-of-N verification is explicitly outside this timebox.
+The quorum is enforced off-chain by one Attestor process. PolicyVault verifies only the configured Attestor signature; it does not independently verify Guardian signatures or the 2-of-3 threshold. All three Guardian evaluations share one process, host, deployment, control plane, and signing authority; a compromised Attestor process can bypass the quorum. The Attestor key remains a trust root for tier elevation and must have no fund-moving permissions. This is a policy gate, not BFT. On-chain M-of-N verification or separately hosted Guardian failure domains are explicitly outside this timebox.
 
 ### Start gate
 
@@ -135,7 +135,7 @@ Acceptance criteria:
 
 ## 10. Demo and submission
 
-- Estimate: 8h · Depends on: #5,#6,#9 · Area: demo.
+- Estimate: 8h · Depends on: #5,#6,#9,#13 · Area: demo.
 - Risk Attestor (#7) and standalone Evidence CLI (#8) are not prerequisites.
 
 Acceptance criteria:

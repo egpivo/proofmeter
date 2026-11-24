@@ -1,8 +1,8 @@
 # Aevum Live Payment — Milestone 1
 
-**Status: waiting for Owner approval.** Nothing in this document has been signed or broadcast. The read-only preflight ran on 2026-11-24 (block 3,960,920). The Owner setup transactions and the first Claude payment below are a **plan**.
+**Status: blocked on required Harness Engineering (#13) and separate Owner approval.** Nothing in this document has been signed or broadcast. The read-only preflight ran on 2026-11-24 (block 3,960,920). The Owner setup transactions and the first Claude payment below are a **plan**. The preflight does not satisfy the required fresh pre-sign chain/vault guard, broadcast-timeout reconciliation, or RPC/explorer cross-verification.
 
-Scope after approval: the approved Owner setup transactions and **one** Claude payment. Codex and the full demo need separate authorization.
+Scope after both gates pass: the approved Owner setup transactions and **one** Claude payment. Required harness controls must be implemented and tested first. Codex and the full demo need separate authorization; each live payment still needs separate explicit approval.
 
 ## 1. Agent Session Signer (keystore)
 
@@ -117,7 +117,7 @@ Exact calldata will be produced from a fresh preflight at that time.
 
 ## 4. First Claude purchase (prepared, not executed)
 
-Path: MCP `pay_and_call` → Provider HTTP 402 → keystore SessionSigner (`pm-claude`) → `PolicyVault.pay` on Aevum → the agent verifies the Receipt (11 chain checks, plus the provider's `request_id_unclaimed`) → resource delivered → audit JSON.
+Target path after Issue #13: MCP `pay_and_call` → Provider HTTP 402 → fresh pre-sign check (chain 44005 + exact approved vault) → keystore SessionSigner (`pm-claude`) → `PolicyVault.pay` on Aevum → confirmation/reconciliation by original requestId and Receipt → Provider verifies Receipt/Transfer through RPC and explorer → resource delivered → Agent independently verifies audit JSON. Any timeout with an ambiguous outcome remains pending; it never triggers a second payment.
 
 **One-time signer setup (Owner terminal, not through an AI runtime).** This writes the `pm-claude` keystore password into a private file outside the repository. Type it at the hidden prompt; it never appears in shell history.
 ```bash
@@ -153,13 +153,14 @@ Then use **either** route:
 
 Route (a) passes the MCP child **only an explicit environment allowlist**: `PATH`, `HOME`, the `PROOFMETER_*` signer, network and provider settings, `MCP_DB` and `OPS_DB`. Everything else in the parent shell is dropped, including cloud credentials, tokens, `NODE_OPTIONS` and API keys (`scripts/child-env.ts`).
 
-After the agent's own verification, route (a) re-reads the transaction receipt independently. **The purchase fails, with a non-zero exit, unless all of these hold:**
+After the Agent's own verification, route (a) re-reads the transaction receipt independently and cross-checks the same transaction/Receipt through the Aevum explorer API. **The purchase fails closed and does not deliver the resource unless all of these hold:**
 
 | Assertion | Expected |
 |---|---|
 | Receipt status | `success` |
 | Transaction `to` | PolicyVault `0xc94a…47A0` |
 | `Receipt` events from the vault | Exactly 1, emitted by the PolicyVault |
+| Explorer cross-check | Same transaction, block identity, Receipt fields and matching Transfer as RPC; disagreement or indexing lag holds delivery |
 | `session` | `0xaFF4…9eCA` (Claude) |
 | `requestId` | The requestId in the provider's audit |
 | `serviceId` | `0x9bba…a3c0` (demo service) |
@@ -175,6 +176,9 @@ Expected post-state after the payment:
 - accumulator ≈ 10,000
 
 ## 5. Approval checklist
+
+**Harness gate:** Issue #13 must be implemented and its fault-injection tests must pass before any live payment. A timeout or missing RPC response is not proof that a payment failed; the original requestId and Receipt must be reconciled before any retry. No live resource is delivered while RPC and explorer evidence disagree or remain unresolved.
+
 
 **Owner, please approve explicitly:**
 - [ ] O3 `setOwnerCap(40000)`

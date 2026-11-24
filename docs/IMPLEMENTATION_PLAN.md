@@ -1,6 +1,6 @@
 # Implementation Plan
 
-Issue specifications. Created as GitHub issues #1–#10 (in this order) on 2026-11-22; dependencies refer to those numbers. Original estimates total 110 engineering hours; current delivery order and optional work are governed by [docs/ROADMAP.md](ROADMAP.md).
+Issue specifications. Created as GitHub issues #1–#10 (in this order) on 2026-11-22; dependencies refer to those numbers. Original estimates total 110 engineering hours; the required live harness work is tracked separately in Issue #13 and governed by [docs/ROADMAP.md](ROADMAP.md).
 
 | # | Title | Estimate (h) | Depends on |
 |---|---|---|---|
@@ -10,10 +10,11 @@ Issue specifications. Created as GitHub issues #1–#10 (in this order) on 2026-
 | 4 | Aevum deployment and verification | 6 | #2 |
 | 5 | Provider API with HTTP 402 payment flow | 16 | #4 |
 | 6 | MCP server integration | 12 | #5 |
-| 7 | Optional 2-of-3 Guardian Risk Attestor stretch | 12 | #4; gated on live demo completion |
+| 7 | Optional 2-of-3 Guardian Risk Attestor stretch | 12 | #4,#13; gated on all five live scenarios |
 | 8 | Post-MVP Evidence CLI | 10 | #4; not a demo dependency |
 | 9 | Owner dashboard | 14 | #4,#5,#6 |
-| 10 | Demo and submission | 8 | #5,#6,#9 |
+| 10 | Demo and submission | 8 | #5,#6,#9,#13 |
+| 13 | Required Live Aevum Harness Engineering & Resilience | TBD | #5,#6 |
 
 ## 1. Repository bootstrap and CI
 
@@ -91,7 +92,7 @@ Acceptance criteria:
 
 ### Proposed design
 
-- Three heterogeneous Guardians: Security, Financial Risk, and Task Intent. Use different model providers and independently isolated processes, keys, prompts/context, and evidence inputs.
+- Three role-specific Guardian evaluations: Security, Financial Risk, and Task Intent. Use different model providers where practical and distinct prompts/context/evidence. In v1 they share one Attestor process, host, deployment, control plane, and signing authority; they are not independent failure domains.
 - At least 2 of 3 Guardians sign the same canonical off-chain approval envelope before the Attestor may issue a higher-tier certificate.
 - The Attestor verifies the quorum and signs the existing `RiskAttestation`, bound to the session and current generation, with the existing maximum 1-hour TTL and attestor-epoch rules.
 - This is a **session-level risk-tier certificate, not a per-payment vote**.
@@ -104,11 +105,12 @@ The quorum is enforced off-chain. PolicyVault verifies only the configured Attes
 
 ### Start gate
 
-Do not start until the following four Aevum Testnet scenarios pass:
+Do not start until required Harness Engineering (#13) is complete and the following five Aevum Testnet scenarios pass:
 1. A real Claude MCP/provider purchase with independently verified Receipt.
 2. Claude and Codex both pay from the shared Owner budget.
 3. A burst is blocked by `VelocityCapExceeded` and a retry succeeds after decay.
 4. Owner revokes Claude and Codex continues to pay.
+5. An injected RPC broadcast-acknowledgement timeout is reconciled against the original transaction/requestId, with exactly one Receipt, one matching Transfer, one Owner-spend increment, and one delivery.
 
 ## 8. Post-MVP Evidence CLI
 
@@ -141,5 +143,27 @@ Acceptance criteria:
 - [ ] A burst payment is blocked by `VelocityCapExceeded`.
 - [ ] A retry succeeds after the velocity accumulator decays.
 - [ ] Owner revokes Claude; Codex continues paying successfully.
+- [ ] Inject one RPC broadcast-acknowledgement timeout after upstream acceptance; reconcile the original requestId/transaction and prove there is exactly one Receipt, one matching Transfer, one Owner-spend increment, and one delivery.
 - [ ] Recorded walkthrough + README update with deployed addresses.
 - [ ] Make repository public (requires explicit owner approval).
+
+
+## 13. Required Live Aevum Harness Engineering & Resilience
+
+- **Required for live Aevum payments and demo; not a stretch goal.**
+- Depends on #5 Provider API and #6 MCP server; uses the deployed contracts from #4.
+- No Solidity changes. No Owner transactions without separate explicit approval.
+- Full specification and current gaps: [docs/HARNESS_ENGINEERING.md](HARNESS_ENGINEERING.md).
+
+Acceptance criteria:
+- [ ] Immediately before every live signature, freshly verify RPC chain ID 44005, transaction chain ID 44005, exact Owner-approved PolicyVault destination, signer identity, and vault preflight/code identity; fail closed on unknown/unavailable state.
+- [ ] Durable payment state machine and intent journal; preserve requestId, quote binding, sender, nonce/hash and state across restart.
+- [ ] After broadcast, wait for confirmation. On timeout, reconcile transaction hash, sender nonce/pending state, PolicyVault.isRequestIdUsed(requestId), and matching Receipt before any retry. Never create a fresh requestId or second payment while the first outcome is ambiguous.
+- [ ] Provider verifies settlement independently through RPC and Aevum explorer API, including block identity, PolicyVault Receipt, and matching tUSD8 Transfer; no resource delivery on disagreement or unresolved explorer lag.
+- [ ] Agent/MCP claims are never treated as payment proof; retain independent Agent-side audit verification.
+- [ ] Stable structured refusal/pending responses include reasonCode, stage, retryable, and estimatedRetryAfterSec/retryAt only where meaningful.
+- [ ] Versioned disagreement records cover RPC/explorer, Agent/chain, Provider/chain, and reserve Guardian vote splits for later; no learning or adaptive policy in this phase.
+- [ ] Fault-injection tests cover wrong chain/vault, pre-sign RPC failure, accepted-then-timeout broadcast, delayed receipt/explorer, mismatch, duplicate requestId, Provider timeout, and process restart.
+- [ ] Demo shows one injected RPC timeout recovered without double payment: exactly one successful Receipt, one matching Transfer, one ownerSpent increment, one delivery, and a structured recovery record.
+- [ ] README states the bounded-damage limits and explicitly says this is not BFT.
+- [ ] Owner transactions and each live payment remain subject to separate explicit Owner approval.

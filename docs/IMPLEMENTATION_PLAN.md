@@ -131,12 +131,15 @@ Acceptance criteria:
 - [ ] Sessions table with generation, caps, expiry, revoke action
 - [ ] Receipt feed with explorer links
 
+## 10. Demo and submission
 
-
-- Estimate: 8h · Depends on: #5,#6,#7,#8,#9 · Area: demo
+- Estimate: 8h · Depends on: #5,#6,#9 · Area: demo.
+- Risk Attestor (#7) and standalone Evidence CLI (#8) are not prerequisites.
 
 Acceptance criteria:
-- [ ] Scripted demo: Claude and Codex keys pay from one vault; Claude payment visibly changes shared state; revoke Claude, Codex continues
-- [ ] Recorded walkthrough + README update with deployed addresses
-- [ ] Make repository public (requires explicit owner approval)
-
+- [ ] Claude and Codex both pay from one shared vault and the dashboard reflects the shared state.
+- [ ] A burst payment is blocked by `VelocityCapExceeded`.
+- [ ] A retry succeeds after the velocity accumulator decays.
+- [ ] Owner revokes Claude; Codex continues paying successfully.
+- [ ] Recorded walkthrough + README update with deployed addresses.
+- [ ] Make repository public (requires explicit owner approval).

@@ -177,6 +177,9 @@ const INDEPENDENTLY_BOUND = [
   "deliveryMetadata.contentSha256",
 ] as const;
 const PROVIDER_ASSERTED = [
+  // Provider-declared schema identifier: the parser accepts only the v1 literal, but nothing
+  // independent proves which schema the Provider actually implements.
+  "schemaVersion",
   "network.name",
   "verificationChecks",
   "evidence",
@@ -1193,11 +1196,15 @@ export class ProofMeterAgent {
     if (!sameAddr(audit.vault, cfg.vault)) failed.push("vault");
     if (!sameAddr(audit.token, cfg.token)) failed.push("token");
     if (audit.deliveryMetadata.resource !== row.resource) failed.push("resource");
+    // The Market Data response must itself name the resource: an object with an own `resource` equal to
+    // the journaled request. Missing, null, non-object or mismatched data is never delivered.
+    const d = body.data;
     if (
-      typeof body.data === "object" &&
-      body.data !== null &&
-      Object.hasOwn(body.data, "resource") &&
-      (body.data as { resource?: unknown }).resource !== row.resource
+      typeof d !== "object" ||
+      d === null ||
+      Array.isArray(d) ||
+      !Object.hasOwn(d, "resource") ||
+      (d as { resource?: unknown }).resource !== row.resource
     )
       failed.push("data_resource");
     const rc = mine.receipt;

@@ -859,6 +859,20 @@ describe("R4: content integrity gates delivery", () => {
       ["data_resource"],
     ],
     [
+      "missing data.resource",
+      (b) => {
+        delete b.data.resource;
+      },
+      ["data_resource"],
+    ],
+    [
+      "null data",
+      (b) => {
+        b.data = null as unknown as Body["data"];
+      },
+      ["data_resource"],
+    ],
+    [
       "non-canonical amount (leading zero)",
       (b) => {
         b.audit.amountRaw = `0${b.audit.amountRaw}`;
@@ -912,7 +926,10 @@ describe("R4: content integrity gates delivery", () => {
     expect((res.resource as { resource?: string }).resource).toBe("/v1/market-data/ETH");
     expect(res.auditBinding?.independentlyBound).toContain("amountRaw");
     expect(res.auditBinding?.providerAsserted).toContain("verificationChecks");
+    expect(res.auditBinding?.providerAsserted).toContain("schemaVersion");
+    expect(res.auditBinding?.independentlyBound).not.toContain("schemaVersion");
     expect(audits.listForSession(acct.address)).toHaveLength(1);
     audits.close();
   }, 60_000);
+
 });

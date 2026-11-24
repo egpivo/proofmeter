@@ -63,20 +63,33 @@ Limits of evidence (frozen decisions):
 Guiding principle: **show humans summaries and exceptions; give agents machine-verifiable payment evidence.**
 
 ```text
- Claude MCP ─┐  (own session signer)                     ┌─▶ PolicyVault.pay (tier 0)
- Codex  MCP ─┴─ pay_and_call ── GET resource ─▶ Provider API ── 402 + requirement
-                     │  validate → preflight → simulate → send → wait → retry with tx hash
-                     ▼                              │ verifyPayment (12 checks, on-chain only)
-               audit JSON  ◀──────── resource + audit JSON
- ops-indexer ── chunked eth_getLogs (≤1,000 blocks) ─▶ SQLite ─▶ /ops/* aggregates ─▶ Owner Dashboard
- telemetry (SQLite, off-chain) ◀── MCP preflight/simulation outcomes, provider verification outcomes
+ Agent Runtime (Claude / Codex)
+          │ untrusted intent / MCP request
+          ▼
+ Harness: identity + policy + signer gate
+          │ fresh chain 44005 + exact approved PolicyVault before every signature
+          ▼
+ Durable transaction state machine
+          │ simulate → sign → broadcast → confirm / reconcile; never double-pay
+          ▼
+ PolicyVault.pay (tier 0) ── Receipt + tUSD8 Transfer
+          │
+          ▼
+ Provider settlement gate ── RPC verification + explorer cross-check
+          │ verified only; mismatch/unknown = hold, no delivery
+          ▼
+ Resource + audit JSON ── Agent independently re-verifies
+
+ Disagreement ledger ◀── RPC/explorer, Agent/chain, Provider/chain mismatches
+ Ops indexer ── Receipt + off-chain telemetry ── Owner Dashboard
 ```
 
 | Package | Role | Signs? |
 |---|---|---|
-| `packages/shared` | Single copy of the ABIs (generated from `contracts/out`), chain config, payment-requirement schema, `verifyPayment`, audit JSON schema, summary rules, telemetry types | no |
-| `packages/provider-api` | Fastify, x402-style HTTP 402 flow, quote/delivery state in SQLite, deterministic demo fixtures | no (read-only RPC) |
-| `packages/mcp-server` | Four MCP tools; `SessionSigner` abstraction; one process per runtime | yes, local anvil only |
+| `packages/shared` | ABIs, chain config, payment schema, RPC verifier, audit schema, telemetry and disagreement types | no |
+| `packages/provider-api` | HTTP 402 flow, durable quote/delivery/reconciliation state, RPC + explorer settlement verification | no (read-only sources) |
+| `packages/mcp-server` | MCP tools, least-privilege signer, transaction state machine, structured denials | session key only |
+| `packages/ops-indexer` | Checkpointed event indexer plus read-only aggregation API | no |
 | `packages/ops-indexer` | Checkpointed, idempotent event indexer plus the read-only aggregation API for the dashboard | no |
 | `apps/dashboard` | React + Vite Owner view; revoke through the Owner's injected wallet | via the user's wallet only |
 | `packages/testkit` | Anvil launcher and fresh local deployment with ephemeral in-memory accounts | test only |
@@ -90,7 +103,7 @@ Guiding principle: **show humans summaries and exceptions; give agents machine-v
 6. Its `session` is `tx.from`.
 7. The same transaction contains exactly one token `Transfer(vault → payee, amount)`.
 
-The provider then adds check 12: the requestId was issued for this resource and has not been settled by another transaction. A tx hash can settle only one quote (SQLite UNIQUE constraint). Retries with the same (requestId, tx) are idempotent.
+The provider then adds requestId/quote binding and settlement idempotency. The current PR #12 verifier uses one configured RPC; the required live harness adds an explorer API cross-check and a reconciliation state for source disagreement/lag. A tx hash can settle only one quote (SQLite UNIQUE constraint). Retries with the same (requestId, tx) are idempotent.
 
 **Evidence separation in audit JSON.** `evidence.onchainProves` covers what the Receipt and Transfer prove. `deliveryMetadata` and `evidence.offchainRecorded` cover what the provider self-reports, including the SHA-256 of the body it sent. `evidence.unverified` covers what nothing here proves, most importantly that the data is correct.
 
@@ -106,3 +119,10 @@ The provider then adds check 12: the requestId was issued for this resource and 
 - Telemetry rows carry `chainTs`, the chain time the agent observed, so they order correctly against Receipts even when wall and chain clocks differ (Anvil time warps).
 - Retry estimates and decay curves are always labelled as derived.
 - The scripted scenario and its Owner actions are described in [DEMO_RUNBOOK](DEMO_RUNBOOK.md).
+
+
+## 6. Harness Engineering (required for live Aevum)
+
+The application layer is wrapped by a required harness: identity/signing gate, policy admission, durable transaction state, timeout reconciliation, Provider-owned settlement verification, cross-source evidence checks, structured denials, and a disagreement ledger. The current PR #12 code provides several foundations but is not yet complete for live payments: it checks chain identity before the signing path rather than freshly at the signature boundary, waits for a receipt without a durable ambiguous-broadcast recovery state, and verifies through RPC only.
+
+See [HARNESS_ENGINEERING.md](HARNESS_ENGINEERING.md) for the target state machine, no-double-pay rules, exact evidence comparisons, loss bounds, fault-injection suite, and Owner approval boundary. The harness does not change Solidity and does not authorize Owner transactions.

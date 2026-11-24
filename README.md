@@ -82,16 +82,30 @@ See [CONTRACT_INTERFACES](docs/CONTRACT_INTERFACES.md), [STORAGE_LAYOUT](docs/ST
 - Velocity caps are bounded at 1e36 raw units; half-life at 365 days.
 
 ## Roadmap
-Future directions. These are not Phase 3 implementation items:
+
+The hackathon MVP remains **tier 0 only**. The live Aevum deployment currently has no attestor (`attestor = 0x0`, `maxTier = 0`); payments use a zero `RiskAttestation` and an empty signature. The keystore session signer refuses to sign anything else.
+
+### Conditional stretch after the live demo: 2-of-3 Guardian Consensus
+
+Only consider this after the live Aevum payment path and all four demo scenarios pass. The proposed 2026-12-05–2026-12-06 timebox is at most two days (~12 engineering hours); if it is not complete within that window, defer it and protect the 2026-12-10 submission target.
+
+The low-cost first version reuses the existing EIP-712 `RiskAttestation` without Solidity changes:
+- Three heterogeneous Guardians review a session's risk posture: Security, Financial Risk, and Task Intent. Use different model providers and independently isolated processes, keys, context, and evidence inputs.
+- At least 2 of 3 Guardians must sign the same canonical off-chain approval envelope before the Attestor issues a higher-tier certificate.
+- The Attestor then signs the existing EIP-712 `RiskAttestation`; the certificate is bound to a session and generation and remains subject to the existing maximum 1-hour TTL and attestor-epoch invalidation.
+- This is a **session-level risk-tier authorization, not per-payment voting**. Without a valid certificate, PolicyVault falls back to tier 0. OwnerCap, per-transaction/session caps, allowlist, expiry, revocation, and velocity enforcement remain in force.
+
+**Trust boundary:** the quorum is checked off-chain by the Attestor. PolicyVault verifies only the single configured Attestor signature; it does not verify the Guardian signatures or the 2-of-3 quorum itself. The Attestor key remains a trust root for tier elevation and must have no fund-moving permissions. On-chain M-of-N verification would require a separate future design. Guardian evidence remains off-chain; `dataWatermark` can commit to its digest but is not proof of review correctness.
+
+Other future directions:
+- **Reusable Agent Consensus Skill**
 - **Agent-to-Agent Identity**
 - **Evidence-based Trust**
 - **Independent Verifiers**
 - **Reputation and Accountability**
+- **On-chain M-of-N Guardian verification / threshold authorization**
 
-### Post-MVP: Risk Attestation
-The contracts support attestor-signed risk tiers: per-tier velocity caps, ≤ 1 h attestations, and epoch revocation. They are **not part of the hackathon MVP**. The live deployment has no attestor (`attestor = 0x0`, `maxTier = 0`), so every payment is **tier 0**: a zero `RiskAttestation` and an empty signature. The keystore session signer refuses to sign anything else. A Risk Attestor service and tier policy come after the MVP.
-
-Also post-MVP: the standalone Evidence CLI. See [docs/ROADMAP.md](docs/ROADMAP.md).
+The standalone Evidence CLI is also post-MVP; the existing application flow already produces audit JSON and verifies payment receipts. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## License
 MIT — see [LICENSE](LICENSE) and [NOTICE](NOTICE).

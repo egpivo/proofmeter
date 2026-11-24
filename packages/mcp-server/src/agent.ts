@@ -37,6 +37,7 @@ import {
   getAbiItem,
   type Hex,
   http,
+  isAddress,
   isAddressEqual,
   keccak256,
   type PublicClient,
@@ -78,7 +79,19 @@ export interface AgentOptions {
 export interface PayResult {
   resource: unknown;
   audit: AuditRecord;
-  agentVerification: { status: string; failedChecks: string[]; contentSha256Matches: boolean };
+  agentVerification: {
+    status: string;
+    failedChecks: string[];
+    /** Integrity and resource binding of the received body only; says nothing about data truthfulness. */
+    contentSha256Matches: boolean;
+  };
+  /** Which audit fields were bound to independent evidence, and which remain Provider assertions. */
+  auditBinding?: {
+    /** Compared with the agent's own config, journal or chain reads (all matched). */
+    independentlyBound: readonly string[];
+    /** Provider statements only; never independently verified here. */
+    providerAsserted: readonly string[];
+  };
   outcome: PaymentOutcome;
   /** True when this result came from reconciling an earlier, ambiguous payment (no new payment). */
   recovered: boolean;
@@ -133,6 +146,46 @@ export class PaymentRefused extends Error {
     });
   }
 }
+
+const HEX = /^0x[0-9a-fA-F]*$/;
+const UINT = /^(0|[1-9][0-9]*)$/;
+/** Strict comparisons: no coercion of malformed values; case-insensitive only for hex/addresses. */
+const sameHex = (a: unknown, b: string) =>
+  typeof a === "string" && HEX.test(a) && a.toLowerCase() === b.toLowerCase();
+const sameAddr = (a: unknown, b: string) =>
+  typeof a === "string" && isAddress(a, { strict: false }) && isAddressEqual(a as Address, b as Address);
+const sameUint = (a: unknown, b: bigint) => typeof a === "string" && UINT.test(a) && a === b.toString();
+const INDEPENDENTLY_BOUND = [
+  "transactionHash",
+  "requestId",
+  "session",
+  "network.chainId",
+  "vault",
+  "token",
+  "blockNumber",
+  "owner",
+  "serviceId",
+  "payee",
+  "amountRaw",
+  "serviceVersion",
+  "appliedTier",
+  "dataWatermark",
+  "sessionGeneration",
+  "timestamp",
+  "matchingTokenTransfer",
+  "deliveryMetadata.resource",
+  "deliveryMetadata.contentSha256",
+] as const;
+const PROVIDER_ASSERTED = [
+  "network.name",
+  "verificationChecks",
+  "evidence",
+  "limitations",
+  "deliveryMetadata.recordedBy",
+  "deliveryMetadata.quoteIssuedAt",
+  "deliveryMetadata.deliveredAt",
+  "deliveryMetadata.contentType",
+] as const;
 
 const KNOWN_LABELS: Record<string, string> = { [DEMO_SERVICE_ID.toLowerCase()]: DEMO_SERVICE_LABEL };
 const fmt = (raw: bigint, decimals: number) => {
@@ -1107,9 +1160,43 @@ export class ProofMeterAgent {
             .join("|") || mine.status
         })`,
       );
-    if (audit.transactionHash.toLowerCase() !== txHash.toLowerCase()) failed.push("tx_hash");
-    if (audit.requestId.toLowerCase() !== row.requestId.toLowerCase()) failed.push("request_id");
-    if (!isAddressEqual(audit.session as Address, this.address)) failed.push("session");
+    if (!sameHex(audit.transactionHash, txHash)) failed.push("tx_hash");
+    if (!sameHex(audit.requestId, row.requestId)) failed.push("request_id");
+    if (!sameAddr(audit.session, this.address)) failed.push("session");
+    // Every security-relevant audit field must equal independently obtained evidence: our configuration,
+    // the journaled quote, or what verifyPayment read from the chain. Provider values are never evidence.
+    const { cfg } = this.o;
+    if (audit.network.chainId !== cfg.chainId) failed.push("chain_id");
+    if (!sameAddr(audit.vault, cfg.vault)) failed.push("vault");
+    if (!sameAddr(audit.token, cfg.token)) failed.push("token");
+    if (audit.deliveryMetadata.resource !== row.resource) failed.push("resource");
+    if (
+      typeof body.data === "object" &&
+      body.data !== null &&
+      Object.hasOwn(body.data, "resource") &&
+      (body.data as { resource?: unknown }).resource !== row.resource
+    )
+      failed.push("data_resource");
+    const rc = mine.receipt;
+    const tr = mine.transfer;
+    if (mine.status === "verified" && rc && tr && mine.blockNumber !== undefined) {
+      if (!sameUint(audit.blockNumber, mine.blockNumber)) failed.push("block_number");
+      if (!sameAddr(audit.owner, rc.owner)) failed.push("owner");
+      if (!sameHex(audit.serviceId, rc.serviceId)) failed.push("service_id");
+      if (!sameAddr(audit.payee, rc.payee)) failed.push("payee");
+      if (!sameUint(audit.amountRaw, rc.amountRaw)) failed.push("amount");
+      if (audit.serviceVersion !== rc.serviceVersion) failed.push("service_version");
+      if (audit.appliedTier !== rc.appliedTier) failed.push("applied_tier");
+      if (!sameHex(audit.dataWatermark, rc.dataWatermark)) failed.push("data_watermark");
+      if (!sameUint(audit.sessionGeneration, rc.sessionGeneration)) failed.push("session_generation");
+      if (!sameUint(audit.timestamp, rc.timestamp)) failed.push("timestamp");
+      const t = audit.matchingTokenTransfer;
+      if (!sameAddr(t.token, tr.token)) failed.push("transfer_token");
+      if (!sameAddr(t.from, tr.from)) failed.push("transfer_from");
+      if (!sameAddr(t.to, tr.to)) failed.push("transfer_to");
+      if (!sameUint(t.valueRaw, tr.valueRaw)) failed.push("transfer_value");
+      if (t.logIndex !== tr.logIndex) failed.push("transfer_log_index");
+    }
     if (
       contentSha === undefined ||
       audit.deliveryMetadata.contentSha256.toLowerCase() !== contentSha.toLowerCase()
@@ -1128,6 +1215,7 @@ export class ProofMeterAgent {
         failedChecks: [],
         contentSha256Matches: true,
       },
+      auditBinding: { independentlyBound: INDEPENDENTLY_BOUND, providerAsserted: PROVIDER_ASSERTED },
       outcome: buildOutcome({
         reasonCode: "delivered",
         stage: "provider",

@@ -34,6 +34,8 @@ import {
   http,
   keccak256,
   parseEther,
+  sha256,
+  toBytes,
 } from "viem";
 import { foundry } from "viem/chains";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -703,6 +705,120 @@ describe("R4: content integrity gates delivery", () => {
       again.audits.close();
     }, 60_000);
 
+  // A lying Provider that keeps its response self-consistent: it recomputes contentSha256 over the data
+  // it actually sends, so only binding to INDEPENDENT evidence (config, journal, chain) can catch it.
+  // biome-ignore lint/suspicious/noExplicitAny: test mutates an untrusted response body
+  type Body = { data: Record<string, unknown>; audit: Record<string, any> };
+  const lying =
+    (t: (b: Body) => void): typeof fetch =>
+    async (input, init) => {
+      const r = await countingFetch(input, init);
+      if (!new Headers(init?.headers).has(PAYMENT_HEADERS.requestId) || r.status !== 200) return r;
+      const b = (await r.json()) as Body;
+      t(b);
+      b.audit.deliveryMetadata.contentSha256 = sha256(toBytes(JSON.stringify(b.data)));
+      return new Response(JSON.stringify(b), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+  const lies: Array<[string, (b: Body) => void, string[]]> = [
+    [
+      "wrong resource: ETH requested, BTC delivered",
+      (b) => {
+        b.data = { ...b.data, resource: "/v1/market-data/BTC", symbol: "BTC" };
+        b.audit.deliveryMetadata.resource = "/v1/market-data/BTC";
+      },
+      ["resource", "data_resource"],
+    ],
+    [
+      "falsified amountRaw",
+      (b) => {
+        b.audit.amountRaw = "1";
+      },
+      ["amount"],
+    ],
+    [
+      "falsified payee",
+      (b) => {
+        b.audit.payee = "0x000000000000000000000000000000000000dEaD";
+      },
+      ["payee"],
+    ],
+    [
+      "falsified chainId and vault",
+      (b) => {
+        b.audit.network.chainId = 1;
+        b.audit.vault = "0x000000000000000000000000000000000000dEaD";
+      },
+      ["chain_id", "vault"],
+    ],
+    [
+      "falsified matchingTokenTransfer.valueRaw",
+      (b) => {
+        b.audit.matchingTokenTransfer.valueRaw = "999999";
+      },
+      ["transfer_value"],
+    ],
+    [
+      "falsified Receipt serviceVersion and sessionGeneration",
+      (b) => {
+        b.audit.serviceVersion = b.audit.serviceVersion + 1;
+        b.audit.sessionGeneration = "99";
+      },
+      ["service_version", "session_generation"],
+    ],
+    [
+      "mismatching data.resource only",
+      (b) => {
+        b.data = { ...b.data, resource: "/v1/market-data/BTC" };
+      },
+      ["data_resource"],
+    ],
+    [
+      "non-canonical amount (leading zero)",
+      (b) => {
+        b.audit.amountRaw = `0${b.audit.amountRaw}`;
+      },
+      ["amount"],
+    ],
+  ];
+  for (const [name, t, expected] of lies)
+    it(`lying Provider, ${name} -> held; no data, no verified audit, no new payment`, async () => {
+      const acct = await newSession();
+      const db = `r4-lie-${name.replace(/\W/g, "")}.sqlite`;
+      const { agent, audits } = agentFor(acct, db, { fetchImpl: lying(t) });
+      const before = await chainState(acct.address);
+      const out = await agent.payAndCall("/v1/market-data/ETH").then(
+        (r) => ({ ok: true as const, r }),
+        (e: PaymentRefused) => ({ ok: false as const, e }),
+      );
+      expect(out.ok).toBe(false); // body.data never returned
+      const err = (out as { e: PaymentRefused }).e;
+      expect(err).toBeInstanceOf(PaymentRefused);
+      expect(err.outcome).toMatchObject({
+        status: "reconciliation_required",
+        transactionState: "reconciliation_required",
+        doNotSubmitAnotherPayment: true,
+      });
+      const row = agent.journal.get(err.requestId as string);
+      expect(row?.state).toBe("reconciliation_required");
+      const reasons = (row?.reason ?? "").replace(/^audit_mismatch:/, "").split(",");
+      for (const x of expected) expect(reasons).toContain(x);
+      expect(row?.txHash).toBe(err.txHash);
+      expect(audits.listForSession(acct.address)).toHaveLength(0); // no authoritative audit stored
+      expect(agent.journal.transitions(row?.requestId as string).map((x) => x.to)).not.toContain("delivered");
+      const quotes = quoteRequests;
+      const err2 = await refusal(agent.payAndCall("/v1/market-data/BTC"));
+      expect(err2?.outcome.status).toBe("reconciliation_required");
+      expect(quoteRequests).toBe(quotes);
+      const after = await chainState(acct.address);
+      expect(after.nonce - before.nonce).toBe(1);
+      expect(after.receipts.length - before.receipts.length).toBe(1);
+      expect(after.ownerSpent - before.ownerSpent).toBe(PRICE);
+      audits.close();
+    }, 60_000);
+
   it("valid audit and matching content hash -> delivered", async () => {
     const acct = await newSession();
     const { agent, audits } = agentFor(acct, "r4-ok.sqlite");
@@ -710,6 +826,10 @@ describe("R4: content integrity gates delivery", () => {
     expect(res.outcome.status).toBe("delivered");
     expect(res.agentVerification.contentSha256Matches).toBe(true);
     expect(res.resource).toBeDefined();
+    expect((res.resource as { resource?: string }).resource).toBe("/v1/market-data/ETH");
+    expect(res.auditBinding?.independentlyBound).toContain("amountRaw");
+    expect(res.auditBinding?.providerAsserted).toContain("verificationChecks");
+    expect(audits.listForSession(acct.address)).toHaveLength(1);
     audits.close();
   }, 60_000);
 });

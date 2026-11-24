@@ -157,8 +157,8 @@ Acceptance criteria:
 
 Acceptance criteria:
 - [ ] Immediately before every live signature, freshly verify RPC chain ID 44005, transaction chain ID 44005, exact Owner-approved PolicyVault destination, signer identity, and vault preflight/code identity; fail closed on unknown/unavailable state.
-- [ ] Durable payment state machine and intent journal; preserve requestId, quote binding, sender, nonce/hash and state across restart.
-- [ ] After broadcast, wait for confirmation. On timeout, reconcile transaction hash, sender nonce/pending state, PolicyVault.isRequestIdUsed(requestId), and matching Receipt before any retry. Never create a fresh requestId or second payment while the first outcome is ambiguous.
+- [ ] Durable payment state machine and intent journal; sign locally, derive the tx hash from serialized signed bytes, and persist hash + nonce + requestId + quote/calldata binding before broadcast. Preserve state across restart; protect any retained signed raw transaction as a bearer authorization (mode 600, never logged).
+- [ ] After broadcast, wait for confirmation. On timeout, reconcile the precomputed transaction hash, sender nonce/pending state, PolicyVault.isRequestIdUsed(requestId), and matching Receipt before any retry. If rebroadcasting, use only the exact same signed raw transaction/hash/nonce. Never create a fresh requestId or second payment while the first outcome is ambiguous.
 - [ ] Provider verifies settlement independently through RPC and Aevum explorer API, including block identity, PolicyVault Receipt, and matching tUSD8 Transfer; no resource delivery on disagreement or unresolved explorer lag.
 - [ ] Agent/MCP claims are never treated as payment proof; retain independent Agent-side audit verification.
 - [ ] Stable structured refusal/pending responses include reasonCode, stage, retryable, and estimatedRetryAfterSec/retryAt only where meaningful.

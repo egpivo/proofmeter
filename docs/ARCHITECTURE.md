@@ -60,7 +60,7 @@ Limits of evidence (frozen decisions):
 
 ## 5. Application layer (Phase 3)
 
-Guiding principle: **show humans summaries and exceptions; give agents machine-verifiable payment evidence.**
+Guiding principle: **show humans summaries and exceptions; give agents machine-verifiable payment evidence.** The diagram below is the target live-Aevum harness flow; the current PR #12 implementation is not yet complete at the signature boundary, ambiguous-broadcast recovery, or explorer cross-check.
 
 ```text
  Agent Runtime (Claude / Codex)
@@ -87,9 +87,8 @@ Guiding principle: **show humans summaries and exceptions; give agents machine-v
 | Package | Role | Signs? |
 |---|---|---|
 | `packages/shared` | ABIs, chain config, payment schema, RPC verifier, audit schema, telemetry and disagreement types | no |
-| `packages/provider-api` | HTTP 402 flow, durable quote/delivery/reconciliation state, RPC + explorer settlement verification | no (read-only sources) |
-| `packages/mcp-server` | MCP tools, least-privilege signer, transaction state machine, structured denials | session key only |
-| `packages/ops-indexer` | Checkpointed event indexer plus read-only aggregation API | no |
+| `packages/provider-api` | HTTP 402 flow, durable quote/delivery/reconciliation state; RPC + explorer settlement verification is a required live-harness target (#13) | no (read-only sources) |
+| `packages/mcp-server` | MCP tools, least-privilege signer; durable transaction state/reconciliation and structured denials are required live-harness targets (#13) | session key only |
 | `packages/ops-indexer` | Checkpointed, idempotent event indexer plus the read-only aggregation API for the dashboard | no |
 | `apps/dashboard` | React + Vite Owner view; revoke through the Owner's injected wallet | via the user's wallet only |
 | `packages/testkit` | Anvil launcher and fresh local deployment with ephemeral in-memory accounts | test only |
@@ -112,7 +111,7 @@ The provider then adds requestId/quote binding and settlement idempotency. The c
 **Signing policy.**
 - The MCP CLI only supports anvil's unlocked accounts (`eth_sendTransaction`), so it holds no key material.
 - Tests inject in-memory ephemeral accounts.
-- Every signer refuses chain 44005: live Aevum signing is disabled until separately approved. When it is enabled it must use legacy (type 0) transactions, and `requiresLegacyTx` already selects them.
+- Live Aevum signing is disabled by default and requires the explicit 44005 opt-in after separate Owner approval. The current signer checks configured chain ID and destination; Issue #13 adds a fresh live chain/vault identity check immediately before every signature. When enabled, it must use legacy (type 0) transactions, and `requiresLegacyTx` already selects them.
 - There is no private-key environment variable anywhere.
 
 **Visual blocks.** `/ops/visuals` (budget bar plus velocity gauge) and `/ops/timeline` are built by pure functions in `packages/shared/src/visuals.ts` and `meter.ts`.

@@ -4,7 +4,7 @@
 
 **Hackathon submission target: 2026-12-10 (Taiwan time).** 2026-12-11 is buffer only.
 
-The MVP remains frozen around the existing PR #11 contracts and PR #12 application layer. 
+The MVP remains frozen around the existing PR #11 contracts and PR #12 application layer. Do not start optional Guardian consensus until required Harness Engineering (#13), the live Aevum payment path, and all five demo scenarios have passed on Aevum Testnet.
 
 | Phase | Component | Status |
 |---|---|---|

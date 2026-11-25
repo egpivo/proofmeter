@@ -11,12 +11,18 @@ import {
   isAddressEqual,
   keccak256,
   type LocalAccount,
+  recoverTransactionAddress,
   type TransactionSerializable,
   toFunctionSelector,
   zeroAddress,
 } from "viem";
 import { privateKeyToAccount, toAccount } from "viem/accounts";
 import type { SessionSigner } from "./signer.js";
+import {
+  type LiveSigningBoundary,
+  SigningBoundaryRefusal,
+  SigningPolicyViolation,
+} from "./signing-boundary.js";
 
 /** What the keystore signer is allowed to sign. Anything else is refused before any key is used. */
 export interface SigningPolicy {
@@ -35,11 +41,7 @@ export interface SigningPolicy {
   liveSigningEnabledFor?: number;
 }
 
-export class SigningPolicyViolation extends Error {
-  constructor(readonly rule: string) {
-    super(`signing refused by policy: ${rule}`);
-  }
-}
+export { SigningPolicyViolation };
 
 export class KeystoreError extends Error {}
 
@@ -164,6 +166,12 @@ export interface KeystoreSignerOptions {
   forbiddenAddresses: Address[];
   /** Directories the keystore and password file must not live in (e.g. the repository). */
   forbiddenDirs?: string[];
+  /**
+   * H2 live signing boundary. Required for every Aevum (44005) signature: without it a live signature is
+   * refused (`boundary_missing`). The boundary re-checks RPC chain, tx chain, pinned vault, vault runtime
+   * code and signer identity immediately before each signature.
+   */
+  liveBoundary?: LiveSigningBoundary;
 }
 
 const inside = (dir: string, path: string) => {
@@ -220,6 +228,9 @@ export function keystoreSessionSigner(o: KeystoreSignerOptions): SessionSigner {
   if (!isAddressEqual(address, o.expectedAddress))
     throw new KeystoreError("keystore address does not match the configured session address");
   const policy = { ...o.policy, vault: getAddress(o.policy.vault) };
+  // H2: a configured vault that differs from the pinned deployment record is refused outright
+  if (o.liveBoundary && !isAddressEqual(policy.vault, o.liveBoundary.expectation.address))
+    throw new SigningBoundaryRefusal("vault_not_pinned", "configured vault is not the pinned PolicyVault");
 
   const refuse = (what: string) => async (): Promise<never> => {
     throw new SigningPolicyViolation(`${what} is not allowed for a session signer`);
@@ -231,7 +242,27 @@ export function keystoreSessionSigner(o: KeystoreSignerOptions): SessionSigner {
     async signTransaction(tx, opts) {
       assertChainAllowed(tx.chainId ?? -1);
       assertPayTransaction(tx, policy);
-      return inner.signTransaction(tx, opts);
+      const live = tx.chainId === AEVUM_CHAIN_ID || policy.chainId === AEVUM_CHAIN_ID;
+      if (live) {
+        if (!o.liveBoundary)
+          throw new SigningBoundaryRefusal(
+            "boundary_missing",
+            "live signing requires the H2 signing boundary",
+          );
+        // fresh, uncached evidence for THIS signature; throws a typed refusal before the key is used
+        await o.liveBoundary.check(tx, getAddress(inner.address));
+      }
+      const signed = await inner.signTransaction(tx, opts);
+      if (live) {
+        // the signature itself must come from the bound session address; otherwise discard it
+        const recovered = await recoverTransactionAddress({ serializedTransaction: signed as never });
+        if (!o.liveBoundary || !isAddressEqual(recovered, o.liveBoundary.expectedSigner))
+          throw new SigningBoundaryRefusal(
+            "signer_mismatch",
+            "recovered signer is not the bound session address",
+          );
+      }
+      return signed;
     },
   });
 

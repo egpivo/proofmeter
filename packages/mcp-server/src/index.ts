@@ -24,4 +24,19 @@ export {
   LiveSigningDisabledError,
   type SessionSigner,
 } from "./signer.js";
+export {
+  AEVUM_POLICY_VAULT_EXPECTATION,
+  AEVUM_POLICY_VAULT_INPUTS,
+  type BoundaryRefusalCode,
+  type BoundaryRpc,
+  createLiveSigningBoundary,
+  type LiveSigningBoundary,
+  maskedKeccak,
+  POLICY_VAULT_IMMUTABLE_RANGES,
+  policyVaultExpectation,
+  policyVaultImmutableValues,
+  type RuntimeExpectation,
+  SigningBoundaryRefusal,
+  verifyRuntimeCode,
+} from "./signing-boundary.js";
 export { createMcpServer } from "./tools.js";

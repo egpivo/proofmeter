@@ -13,13 +13,20 @@
       "source": "./src/node/index.ts",
       "types": "./dist/node/index.d.ts",
       "default": "./dist/node/index.js"
+    },
+    "./compat": {
+      "source": "./src/compat/index.ts",
+      "types": "./dist/compat/index.d.ts",
+      "default": "./dist/compat/index.js"
     }
   },
   "scripts": {
     "gen:abi": "node scripts/gen-abi.mjs",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.test.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "compat:validate": "node scripts/validate-manifest.mjs",
+    "compat:impact": "node scripts/impact.mjs"
   },
   "dependencies": {
     "viem": "2.57.17",

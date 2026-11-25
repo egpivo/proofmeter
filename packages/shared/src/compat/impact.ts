@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { z } from "zod";
 import type { Manifest, ManifestBoundary, ManifestComponent, ManifestEffect } from "./schema.js";
 import {
   type ManifestIssue,
@@ -232,7 +234,53 @@ const upTo = (path: FieldStep[], end: string | undefined) =>
 
 // ---------------------------------------------------------------- engine
 
-export interface ImpactOptions extends ValidateOptions {}
+const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
+/** What an execution was run against: the evaluated commit and the candidate manifest digest. */
+const Subject = z.strictObject({ commit: z.string().regex(/^[0-9a-f]{7,40}$/), candidateDigest: sha256 });
+
+/**
+ * Observed executions, kept outside the manifest (an execution observes a candidate, so it cannot be part
+ * of it). A declaration in the manifest proves only that code exists; completion and semantic PASS need a
+ * matching record bound to the evaluated commit and candidate digest. Anything else is stale.
+ */
+export const ExecutionRecordSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("backfill"),
+    migration: z.string().min(1),
+    subject: Subject,
+    /** Historical dataset or snapshot the backfill ran over. */
+    dataset: z.strictObject({ id: z.string().min(1), snapshotSha256: sha256 }),
+    rows: z.strictObject({ processed: z.number().int().min(0), failed: z.number().int().min(0) }),
+    outcome: z.enum(["succeeded", "failed", "partial"]),
+    /** Digest of the raw execution log or report. */
+    evidenceSha256: sha256,
+  }),
+  z.strictObject({
+    kind: z.literal("conformance"),
+    consumer: z.string().min(1),
+    interface: z.string().min(1),
+    field: z.string().min(1),
+    /** Test file and name; must match the safeHandling test evidence. */
+    test: z.strictObject({ file: z.string().min(1), name: z.string().min(1) }),
+    subject: Subject,
+    outcome: z.enum(["passed", "failed"]),
+    /** One assertion per enum value exercised. */
+    assertions: z.array(z.strictObject({ value: z.string(), passed: z.boolean() })).min(1),
+    evidenceSha256: sha256,
+  }),
+]);
+export type ExecutionRecord = z.infer<typeof ExecutionRecordSchema>;
+
+/** SHA-256 of the canonical JSON of a manifest; execution records bind to it. */
+export function manifestDigest(manifest: unknown): string {
+  return createHash("sha256").update(canon(manifest)).digest("hex");
+}
+
+export interface ImpactOptions extends ValidateOptions {
+  /** Commit being evaluated; without it no execution record can be current. */
+  commit?: string;
+  executions?: unknown[];
+}
 
 /**
  * Computes the impact of changing `base` into `candidate`. Both are validated first; evidence is checked
@@ -264,6 +312,25 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
   if (inputErrors.length > 0 || !bv.manifest || !cv.manifest) return empty;
   const B = bv.manifest;
   const C = cv.manifest;
+  // ---- execution records: only those bound to this commit and this candidate count
+  const candidateDigest = manifestDigest(candidate);
+  const execs: ExecutionRecord[] = [];
+  const staleExecs: string[] = [];
+  for (const [n, raw] of (opts.executions ?? []).entries()) {
+    const p = ExecutionRecordSchema.safeParse(raw);
+    if (!p.success) {
+      inputErrors.push({
+        at: `executions[${n}]`,
+        code: "schema",
+        message: p.error.issues[0]?.message ?? "invalid",
+      });
+      continue;
+    }
+    const bound = p.data.subject.commit === opts.commit && p.data.subject.candidateDigest === candidateDigest;
+    if (bound) execs.push(p.data);
+    else staleExecs.push(`executions[${n}]`);
+  }
+  if (inputErrors.length > 0) return { ...empty, inputErrors };
   const compatErrors = cv.errors;
 
   const warnAt = new Map<string, Array<{ code: WarningCode; message: string }>>();
@@ -700,6 +767,27 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
               at: fa,
               message: "safeHandling evidence not checked",
             });
+          // a declared test proves nothing until a passing run, bound to this candidate, covers each value
+          const tests = (cf.safeHandling?.evidence ?? []).filter((x) => x.role === "test");
+          const runs = execs.filter(
+            (x): x is Extract<ExecutionRecord, { kind: "conformance" }> =>
+              x.kind === "conformance" &&
+              x.consumer === comp.id &&
+              x.interface === u.interface &&
+              x.field === f &&
+              x.outcome === "passed" &&
+              x.assertions.every((a) => a.passed) &&
+              tests.some((t) => t.file === x.test.file && x.test.name.includes(t.symbol)),
+          );
+          const unverified = handled.filter(
+            (v) => !runs.some((x) => x.assertions.some((a) => a.value === v)),
+          );
+          if (unverified.length > 0)
+            reasons.push({
+              code: "enum_handling_unverified",
+              at: fa,
+              message: `${list(unverified)}: no passing conformance run for this commit and candidate asserts the value${staleExecs.length ? ` (stale records: ${staleExecs.join(", ")})` : ""}`,
+            });
         }
         const acc = cf.accepts;
         if (acc?.pattern !== undefined && acc.pattern !== fc.constraints?.pattern)
@@ -784,6 +872,21 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
           open("historical_undecided", "no historical-data decision", "migration_open");
         if (rec.historical === "backfilled" && !rec.backfill)
           open("backfill_unevidenced", "backfilled without backfill completion evidence", "migration_open");
+        if (rec.historical === "backfilled") {
+          // implementation evidence shows a backfill exists; only an execution record shows it ran
+          const ran = execs.filter((x) => x.kind === "backfill" && x.migration === rec.id);
+          const ok = ran.some(
+            (x) => x.kind === "backfill" && x.outcome === "succeeded" && x.rows.failed === 0,
+          );
+          if (!ok)
+            open(
+              "backfill_not_executed",
+              ran.length > 0
+                ? "backfill execution for this candidate did not succeed with zero failed rows"
+                : `no backfill execution record for this commit and candidate${staleExecs.length ? ` (stale records: ${staleExecs.join(", ")})` : ""}`,
+              "migration_open",
+            );
+        }
         status = reasons.some((r) => r.at === mat) ? "open" : "complete";
       } else
         status =

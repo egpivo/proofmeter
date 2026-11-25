@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { analyzeImpact, type ImpactReport, type ManifestInput } from "../src/compat/index.js";
+import { analyzeImpact, type ImpactReport, type ManifestInput, manifestDigest } from "../src/compat/index.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, "../../..");
@@ -93,7 +93,13 @@ const bumpVersion = (m: M, id: string, emitter: string) => {
   return m;
 };
 
-const run = (candidate: M, readSource = sourceWith(OVERLAY)) =>
+const COMMIT = "5ffa640abc";
+const H = (c: string) => c.repeat(64);
+const run = (candidate: M, readSource = sourceWith(OVERLAY), executions: unknown[] = []) =>
+  executions.length > 0
+    ? analyzeImpact(real(), candidate, { readSource, commit: COMMIT, executions })
+    : runPlain(candidate, readSource);
+const runPlain = (candidate: M, readSource = sourceWith(OVERLAY)) =>
   analyzeImpact(real(), candidate, { readSource });
 const eff = (r: ImpactReport, id: string) => {
   const e = r.effects.find((x) => x.effect === id);
@@ -333,7 +339,7 @@ describe("impact: migrations and projection", () => {
     expect(run(m).inputErrors.map((e) => e.code)).toContain("evidence_symbol_missing");
   });
 
-  it("backfilled with checked evidence and a round trip is complete", () => {
+  const backfilled = () => {
     const m = indexerUsesLatency(migrateT2T3(addLatency(real())));
     m.migrations[0].historical = "backfilled";
     m.migrations[0].backfill = [
@@ -343,13 +349,70 @@ describe("impact: migrations and projection", () => {
         role: "implementation",
       },
     ];
-    const src = sourceWith({
-      ...OVERLAY,
-      "packages/shared/src/node/telemetry-store.ts": `${OVERLAY["packages/shared/src/node/telemetry-store.ts"]}\nUPDATE payment_attempts SET latency_ms = 0;`,
-    });
-    const r = run(m, src);
+    return m;
+  };
+  const backfillSrc = sourceWith({
+    ...OVERLAY,
+    "packages/shared/src/node/telemetry-store.ts": `${OVERLAY["packages/shared/src/node/telemetry-store.ts"]}\nUPDATE payment_attempts SET latency_ms = 0;`,
+  });
+  const backfillRun = (m: M, over: Record<string, unknown> = {}) => ({
+    kind: "backfill",
+    migration: "telemetry-latency-ms",
+    subject: { commit: COMMIT, candidateDigest: manifestDigest(m) },
+    dataset: { id: "payment_attempts@aevum-testnet", snapshotSha256: H("b") },
+    rows: { processed: 1200, failed: 0 },
+    outcome: "succeeded",
+    evidenceSha256: H("c"),
+    ...over,
+  });
+
+  it("A1. backfill implementation exists but no execution record: open", () => {
+    const r = run(backfilled(), backfillSrc);
+    expect(r.migrations[0]).toMatchObject({ requirement: "required", status: "open" });
+    expect(r.migrations[0]?.reasons.map((x) => x.code)).toContain("backfill_not_executed");
+    expect(eff(r, "ops-indexer/ops-disclosure")).toMatchObject({ decision: "block", rule: 2 });
+  });
+
+  it("A1. a failed or partial backfill execution keeps it open", () => {
+    const m = backfilled();
+    for (const over of [
+      { outcome: "failed" },
+      { outcome: "partial" },
+      { rows: { processed: 1200, failed: 3 } },
+    ]) {
+      const r = run(m, backfillSrc, [backfillRun(m, over)]);
+      expect(r.migrations[0]?.status).toBe("open");
+      expect(r.migrations[0]?.reasons.map((x) => x.code)).toContain("backfill_not_executed");
+    }
+  });
+
+  it("A2. complete backfill execution evidence bound to the candidate: complete", () => {
+    const m = backfilled();
+    const r = run(m, backfillSrc, [backfillRun(m)]);
     expect(r.migrations[0]).toMatchObject({ requirement: "required", status: "complete" });
     expect(eff(r, "ops-indexer/ops-disclosure")).toMatchObject({ decision: "allow_with_notice", rule: 5 });
+  });
+
+  it("A5. changing the candidate or the commit makes a backfill record stale", () => {
+    const m = backfilled();
+    const rec = backfillRun(m);
+    const changed = backfilled();
+    iface(changed, TEL).fields.latencyMs.constraints.max = 60000;
+    const r = run(changed, backfillSrc, [rec]);
+    expect(r.migrations[0]?.status).toBe("open");
+    expect(r.migrations[0]?.reasons.map((x) => x.message).join()).toMatch(/stale records: executions\[0\]/);
+    const otherCommit = analyzeImpact(real(), m, {
+      readSource: backfillSrc,
+      commit: "deadbeef",
+      executions: [rec],
+    });
+    expect(otherCommit.migrations[0]?.status).toBe("open");
+  });
+
+  it("a malformed execution record is rejected as input", () => {
+    const m = backfilled();
+    const r = run(m, backfillSrc, [{ ...backfillRun(m), rows: { processed: -1, failed: 0 } }]);
+    expect(r.ok).toBe(false);
   });
 
   it("backfill evidence on a null_for_historical migration is rejected as input", () => {
@@ -483,14 +546,70 @@ describe("impact: FAIL and UNKNOWN", () => {
     expect(party(r, "dashboard", "consumes", "proofmeter.ops-api")?.verdict).toBe("UNKNOWN");
   });
 
-  it("explicit acceptance + safe handling + conformance test is a semantic PASS", () => {
+  const handledCandidate = () => {
     const m = widenOutcome(real());
     dashField(m).accepts.enum.push("refunded");
     dashField(m).safeHandling = handling(true);
-    const r = run(m, sourceWith(ENUM_OVERLAY));
+    return m;
+  };
+  const conformanceRun = (m: M, over: Record<string, unknown> = {}) => ({
+    kind: "conformance",
+    consumer: "dashboard",
+    interface: "proofmeter.ops-api",
+    field: "timeline.entries[].outcome",
+    test: { file: DASH_TEST, name: "renders a refunded timeline entry as neutral" },
+    subject: { commit: COMMIT, candidateDigest: manifestDigest(m) },
+    outcome: "passed",
+    assertions: [{ value: "refunded", passed: true }],
+    evidenceSha256: H("d"),
+    ...over,
+  });
+  const dashVerdict = (r: ImpactReport) => party(r, "dashboard", "consumes", "proofmeter.ops-api");
+
+  it("A3. a declared conformance test that has not run is UNKNOWN", () => {
+    const r = run(handledCandidate(), sourceWith(ENUM_OVERLAY));
     expect(r.ok).toBe(true);
-    expect(party(r, "dashboard", "consumes", "proofmeter.ops-api")?.verdict).toBe("PASS");
+    expect(dashVerdict(r)?.verdict).toBe("UNKNOWN");
+    expect(dashVerdict(r)?.reasons.map((x) => x.code)).toEqual(["enum_handling_unverified"]);
+    expect(eff(r, "dashboard/revoke-session")).toMatchObject({ decision: "operator_review", rule: 3 });
+  });
+
+  it("A3. a failed run, a failed assertion, an uncovered value or another test is UNKNOWN", () => {
+    const m = handledCandidate();
+    for (const over of [
+      { outcome: "failed" },
+      { assertions: [{ value: "refunded", passed: false }] },
+      { assertions: [{ value: "success", passed: true }] },
+      { test: { file: DASH_TEST, name: "some other test" } },
+      { consumer: "ops-indexer" },
+    ])
+      expect(dashVerdict(run(m, sourceWith(ENUM_OVERLAY), [conformanceRun(m, over)]))?.verdict).toBe(
+        "UNKNOWN",
+      );
+  });
+
+  it("A4. a passing conformance run for the evaluated commit and candidate is a semantic PASS", () => {
+    const m = handledCandidate();
+    const r = run(m, sourceWith(ENUM_OVERLAY), [conformanceRun(m)]);
+    expect(r.ok).toBe(true);
+    expect(dashVerdict(r)?.verdict).toBe("PASS");
     expect(eff(r, "dashboard/revoke-session")).toMatchObject({ decision: "allow", rule: 6 });
+  });
+
+  it("A5. changing the candidate or the commit makes a conformance run stale: UNKNOWN", () => {
+    const m = handledCandidate();
+    const rec = conformanceRun(m);
+    const changed = handledCandidate();
+    dashField(changed).safeHandling.evidence[0].symbol = 'refunded: { label: "Refunded", tone';
+    const r = run(changed, sourceWith(ENUM_OVERLAY), [rec]);
+    expect(dashVerdict(r)?.verdict).toBe("UNKNOWN");
+    expect(dashVerdict(r)?.reasons[0]?.message).toMatch(/stale records/);
+    const other = analyzeImpact(real(), m, {
+      readSource: sourceWith(ENUM_OVERLAY),
+      commit: "deadbeef",
+      executions: [rec],
+    });
+    expect(dashVerdict(other)?.verdict).toBe("UNKNOWN");
   });
 
   it("reject_unknown with the value accepted but not handled is UNKNOWN; not accepted stays FAIL", () => {

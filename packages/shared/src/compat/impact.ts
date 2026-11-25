@@ -659,29 +659,47 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
           });
         const values = fc.constraints?.enum;
         if (values) {
-          const allowed = cf.accepts?.enum ?? old?.constraints?.enum ?? [];
-          const extra = values.filter((v) => !allowed.includes(v));
-          if (extra.length > 0) {
+          // values the consumer has not seen before; accepts.enum is syntactic acceptance only
+          const known = old?.constraints?.enum ?? [];
+          const fresh = values.filter((v) => !known.includes(v));
+          const syntactic = fresh.filter((v) => (cf.accepts?.enum ?? []).includes(v));
+          const handled = syntactic.filter((v) => cf.safeHandling?.values.includes(v));
+          const rejected = fresh.filter((v) => !syntactic.includes(v));
+          const list = (xs: string[]) => `[${xs.join(", ")}]`;
+          if (rejected.length > 0) {
             if (cf.enumPolicy === "reject_unknown")
               reasons.push({
                 code: "enum_rejected",
                 at: fa,
-                message: `rejects unknown ${f} values [${extra.join(", ")}]`,
+                message: `rejects unknown ${f} values ${list(rejected)}`,
               });
             else if (cf.enumPolicy === "ignore_unknown")
               reasons.push({
                 code: "enum_no_semantic_fallback",
                 at: fa,
-                message: `[${extra.join(", ")}] not in accepts; ignore_unknown is syntactic only, no semantic fallback is declared`,
+                message: `${list(rejected)} not accepted; ignore_unknown is syntactic only, no semantic handling is declared`,
               });
             else
               reasons.push({
                 code: "enum_policy_missing",
                 at: fa,
-                message: `[${extra.join(", ")}] not accepted and no enumPolicy`,
+                message: `${list(rejected)} not accepted and no enumPolicy`,
                 warning: "enum_policy_missing",
               });
           }
+          const unhandled = syntactic.filter((v) => !handled.includes(v));
+          if (unhandled.length > 0)
+            reasons.push({
+              code: "enum_accepted_not_handled",
+              at: fa,
+              message: `${list(unhandled)} accepted syntactically; no safeHandling with source and conformance-test evidence`,
+            });
+          if (handled.length > 0 && globalUnchecked)
+            reasons.push({
+              code: "enum_handling_unchecked",
+              at: fa,
+              message: "safeHandling evidence not checked",
+            });
         }
         const acc = cf.accepts;
         if (acc?.pattern !== undefined && acc.pattern !== fc.constraints?.pattern)
@@ -754,14 +772,19 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
       if (rec) {
         const errs = compatErrors.filter((e) => e.at === `migrations[${rec.id}]`);
         for (const e of errs) reasons.push({ code: e.code, at: e.at, message: e.message });
-        if (!rec.roundTrip)
-          reasons.push({
-            code: "migration_open",
-            at: `migrations[${rec.id}]`,
-            message: "no round-trip observation",
-            warning: "migration_open",
-          });
-        status = errs.length === 0 && rec.roundTrip ? "complete" : "open";
+        // rev 4 §2 / rev 5 §4: declaration (validated above), round-trip observation and a historical-data
+        // decision with its evidence. Any missing part keeps the migration open.
+        const mat = `migrations[${rec.id}]`;
+        const open = (code: string, message: string, warning?: WarningCode) =>
+          reasons.push({ code, at: mat, message, ...(warning ? { warning } : {}) });
+        if (globalUnchecked)
+          open("evidence_unchecked", "declaration evidence not checked against source", "evidence_unchecked");
+        if (!rec.roundTrip) open("migration_open", "no round-trip observation", "migration_open");
+        if (rec.historical === undefined)
+          open("historical_undecided", "no historical-data decision", "migration_open");
+        if (rec.historical === "backfilled" && !rec.backfill)
+          open("backfill_unevidenced", "backfilled without backfill completion evidence", "migration_open");
+        status = reasons.some((r) => r.at === mat) ? "open" : "complete";
       } else
         status =
           requirement === "required" ? "open" : requirement === "optional" ? "not_declared" : "not_needed";

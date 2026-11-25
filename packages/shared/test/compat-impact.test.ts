@@ -237,6 +237,132 @@ describe("impact: migrations and projection", () => {
     expect(r.migrations[0]?.reasons.map((x) => x.code)).toContain("null_for_historical_not_permitted");
     expect(eff(r, "ops-indexer/ops-disclosure")).toMatchObject({ decision: "block", rule: 2 });
   });
+
+  it("null_for_historical where one of two using consumers is not permitted stays open", () => {
+    const m = indexerUsesLatency(migrateT2T3(addLatency(real())));
+    // a second consumer of payment_attempts at T3 that uses latencyMs without missingHistorical: allowed
+    m.components.push({
+      id: "latency-report",
+      version: "0.3.0",
+      kind: "offchain",
+      package: "packages/ops-indexer",
+      evidence: [
+        {
+          file: "packages/ops-indexer/src/indexer.ts",
+          symbol: "r.latencyMs ?? null",
+          role: "implementation",
+        },
+      ],
+      consumes: [
+        {
+          interface: TEL,
+          range: "^1.0",
+          via: "t3",
+          unknownFields: "ignore",
+          fieldsUsed: {
+            latencyMs: {
+              semantic: "attempt.provider_latency",
+              meaning: 1,
+              unit: "milliseconds",
+              evidence: [
+                {
+                  file: "packages/ops-indexer/src/indexer.ts",
+                  symbol: "r.latencyMs ?? null",
+                  role: "implementation",
+                },
+              ],
+            },
+          },
+          evidence: [
+            {
+              file: "packages/ops-indexer/src/indexer.ts",
+              symbol: "r.latencyMs ?? null",
+              role: "implementation",
+            },
+          ],
+        },
+      ],
+    });
+    const r = run(m);
+    expect(r.ok).toBe(true);
+    expect(r.migrations[0]).toMatchObject({ status: "open", users: ["latency-report", "ops-indexer"] });
+    expect(r.migrations[0]?.reasons.map((x) => x.message).join()).toMatch(/latency-report/);
+    expect(eff(r, "ops-indexer/ops-disclosure")).toMatchObject({ decision: "block", rule: 2 });
+  });
+
+  it("missingHistorical: allowed whose evidence is not in source is rejected as input", () => {
+    const m = indexerUsesLatency(migrateT2T3(addLatency(real())));
+    const r = run(
+      m,
+      sourceWith({
+        "packages/shared/src/node/telemetry-store.ts": OVERLAY["packages/shared/src/node/telemetry-store.ts"],
+      }),
+    );
+    expect(r.ok).toBe(false);
+    expect(r.inputErrors.map((e) => e.code)).toContain("evidence_symbol_missing");
+  });
+
+  it("no historical-data decision keeps a required migration open", () => {
+    const m = indexerUsesLatency(migrateT2T3(addLatency(real())));
+    delete m.migrations[0].historical;
+    const r = run(m);
+    expect(r.migrations[0]).toMatchObject({ requirement: "required", status: "open" });
+    expect(r.migrations[0]?.reasons.map((x) => x.code)).toContain("historical_undecided");
+    expect(eff(r, "ops-indexer/ops-disclosure")).toMatchObject({ decision: "block", rule: 2 });
+  });
+
+  it("backfilled without backfill evidence stays open", () => {
+    const m = indexerUsesLatency(migrateT2T3(addLatency(real())));
+    m.migrations[0].historical = "backfilled";
+    const r = run(m);
+    expect(r.migrations[0]).toMatchObject({ status: "open" });
+    expect(r.migrations[0]?.reasons.map((x) => x.code)).toContain("backfill_unevidenced");
+    expect(eff(r, "ops-indexer/ops-disclosure")).toMatchObject({ decision: "block", rule: 2 });
+  });
+
+  it("backfilled with evidence missing from source is rejected as input", () => {
+    const m = indexerUsesLatency(migrateT2T3(addLatency(real())));
+    m.migrations[0].historical = "backfilled";
+    m.migrations[0].backfill = [
+      {
+        file: "packages/shared/src/node/telemetry-store.ts",
+        symbol: "UPDATE payment_attempts SET latency_ms",
+        role: "implementation",
+      },
+    ];
+    expect(run(m).inputErrors.map((e) => e.code)).toContain("evidence_symbol_missing");
+  });
+
+  it("backfilled with checked evidence and a round trip is complete", () => {
+    const m = indexerUsesLatency(migrateT2T3(addLatency(real())));
+    m.migrations[0].historical = "backfilled";
+    m.migrations[0].backfill = [
+      {
+        file: "packages/shared/src/node/telemetry-store.ts",
+        symbol: "UPDATE payment_attempts SET latency_ms",
+        role: "implementation",
+      },
+    ];
+    const src = sourceWith({
+      ...OVERLAY,
+      "packages/shared/src/node/telemetry-store.ts": `${OVERLAY["packages/shared/src/node/telemetry-store.ts"]}\nUPDATE payment_attempts SET latency_ms = 0;`,
+    });
+    const r = run(m, src);
+    expect(r.migrations[0]).toMatchObject({ requirement: "required", status: "complete" });
+    expect(eff(r, "ops-indexer/ops-disclosure")).toMatchObject({ decision: "allow_with_notice", rule: 5 });
+  });
+
+  it("backfill evidence on a null_for_historical migration is rejected as input", () => {
+    const m = indexerUsesLatency(migrateT2T3(addLatency(real())));
+    m.migrations[0].backfill = MIGRATION_EVIDENCE;
+    expect(run(m).inputErrors.map((e) => e.code)).toContain("unexpected_backfill");
+  });
+
+  it("a migration is never complete when evidence is unchecked", () => {
+    const r = analyzeImpact(real(), indexerUsesLatency(migrateT2T3(addLatency(real()))));
+    expect(r.migrations[0]).toMatchObject({ status: "open" });
+    expect(r.migrations[0]?.reasons.map((x) => x.code)).toContain("evidence_unchecked");
+  });
 });
 
 describe("impact: FAIL and UNKNOWN", () => {
@@ -290,15 +416,92 @@ describe("impact: FAIL and UNKNOWN", () => {
     expect(d?.verdict).toBe("UNKNOWN");
     expect(d?.reasons.map((x) => x.code)).toEqual(["enum_no_semantic_fallback"]);
     expect(eff(r, "dashboard/revoke-session")).toMatchObject({ decision: "operator_review", rule: 3 });
+  });
 
-    // the consumer explicitly accepting the value is the declared fallback
-    const m = widen(real());
-    consumes(m, "dashboard", "proofmeter.ops-api").fieldsUsed["timeline.entries[].outcome"].accepts.enum.push(
-      "refunded",
+  const DASH = "apps/dashboard/src/blocks.tsx";
+  const DASH_TEST = "apps/dashboard/test/blocks.test.ts";
+  const ENUM_OVERLAY = {
+    ...OVERLAY,
+    [DASH]: 'refunded: { label: "Refunded", tone: "neutral" },',
+    [DASH_TEST]: 'it("renders a refunded timeline entry as neutral", () => {});',
+  };
+  const widenOutcome = (m: M) => {
+    iface(m, "proofmeter.ops-api").fields["timeline.entries[].outcome"].constraints.enum.push("refunded");
+    return m;
+  };
+  const dashField = (m: M) =>
+    consumes(m, "dashboard", "proofmeter.ops-api").fieldsUsed["timeline.entries[].outcome"];
+  const handling = (withTest: boolean) => ({
+    values: ["refunded"],
+    evidence: [
+      { file: DASH, symbol: 'refunded: { label: "Refunded"', role: "implementation" },
+      ...(withTest ? [{ file: DASH_TEST, symbol: "renders a refunded timeline entry", role: "test" }] : []),
+    ],
+  });
+
+  it("accepts.enum alone is syntactic acceptance: still UNKNOWN", () => {
+    const m = widenOutcome(real());
+    dashField(m).accepts.enum.push("refunded");
+    const r = run(m, sourceWith(ENUM_OVERLAY));
+    const d = party(r, "dashboard", "consumes", "proofmeter.ops-api");
+    expect(d?.verdict).toBe("UNKNOWN");
+    expect(d?.reasons.map((x) => x.code)).toEqual(["enum_accepted_not_handled"]);
+    expect(eff(r, "dashboard/revoke-session")).toMatchObject({ decision: "operator_review", rule: 3 });
+  });
+
+  it("safeHandling without a conformance test is rejected as input", () => {
+    const m = widenOutcome(real());
+    dashField(m).accepts.enum.push("refunded");
+    dashField(m).safeHandling = handling(false);
+    const r = run(m, sourceWith(ENUM_OVERLAY));
+    expect(r.ok).toBe(false);
+    expect(r.inputErrors.map((e) => e.message).join()).toMatch(/conformance test/);
+  });
+
+  it("safeHandling whose evidence is not in source is rejected as input", () => {
+    const m = widenOutcome(real());
+    dashField(m).accepts.enum.push("refunded");
+    dashField(m).safeHandling = handling(true);
+    const r = run(m); // overlay without the dashboard handling code
+    expect(r.ok).toBe(false);
+    expect(r.inputErrors.map((e) => e.code)).toContain("evidence_symbol_missing");
+  });
+
+  it("safeHandling for a value outside accepts.enum is rejected as input", () => {
+    const m = widenOutcome(real());
+    dashField(m).safeHandling = handling(true);
+    expect(run(m, sourceWith(ENUM_OVERLAY)).inputErrors.map((e) => e.code)).toContain(
+      "safe_handling_not_accepted",
     );
-    const r2 = run(m);
-    expect(party(r2, "dashboard", "consumes", "proofmeter.ops-api")?.verdict).toBe("PASS");
-    expect(eff(r2, "dashboard/revoke-session")).toMatchObject({ decision: "allow", rule: 6 });
+  });
+
+  it("safeHandling with checked evidence is unchecked without source: UNKNOWN", () => {
+    const m = widenOutcome(real());
+    dashField(m).accepts.enum.push("refunded");
+    dashField(m).safeHandling = handling(true);
+    const r = analyzeImpact(real(), m);
+    expect(party(r, "dashboard", "consumes", "proofmeter.ops-api")?.verdict).toBe("UNKNOWN");
+  });
+
+  it("explicit acceptance + safe handling + conformance test is a semantic PASS", () => {
+    const m = widenOutcome(real());
+    dashField(m).accepts.enum.push("refunded");
+    dashField(m).safeHandling = handling(true);
+    const r = run(m, sourceWith(ENUM_OVERLAY));
+    expect(r.ok).toBe(true);
+    expect(party(r, "dashboard", "consumes", "proofmeter.ops-api")?.verdict).toBe("PASS");
+    expect(eff(r, "dashboard/revoke-session")).toMatchObject({ decision: "allow", rule: 6 });
+  });
+
+  it("reject_unknown with the value accepted but not handled is UNKNOWN; not accepted stays FAIL", () => {
+    const m = real();
+    iface(m, TEL).fields.outcome.constraints.enum.push("refunded");
+    consumes(m, "ops-indexer", TEL).fieldsUsed.outcome.accepts.enum.push("refunded");
+    const r = run(m);
+    expect(party(r, "ops-indexer", "consumes", TEL)?.reasons.map((x) => x.code)).toEqual([
+      "enum_accepted_not_handled",
+    ]);
+    expect(eff(r, "ops-indexer/ops-disclosure")).toMatchObject({ decision: "operator_review", rule: 3 });
   });
 
   it("reject_unknown on a widened enum is FAIL", () => {

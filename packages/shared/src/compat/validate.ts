@@ -246,6 +246,12 @@ export function validateManifest(input: unknown, opts: ValidateOptions = {}): Ma
           }
           if (u.via !== undefined && !bounds.get(u.via)?.preserves.includes(f))
             err(fa, "field_not_available", `field ${f} is not preserved at ${u.via}`);
+          if (cf.safeHandling) {
+            cite(`${fa}.safeHandling`, cf.safeHandling.evidence);
+            for (const v of cf.safeHandling.values)
+              if (!(cf.accepts?.enum ?? []).includes(v))
+                err(fa, "safe_handling_not_accepted", `safeHandling value ${v} is not in accepts.enum`);
+          }
           if (fc.constraints?.enum && cf.enumPolicy === undefined)
             warn(fa, "enum_policy_missing", "enum field without enumPolicy: enum widening is UNKNOWN");
         }
@@ -331,6 +337,13 @@ export function validateManifest(input: unknown, opts: ValidateOptions = {}): Ma
       else if (!bb.preserves.includes(x.field))
         err(at, "migration_not_declared", `${b} does not preserve ${x.field} in this manifest`);
     }
+    if (x.backfill) cite(`${at}.backfill`, x.backfill);
+    if (x.historical === undefined)
+      warn(at, "migration_open", "no historical-data decision: migration remains open");
+    if (x.historical === "backfilled" && !x.backfill)
+      warn(at, "migration_open", "backfilled without backfill evidence: migration remains open");
+    if (x.historical !== "backfilled" && x.backfill)
+      err(at, "unexpected_backfill", "backfill evidence only applies to historical: backfilled");
     if (x.historical === "null_for_historical") {
       const users = m.components.flatMap((c) =>
         c.consumes

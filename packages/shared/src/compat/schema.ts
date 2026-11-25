@@ -75,6 +75,17 @@ export const ConsumerFieldSchema = z.strictObject({
   missingHistorical: z.enum(["allowed", "forbidden"]).optional(),
   /** Provider-asserted vs independently verified by this consumer. */
   verification: z.enum(["independent", "asserted"]).optional(),
+  /**
+   * Semantic handling of enum values beyond the original set. `accepts.enum` is syntactic acceptance only;
+   * a new value is semantically compatible only if listed here, with implementation evidence of how it is
+   * handled and a conformance test exercising it.
+   */
+  safeHandling: z
+    .strictObject({
+      values: z.array(z.string()).min(1),
+      evidence: evidence.refine((e) => e.some((x) => x.role === "test"), "needs a conformance test"),
+    })
+    .optional(),
   evidence,
 });
 
@@ -172,7 +183,10 @@ export const MigrationSchema = z.strictObject({
   field: z.string().min(1),
   /** Boundaries changed so the field is preserved (e.g. ["t2", "t3"]). */
   boundaries: z.array(id).min(1),
-  historical: z.enum(["backfilled", "null_for_historical"]),
+  /** Historical-data decision; omitted = not decided, the migration stays open. */
+  historical: z.enum(["backfilled", "null_for_historical"]).optional(),
+  /** Completion evidence for `backfilled` (the backfill implementation); without it the migration stays open. */
+  backfill: evidence.optional(),
   declaration: evidence,
   /** Hashed round-trip conformance observation; absent = migration still open. */
   roundTrip: z

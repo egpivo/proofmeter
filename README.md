@@ -19,12 +19,34 @@ Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Repository structure
 ```text
-contracts/      Foundry project (src/, test/, script/, lib/ submodules)
-packages/       provider-api, mcp-server, evidence-cli  (placeholders)
-apps/dashboard  (placeholder)
-docs/           architecture, interfaces, storage, tests, Aevum verification, plan, roadmap
-deployments/    verified deployment records (none yet)
+contracts/              Foundry project (frozen Solidity; deployed on Aevum Testnet)
+packages/shared         ABIs (generated), chain config, payment schema, verifyPayment, audit JSON, summary rules
+packages/provider-api   Fastify x402-style HTTP 402 provider (read-only RPC)
+packages/mcp-server     MCP tools for Claude / Codex (list_services, get_budget, pay_and_call, get_receipts)
+packages/ops-indexer    chunked event indexer + aggregated read-only API for the dashboard
+packages/testkit        anvil + fresh local deployment for tests
+packages/evidence-cli   future work (placeholder)
+apps/dashboard          React + Vite Owner Dashboard
+tests/integration       end-to-end tests on local anvil
+deployments/            verified deployment records
 ```
+
+## Application layer (Phase 3)
+Requires Node ≥ 22.13, pnpm 10 and Foundry (for `anvil` and the contract artifacts).
+```bash
+(cd contracts && forge build)          # artifacts used by the ABI generator and the anvil test kit
+pnpm install
+pnpm lint && pnpm typecheck && pnpm test && pnpm build
+```
+Everything runs against **local anvil only**. The live Aevum vault's owner cap is exhausted by the smoke test, and live signing is disabled. To reproduce locally:
+```bash
+pnpm --filter @proofmeter/integration-tests demo:local   # anvil :8545 + fresh deployment -> .proofmeter/local-*.json
+PROOFMETER_NETWORK_JSON=$PWD/.proofmeter/local-network.json node packages/provider-api/dist/server.js
+PROOFMETER_NETWORK_JSON=$PWD/.proofmeter/local-network.json \
+  PROOFMETER_SESSION_LABELS="$(cat .proofmeter/local-labels.json)" node packages/ops-indexer/dist/main.js
+OPS_API_URL=http://127.0.0.1:8403 pnpm --filter @proofmeter/dashboard dev
+```
+See [packages/mcp-server/README.md](packages/mcp-server/README.md) to register the Claude and Codex MCP servers.
 
 ## Build & test
 Requires Foundry ≥ 1.5.0.
@@ -35,8 +57,7 @@ forge build
 forge test -vvv                       # fuzz: 1000 runs; invariants: 256 runs x depth 64 = 16,384 handler calls each
 FOUNDRY_PROFILE=ci forge test -vvv    # fuzz: 5000 runs; invariants: 512 runs x depth 128 = 65,536 handler calls each (CI)
 ```
-Deploy (not yet executed): `cp .env.example .env` (only `OWNER_PRIVATE_KEY` and optionally `REGISTRY_ADDRESS`; chain ID 44005 and the tUSD8 address are hard-coded preflight checks), then
-`forge script script/Deploy.s.sol --rpc-url aevum --broadcast --private-key $OWNER_PRIVATE_KEY` from `contracts/`.
+Deployment is recorded in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). It was done with an encrypted keystore (`--account`, `--legacy`), never with a raw private key.
 
 ## Contract design summary
 - **ServiceRegistry** — providers register `(payee, pricePerCall)`; each update bumps `version`; deactivation is permanent.
@@ -50,9 +71,9 @@ See [CONTRACT_INTERFACES](docs/CONTRACT_INTERFACES.md), [STORAGE_LAYOUT](docs/ST
 - ✅ Aevum RPC / tUSD8 / EVM-level checks — [AEVUM_VERIFICATION](docs/AEVUM_VERIFICATION.md)
 - ✅ Deployed to QDay Aevum Testnet (chain 44005) on 2026-11-23: ServiceRegistry `0x30a000e602a501AF028249F928a43C5ecBE04EB7`, PolicyVault `0xc94a9A0CEDA9e43FFbc686b5212dB74791D847A0` — [DEPLOYMENT](docs/DEPLOYMENT.md), [`deployments/aevum-testnet.json`](deployments/aevum-testnet.json)
 - ✅ Contract-level on-chain smoke test executed and passed on 2026-11-23 (cast transactions signed by the Owner: register, deposit, caps, sessions, 3 payments, revocation; 2 revert checks via `eth_call`) — [SMOKE_TEST_PLAN §8](docs/SMOKE_TEST_PLAN.md)
+- ✅ Phase 3 application layer (Provider API, MCP server, ops indexer, Owner Dashboard) implemented and tested on local anvil; not yet run against Aevum (live signing disabled)
 - ⏳ No application-level end-to-end payment test (agent → provider API → on-chain pay) has been run
 - ⏳ Explorer source verification not done; not externally audited
-- ⏳ TypeScript components not started (by design)
 
 ## Known limitations
 - tUSD8 on Aevum is an upgradeable proxy; non-standard behaviour would make payments revert (`TokenTransferMismatch`), not mis-account.
@@ -63,8 +84,50 @@ See [CONTRACT_INTERFACES](docs/CONTRACT_INTERFACES.md), [STORAGE_LAYOUT](docs/ST
 - An attestation is a ≤ 1 h session-level certificate that can be reused within its window. Rotating or re-setting the attestor (`attestorEpoch`) revokes all outstanding attestations.
 - Velocity caps are bounded at 1e36 raw units; half-life at 365 days.
 
+## Security model: bounded damage, not BFT
+
+ProofMeter treats Agent output, MCP claims, RPC responses, and Provider responses as inputs to verify—not as authority. The harness is responsible for admission, signing constraints, transaction recovery, evidence comparison, and delivery gating. The deployed PolicyVault remains the final enforcement boundary for spending caps.
+
+For one successful payment, the on-chain policy bound is:
+
+**min(perTxCap, sessionRemaining, ownerRemaining, currentVelocityHeadroom(appliedTier))**
+
+The executable transfer is additionally limited by the available vault balance. Cumulative loss through one session is bounded by its remaining session cap and the remaining Owner cap; aggregate loss across all sessions is bounded by the remaining Owner cap. The velocity cap is a decaying rate limit, not a lifetime loss cap.
+
+This is **bounded damage, not Byzantine fault tolerance**:
+- A compromised Agent or MCP process can misuse its session authority, but cannot exceed the on-chain caps and allowlist, assuming the deployed contracts behave as reviewed.
+- The Provider has no session signing authority. A compromised Provider can withhold or misstate off-chain resource data, but its claim cannot establish settlement; a Receipt still does not prove API data correctness.
+- The Attestor has no fund-moving permission. A compromised Attestor may select a higher configured tier, but the Owner/session/payment caps still apply.
+- RPC and explorer cross-checking is corroboration, not consensus. Either source can be stale or unavailable; if they disagree, the Provider must withhold delivery and reconcile.
+- A process running as the same OS user may still access files available to that user; the session signer is not an OS sandbox.
+
+The required live-payment harness controls and their current implementation gaps are documented in [docs/HARNESS_ENGINEERING.md](docs/HARNESS_ENGINEERING.md).
+
 ## Roadmap
-Provider API (HTTP 402), MCP server, Claude/Codex integration, Risk Attestor, Evidence CLI, Owner dashboard — see [docs/ROADMAP.md](docs/ROADMAP.md) and issues #1–#10.
+
+The hackathon MVP remains **tier 0 only**. The live Aevum deployment currently has no attestor (`attestor = 0x0`, `maxTier = 0`); payments use a zero `RiskAttestation` and an empty signature. The keystore session signer refuses to sign anything else.
+
+### Conditional stretch after the live demo: 2-of-3 Guardian Approval Gate
+
+Only consider this after required Harness Engineering (#13), the live Aevum payment path, and all five demo scenarios pass. The proposed 2026-12-05–2026-12-06 timebox is at most two days (~12 engineering hours); if it is not complete within that window, defer it and protect the 2026-12-10 submission target.
+
+The low-cost first version reuses the existing EIP-712 `RiskAttestation` without Solidity changes:
+- Three heterogeneous Guardians review a session's risk posture: Security, Financial Risk, and Task Intent. Use different model providers where practical and role-specific context/evidence. In v1 all three evaluations share one Attestor process, host, deployment, control plane, and signing authority; they are not independent failure domains.
+- At least 2 of 3 Guardian evaluations must approve the same canonical off-chain approval envelope before the Attestor issues a higher-tier certificate.
+- The Attestor then signs the existing EIP-712 `RiskAttestation`; the certificate is bound to a session and generation and remains subject to the existing maximum 1-hour TTL and attestor-epoch invalidation.
+- This is a **session-level risk-tier authorization, not per-payment voting**. Without a valid certificate, PolicyVault falls back to tier 0. OwnerCap, per-transaction/session caps, allowlist, expiry, revocation, and velocity enforcement remain in force.
+
+**Trust boundary:** the quorum is checked off-chain by the single Attestor process. PolicyVault verifies only the configured Attestor signature; it does not verify Guardian approvals or the 2-of-3 quorum itself. A compromised Attestor process can bypass the quorum. The Attestor key remains a trust root for tier elevation and must have no fund-moving permissions. On-chain M-of-N verification or separately hosted Guardian failure domains require a separate future design. Guardian evidence remains off-chain; `dataWatermark` can commit to its digest but is not proof of review correctness. The current Aevum deployment has `attestor = 0x0` and `maxTier = 0`; enabling this stretch would require separate Owner approval for `setTierVelocityCap`, `setMaxTier`, and `setAttestor` (which increments the attestor epoch). This roadmap does not authorize those transactions.
+
+Other future directions:
+- **Reusable Agent Consensus Skill**
+- **Agent-to-Agent Identity**
+- **Evidence-based Trust**
+- **Independent Verifiers**
+- **Reputation and Accountability**
+- **On-chain M-of-N Guardian verification / threshold authorization**
+
+The required live Aevum harness phase (Issue #13) is part of MVP delivery; see [docs/HARNESS_ENGINEERING.md](docs/HARNESS_ENGINEERING.md). The standalone Evidence CLI is also post-MVP; the existing application flow already produces audit JSON and verifies payment receipts. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## License
 MIT — see [LICENSE](LICENSE) and [NOTICE](NOTICE).

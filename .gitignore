@@ -13,3 +13,10 @@ dist/
 .DS_Store
 .idea/
 .vscode/
+# Workspace
+*.tsbuildinfo
+coverage/
+*.sqlite
+*.sqlite-*
+.proofmeter/
+.playwright-mcp/

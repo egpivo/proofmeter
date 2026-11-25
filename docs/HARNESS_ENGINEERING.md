@@ -17,7 +17,7 @@ No Solidity changes are in scope. Every Owner transaction—including funding, t
 | Item | Scope | Status |
 |---|---|---|
 | H1 | Structured outcome envelope (`proofmeter.outcome/v1`), stable reason codes, retryability | Implemented, locally validated (PR #14, merged) |
-| H2 | Identity and signing boundary (§2): fresh pre-sign chain check, pinned vault, deployment identity, signer identity | Implemented and locally validated on branch `feat/h2-signing-boundary` (`ef631cf`), independently reviewed; not yet merged |
+| H2 | Identity and signing boundary (§2): fresh pre-sign chain check, pinned vault, deployment identity, signer identity | Implemented, locally validated and independently reviewed; merged (#16) |
 | H3 | Durable payment journal: tx hash, nonce, quote binding persisted before broadcast | Implemented, locally validated (PR #14) |
 | H4 | No-double-pay reconciliation by tx hash, requestId, Receipt and nonce evidence | Implemented, locally validated (PR #14) |
 | H5 | Provider RPC-versus-explorer cross-verification gate (§5) | Pending; **after** the first limited live purchase |

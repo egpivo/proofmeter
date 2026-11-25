@@ -73,7 +73,7 @@ See [CONTRACT_INTERFACES](docs/CONTRACT_INTERFACES.md), [STORAGE_LAYOUT](docs/ST
 - ✅ Contract-level on-chain smoke test executed and passed on 2026-11-23 (cast transactions signed by the Owner: register, deposit, caps, sessions, 3 payments, revocation; 2 revert checks via `eth_call`) — [SMOKE_TEST_PLAN §8](docs/SMOKE_TEST_PLAN.md)
 - ✅ Phase 3 application layer (Provider API, MCP server, ops indexer, Owner Dashboard) implemented and tested on local anvil; not yet run against Aevum (live signing disabled)
 - ✅ Harness H1 (outcome envelope), H3 (payment journal), H4 (no-double-pay reconciliation) implemented and locally validated (PR #14); compatibility manifest and Impact engine M1/M2 merged (PR #15)
-- ✅ H2 signing boundary implemented and locally validated (branch `feat/h2-signing-boundary`, not yet merged); H5 (RPC/explorer cross-verification) and H6 (disagreement ledger, timeout demo) follow the first live purchase; M3 Replay pending — [HARNESS_ENGINEERING §1](docs/HARNESS_ENGINEERING.md)
+- ✅ H2 signing boundary implemented, locally validated and merged (#16); H5 (RPC/explorer cross-verification) and H6 (disagreement ledger, timeout demo) follow the first live purchase; M3 Replay pending — [HARNESS_ENGINEERING §1](docs/HARNESS_ENGINEERING.md)
 - ⏳ No application-level live payment (agent → provider API → on-chain pay on Aevum) has been executed yet
 - ⏳ Explorer source verification not done; not externally audited
 

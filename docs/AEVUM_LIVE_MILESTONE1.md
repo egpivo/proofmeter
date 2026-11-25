@@ -1,8 +1,8 @@
 # Aevum Live Payment — Milestone 1
 
-**Status (2026-11-25): H2 implemented and reviewed on `feat/h2-signing-boundary` (pending merge); blocked on separate Owner approval.** Nothing in this document has been signed or broadcast. Sections 2–3 below record the **2026-11-24** preflight (block 3,960,920) and are superseded by a fresh preflight; do not reuse their state. The Owner setup transactions and the first Claude payment are a **plan**.
+**Status (2026-11-26): H2 merged (#16); next is a fresh read-only preflight, then explicit Owner approval.** Nothing in this document has been signed or broadcast. Sections 2–3 below record the **2026-11-24** preflight (block 3,960,920) and are superseded by a fresh preflight; do not reuse their state. The Owner setup transactions and the first Claude payment are a **plan**.
 
-**Revised gate for this milestone.** Required before the first limited live purchase: H1, H3, H4 (implemented) and H2 (fresh pre-sign chain/vault/deployment/signer checks, implemented, pending merge). H5 (RPC/explorer cross-verification) and H6 (disagreement ledger, timeout demo) are **not** prerequisites for this one purchase, but remain required for the full demo. The first purchase keeps the existing Provider on-chain RPC verification, the Agent's independent verification and the delivery-integrity checks; it has no explorer corroboration.
+**Revised gate for this milestone.** Required before the first limited live purchase: H1, H3, H4 (implemented) and H2 (fresh pre-sign chain/vault/deployment/signer checks, merged in #16). H5 (RPC/explorer cross-verification) and H6 (disagreement ledger, timeout demo) are **not** prerequisites for this one purchase, but remain required for the full demo. The first purchase keeps the existing Provider on-chain RPC verification, the Agent's independent verification and the delivery-integrity checks; it has no explorer corroboration.
 
 Scope after both gates pass: the approved Owner setup transactions and **one** Claude payment. Required harness controls must be implemented and tested first. Codex and the full demo need separate authorization; each live payment still needs separate explicit approval.
 
@@ -64,34 +64,42 @@ Command: `pnpm --filter @proofmeter/integration-tests preflight:aevum`. It uses 
 
 **Blockers for a Claude payment today:** Claude is revoked, and owner-cap headroom is 0.
 
-## 3. Owner transaction plan for M1 (least privilege; not executed)
+## 3. Approved Owner transaction plan for the first purchase (approved plan; not executed)
 
-Only two Owner transactions. **No approve, no deposit, no velocity change.** The vault already holds 20,000, and the current velocity setting (100,000 per 3,600 s, accumulator ≈ 0) admits a 10,000 payment.
+**Approved order (2026-11-26):** 1. `revokeSession(CODEX)`, 2. `setOwnerCap(40000)`, 3. `createSession(CLAUDE, 10000, 10000, EXPIRY, [SVC])`. All amounts are raw units with 6 decimals. Approving the plan does not authorize execution. Each transaction is sent by the Owner only after a fresh read-only preflight confirms the state below is still current.
 
-Run by the Owner from their own terminal: `--account pm-owner --rpc-url https://rpc-test.qday.info --legacy`, type 0, 1 gwei. Both were checked from the Owner address with read-only `eth_estimateGas` on 2026-11-24 (block 3,961,895; state unchanged since the preflight).
+**Do not execute:** `setVelocity`, `approve`, `deposit`, or any payment transaction. The vault already holds 20,000, and the current velocity setting (100,000 per 3,600 s, accumulator ≈ 0) admits a 10,000 payment. Velocity is not changed, so **the first purchase does not demonstrate velocity enforcement**; that belongs to the full demo.
+
+Revoking Codex first makes sure the single 10,000 of owner headroom can only go to Claude.
+
+Run by the Owner from their own terminal: `--account pm-owner --rpc-url https://rpc-test.qday.info --legacy`, type 0, 1 gwei. All three were checked from the Owner address with read-only `eth_estimateGas` on 2026-11-25 (block ≈ 4,091,304).
 
 ```bash
 export R=https://rpc-test.qday.info
 export V=0xc94a9A0CEDA9e43FFbc686b5212dB74791D847A0   # PolicyVault
 export CLAUDE=0xaFF4162a12273309944E3a9E018b9e3E1c269eCA
+export CODEX=0xEbE5ce4C139262CC6743cF0ed686744d9EDAC33F
 export SVC=0x9bba7998f8e48b60d3c06e5558d153d5c87cfcf89cda67746621f45c6762a3c0
 export EXPIRY=1797033600   # 2026-12-12 00:00:00 UTC
 ```
 
 | # | Call | Gas (est.) | Expected post-state |
 |---|---|---|---|
-| O3 | `setOwnerCap(40000)` | 29,805 | `ownerCap` 40,000; `ownerSpent` 30,000; **headroom 10,000 = exactly one payment** |
-| O5 | `createSession(CLAUDE, 10000, 10000, 1797033600, [SVC])` | 67,626 | Claude **generation 2**: perTxCap 10,000, **sessionCap 10,000**, spent 0, revoked false, only SVC allowed |
+| 1 | `revokeSession(CODEX)` | 28,932 | Codex generation 1 revoked (was active until 2026-11-30 08:15 UTC; spent 20,000/30,000); event `SessionKeyRevoked` |
+| 2 | `setOwnerCap(40000)` | 29,805 | `ownerCap` 40,000; `ownerSpent` 30,000; **headroom 10,000 = exactly one payment** |
+| 3 | `createSession(CLAUDE, 10000, 10000, 1797033600, [SVC])` | 67,626 | Claude **generation 2**: perTxCap 10,000, **sessionCap 10,000**, spent 0, revoked false, only SVC allowed |
 
 Calldata:
 ```
-O3 0xca4001260000000000000000000000000000000000000000000000000000000000009c40
-O5 0xe83e7c23000000000000000000000000aff4162a12273309944e3a9e018b9e3e1c269eca00000000000000000000000000000000000000000000000000000000000027100000000000000000000000000000000000000000000000000000000000002710000000000000000000000000000000000000000000000000000000006b1c8e8000000000000000000000000000000000000000000000000000000000000000a000000000000000000000000000000000000000000000000000000000000000019bba7998f8e48b60d3c06e5558d153d5c87cfcf89cda67746621f45c6762a3c0
+1  0x1fa5d6a4000000000000000000000000ebe5ce4c139262cc6743cf0ed686744d9edac33f
+2  0xca4001260000000000000000000000000000000000000000000000000000000000009c40
+3  0xe83e7c23000000000000000000000000aff4162a12273309944e3a9e018b9e3e1c269eca00000000000000000000000000000000000000000000000000000000000027100000000000000000000000000000000000000000000000000000000000002710000000000000000000000000000000000000000000000000000000006b1c8e8000000000000000000000000000000000000000000000000000000000000000a000000000000000000000000000000000000000000000000000000000000000019bba7998f8e48b60d3c06e5558d153d5c87cfcf89cda67746621f45c6762a3c0
 ```
 
 Commands:
 ```bash
-cast send $V "setOwnerCap(uint256)" 40000 --account pm-owner --rpc-url $R --legacy                          # O3
+cast send $V "revokeSession(address)" $CODEX --account pm-owner --rpc-url $R --legacy                       # 1
+cast send $V "setOwnerCap(uint256)" 40000 --account pm-owner --rpc-url $R --legacy                          # 2
 cast send $V "createSession(address,uint256,uint256,uint48,bytes32[])" $CLAUDE 10000 10000 $EXPIRY "[$SVC]" \
   --account pm-owner --rpc-url $R --legacy                                                                    # O5
 ```
@@ -100,7 +108,7 @@ About 97k gas in total, about 0.0001 tQDAY. After O5, rerun `preflight:aevum`. E
 
 **Resulting bounds.** The Claude key can make exactly one 10,000 payment, by both its session cap and the owner cap, and only to the demo service. A second payment would revert `SessionCapExceeded` and `OwnerCapExceeded`.
 
-**Shared-headroom caveat.** Codex generation 1 is still active until 2026-11-30 08:15 UTC, with 10,000 of its own session cap left. After O3, a Codex payment could consume the single 10,000 of owner headroom before Claude pays. No Codex process is configured and nothing will run one. If you want that excluded on-chain too, revoking Codex (`revokeSession(CODEX)`, 28,932 gas) is the lever; it is **not** in this plan.
+**Shared-headroom caveat.** Codex generation 1 is still active until 2026-11-30 08:15 UTC, with 10,000 of its own session cap left. After O3, a Codex payment could consume the single 10,000 of owner headroom before Claude pays. No Codex process is configured and nothing will run one. The approved plan therefore revokes Codex first (step 1).
 
 ### Later: full-demo configuration (separate authorization, not M1)
 
@@ -108,10 +116,10 @@ For the nine-payment velocity scenario after M1:
 
 | Step | Call |
 |---|---|
-| Funding | Move ≥ 20,000 more tUSD8 to `pm-owner` (outside this repo) |
+| Funding | The Owner will transfer 0.10 tUSD8 (100,000 raw) from the faucet wallet to `pm-owner` before full-demo preparation (outside this repo; not part of this milestone) |
 | Approve, deposit | `approve(V, ≥70000)`, then `deposit(≥70000)` → vault ≥ 90,000 headroom-funded |
 | Owner cap | `setOwnerCap(spent + 90000)`. That is 130,000 if M1's payment has happened (ownerSpent 40,000) |
-| Velocity | `setVelocity(30000, 120)` |
+| Velocity | `setVelocity(30000, 120)`: **30,000 raw per 120 s**, the full-demo configuration |
 | Claude | Generation 2 will have spent its 10,000 cap. Revoke, then `createSession(CLAUDE, 10000, 60000, expiry, [SVC])` → generation 3 |
 | Codex | `revokeSession(CODEX)`, then `createSession(CODEX, 10000, 60000, expiry, [SVC])` → generation 2 |
 
@@ -119,7 +127,7 @@ Exact calldata will be produced from a fresh preflight at that time.
 
 ## 4. First Claude purchase (prepared, not executed)
 
-Target path after Issue #13: MCP `pay_and_call` → Provider HTTP 402 → fresh pre-sign check (chain 44005 + exact approved vault) → keystore SessionSigner (`pm-claude`) → `PolicyVault.pay` on Aevum → confirmation/reconciliation by original requestId and Receipt → Provider verifies Receipt/Transfer through RPC and explorer → resource delivered → Agent independently verifies audit JSON. Any timeout with an ambiguous outcome remains pending; it never triggers a second payment.
+Path for the first purchase (H1–H4 + H2): MCP `pay_and_call` → Provider HTTP 402 → fresh H2 pre-sign check (chain 44005, pinned vault, runtime code, signer) → keystore SessionSigner (`pm-claude`) → `PolicyVault.pay` on Aevum → confirmation/reconciliation by original requestId and Receipt → Provider verifies Receipt/Transfer through the configured RPC (explorer cross-check is H5, after this purchase) → resource delivered → Agent independently verifies audit JSON. Any timeout with an ambiguous outcome remains pending; it never triggers a second payment.
 
 **One-time signer setup (Owner terminal, not through an AI runtime).** This writes the `pm-claude` keystore password into a private file outside the repository. Type it at the hidden prompt; it never appears in shell history.
 ```bash
@@ -179,12 +187,15 @@ Expected post-state after the payment:
 
 ## 5. Approval checklist
 
-**Harness gate:** H1, H3, H4 and H2 must be implemented and their local tests must pass before this purchase; H5/H6 follow it. A timeout or missing RPC response is not proof that a payment failed; the original requestId and Receipt must be reconciled before any retry. No live resource is delivered while RPC and explorer evidence disagree or remain unresolved.
+**Harness gate:** H1, H3, H4 and H2 must be implemented and their local tests must pass before this purchase; H5/H6 follow it. A timeout or missing RPC response is not proof that a payment failed; the original requestId and Receipt must be reconciled before any retry. No live resource is delivered while the RPC evidence is unresolved; the RPC/explorer agreement gate arrives with H5.
 
 
 **Owner, please approve explicitly:**
-- [ ] O3 `setOwnerCap(40000)`
-- [ ] O5 `createSession(CLAUDE, 10000, 10000, 1797033600, [SVC])`
+- [ ] 1 `revokeSession(CODEX)`
+- [ ] 2 `setOwnerCap(40000)`
+- [ ] 3 `createSession(CLAUDE, 10000, 10000, 1797033600, [SVC])`
 - [ ] One Claude payment of 10,000 raw via route (a) or (b)
 
-Not part of M1: approve, deposit, the velocity change, any Codex action, the full-demo configuration, and merges.
+Not part of M1: approve, deposit, the velocity change, any other Codex action, and the full-demo configuration.
+
+**Recovery timing.** H4 treats a reverted payment as retryable only after its block is final. Aevum's `finalized` tag lagged latest by about 4,470 blocks (≈ 75 minutes) on 2026-11-25, so recovery from a reverted payment may take about 75 minutes. A pending or ambiguous payment is never retried with a new requestId in the meantime.

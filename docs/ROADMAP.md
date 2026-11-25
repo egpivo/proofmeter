@@ -9,9 +9,12 @@ The MVP remains frozen around the existing PR #11 contracts and PR #12 applicati
 | Phase | Component | Status |
 |---|---|---|
 | 1 | Core contracts: ServiceRegistry, PolicyVault, unit/fuzz/invariant tests | ✅ |
-| 2 | Aevum Testnet deployment and on-chain smoke test | ✅ ([DEPLOYMENT](DEPLOYMENT.md)) |
+| 2 | Aevum Testnet deployment and contract-level on-chain smoke test | ✅ within its documented scope ([DEPLOYMENT](DEPLOYMENT.md)); no application-level live payment yet |
 | 3 | Application layer: Provider API (x402-style HTTP 402), MCP server (Claude/Codex), ops indexer, Owner Dashboard | ✅ on local Anvil; live Aevum integration is the current delivery priority |
-| next | Required Live Aevum Harness Engineering (#13), payment flow, and five demo scenarios | Required before live payments/demo; no Solidity changes; every Owner action remains separately approved |
+| 4 | Harness H1, H3, H4 (outcome envelope, payment journal, no-double-pay reconciliation) | ✅ implemented and locally validated (PR #14) |
+| 5 | Compatibility M1/M2 (component manifest, Impact engine) | ✅ merged (PR #15); M3 Replay pending |
+| now | H2 signing boundary → read-only preflight → Owner-approved setup → first limited live Claude purchase | In progress. Target for the first purchase: 2026-11-27 |
+| next | H5 (RPC/explorer cross-verification), H6 (disagreement ledger, RPC-timeout demo), five demo scenarios | Required for the full demo and to close #13; **not** prerequisites for the first limited purchase |
 | conditional stretch | Quorum-gated Risk Attestation using 2-of-3 role-specific Guardian evaluations | Only after #13 and all five Aevum demo scenarios pass; timebox 2026-12-05 to 2026-12-06 (maximum ~12 engineering hours); otherwise defer |
 | post-MVP | Standalone Evidence CLI | Not required for the hackathon demo; audit JSON and receipt verification already exist in the application flow |
 | later | On-chain M-of-N Guardian verification / threshold authorization | Requires a separate contract or smart-account design; not part of this hackathon |

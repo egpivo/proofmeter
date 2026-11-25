@@ -12,6 +12,26 @@ No Solidity changes are in scope. Every Owner transaction—including funding, t
 
 ## 1. Current baseline and required gaps
 
+### Implementation status
+
+| Item | Scope | Status |
+|---|---|---|
+| H1 | Structured outcome envelope (`proofmeter.outcome/v1`), stable reason codes, retryability | Implemented, locally validated (PR #14, merged) |
+| H2 | Identity and signing boundary (§2): fresh pre-sign chain check, pinned vault, deployment identity, signer identity | **In progress** (current implementation task) |
+| H3 | Durable payment journal: tx hash, nonce, quote binding persisted before broadcast | Implemented, locally validated (PR #14) |
+| H4 | No-double-pay reconciliation by tx hash, requestId, Receipt and nonce evidence | Implemented, locally validated (PR #14) |
+| H5 | Provider RPC-versus-explorer cross-verification gate (§5) | Pending; **after** the first limited live purchase |
+| H6 | Disagreement ledger and the RPC-timeout fault-injection demo (§7, §10) | Pending; **after** the first limited live purchase |
+| Compat M1/M2 | Component manifest and Impact engine | Implemented and merged (PR #15) |
+| Compat M3 | Execution-evidence Replay | Pending |
+
+**Milestone order (revised 2026-11-25).** H2 → read-only Aevum preflight → Owner-approved setup → **first limited live Claude purchase** → H5/H6 → full five-scenario demo.
+- H5/H6 are not prerequisites for that one limited purchase, but they remain required for the full demo and for closing #13.
+- The first purchase still keeps the existing Provider on-chain RPC verification, the Agent's independent verification and the delivery-integrity checks.
+- Without H5 the first purchase is verified through the configured RPC only; it has no explorer corroboration.
+
+### Baseline before the harness work
+
 PR #12 already provides useful foundations:
 
 - A least-privilege keystore session signer restricted to tier-0 PolicyVault.pay, a configured chain/vault, amount ceiling, fee ceiling, and no Owner key.
@@ -19,7 +39,7 @@ PR #12 already provides useful foundations:
 - Provider-side on-chain verifyPayment checks, requestId/transaction idempotency, a persisted quote/delivery store, audit JSON, and structured payment-attempt telemetry.
 - A second Agent-side verification of the Provider's audit before returning the resource to the Agent.
 
-The following are **not yet complete** in the current PR #12 baseline and are required for live Aevum use:
+The following were the gaps in the PR #12 baseline. Item 2 is closed by H3/H4, item 1 by H2 once it lands, and items 3–5 remain open as H5/H6:
 
 1. The signer checks the transaction's configured chain ID and destination, but it does not freshly query live chain identity at the exact signing boundary for every signature.
 2. A send/wait timeout does not yet have a durable broadcast-unknown reconciliation state that proves whether the payment landed before any retry.

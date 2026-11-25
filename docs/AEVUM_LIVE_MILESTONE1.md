@@ -1,6 +1,8 @@
 # Aevum Live Payment — Milestone 1
 
-**Status: blocked on required Harness Engineering (#13) and separate Owner approval.** Nothing in this document has been signed or broadcast. The read-only preflight ran on 2026-11-24 (block 3,960,920). The Owner setup transactions and the first Claude payment below are a **plan**. The preflight does not satisfy the required fresh pre-sign chain/vault guard, broadcast-timeout reconciliation, or RPC/explorer cross-verification.
+**Status (2026-11-25): blocked on H2 and on separate Owner approval.** Nothing in this document has been signed or broadcast. Sections 2–3 below record the **2026-11-24** preflight (block 3,960,920) and are superseded by a fresh preflight; do not reuse their state. The Owner setup transactions and the first Claude payment are a **plan**.
+
+**Revised gate for this milestone.** Required before the first limited live purchase: H1, H3, H4 (implemented) and H2 (fresh pre-sign chain/vault/deployment/signer checks, in progress). H5 (RPC/explorer cross-verification) and H6 (disagreement ledger, timeout demo) are **not** prerequisites for this one purchase, but remain required for the full demo. The first purchase keeps the existing Provider on-chain RPC verification, the Agent's independent verification and the delivery-integrity checks; it has no explorer corroboration.
 
 Scope after both gates pass: the approved Owner setup transactions and **one** Claude payment. Required harness controls must be implemented and tested first. Codex and the full demo need separate authorization; each live payment still needs separate explicit approval.
 
@@ -153,14 +155,14 @@ Then use **either** route:
 
 Route (a) passes the MCP child **only an explicit environment allowlist**: `PATH`, `HOME`, the `PROOFMETER_*` signer, network and provider settings, `MCP_DB` and `OPS_DB`. Everything else in the parent shell is dropped, including cloud credentials, tokens, `NODE_OPTIONS` and API keys (`scripts/child-env.ts`).
 
-After the Agent's own verification, route (a) must re-read the transaction receipt independently and cross-check the same transaction/Receipt through the Aevum explorer API (this is a required Issue #13 implementation gap, not yet complete in the current baseline). **The purchase fails closed and does not deliver the resource unless all of these hold:**
+After the Agent's own verification, route (a) re-reads the transaction receipt independently. The explorer cross-check (H5) is deferred until after this first limited purchase, so the explorer row below is recorded for information only, not as a delivery gate. **The purchase fails closed and does not deliver the resource unless all of the other assertions hold:**
 
 | Assertion | Expected |
 |---|---|
 | Receipt status | `success` |
 | Transaction `to` | PolicyVault `0xc94a…47A0` |
 | `Receipt` events from the vault | Exactly 1, emitted by the PolicyVault |
-| Explorer cross-check | Same transaction, block identity, Receipt fields and matching Transfer as RPC; disagreement or indexing lag holds delivery |
+| Explorer cross-check (H5, deferred) | Not a gate for this purchase; recorded afterwards for information |
 | `session` | `0xaFF4…9eCA` (Claude) |
 | `requestId` | The requestId in the provider's audit |
 | `serviceId` | `0x9bba…a3c0` (demo service) |
@@ -177,7 +179,7 @@ Expected post-state after the payment:
 
 ## 5. Approval checklist
 
-**Harness gate:** Issue #13 must be implemented and its fault-injection tests must pass before any live payment. A timeout or missing RPC response is not proof that a payment failed; the original requestId and Receipt must be reconciled before any retry. No live resource is delivered while RPC and explorer evidence disagree or remain unresolved.
+**Harness gate:** H1, H3, H4 and H2 must be implemented and their local tests must pass before this purchase; H5/H6 follow it. A timeout or missing RPC response is not proof that a payment failed; the original requestId and Receipt must be reconciled before any retry. No live resource is delivered while RPC and explorer evidence disagree or remain unresolved.
 
 
 **Owner, please approve explicitly:**

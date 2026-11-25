@@ -11,12 +11,13 @@ import {
   policyVaultAbi,
 } from "@proofmeter/shared";
 import { TelemetryStore } from "@proofmeter/shared/node";
-import { type Address, createPublicClient, http, isAddress, type PublicClient } from "viem";
+import { type Address, createPublicClient, http, isAddress, isAddressEqual, type PublicClient } from "viem";
 import { ProofMeterAgent } from "./agent.js";
 import { AuditStore } from "./audit-store.js";
 import { keystoreSessionSigner } from "./keystore-signer.js";
 import { bindSessionDatabase } from "./session-binding.js";
 import { anvilUnlockedSigner, type SessionSigner } from "./signer.js";
+import { AEVUM_POLICY_VAULT_EXPECTATION, createLiveSigningBoundary } from "./signing-boundary.js";
 
 /** Never usable as a session signer: the Aevum Owner and the mainnet-linked funding faucet. */
 const FORBIDDEN_SIGNERS: Address[] = [
@@ -41,6 +42,9 @@ const FORBIDDEN_SIGNERS: Address[] = [
  *     PROOFMETER_MAX_PAYMENT_RAW        signer-side per-payment ceiling (default 10000)
  *     PROOFMETER_MAX_FEE_WEI            gas x price ceiling per payment (default 2e15)
  *     PROOFMETER_ENABLE_LIVE_SIGNING    must be "44005" to sign on Aevum; unset = refuse (default)
+ *   On Aevum every signature additionally passes the H2 signing boundary (signing-boundary.ts): fresh
+ *   eth_chainId, tx chainId, vault pinned to deployments/aevum-testnet.json, eth_getCode identity and
+ *   PROOFMETER_SESSION_ADDRESS as the only acceptable signer.
  * There is no private-key or password environment variable. Only file paths are configured, and the
  * keystore signer signs nothing but tier-0 PolicyVault.pay on the configured chain and vault.
  */
@@ -106,7 +110,21 @@ async function buildSigner(cfg: NetworkConfig, client: PublicClient, addr: Addre
     functionName: "owner",
   });
   const live = process.env.PROOFMETER_ENABLE_LIVE_SIGNING;
+  // H2: on Aevum every signature passes the live signing boundary. The vault is pinned to the committed
+  // deployment record; a network config naming any other vault is refused here.
+  let liveBoundary: ReturnType<typeof createLiveSigningBoundary> | undefined;
+  if (cfg.chainId === AEVUM_CHAIN_ID) {
+    if (!isAddressEqual(cfg.vault, AEVUM_POLICY_VAULT_EXPECTATION.address))
+      throw new Error("configured vault is not the PolicyVault pinned by deployments/aevum-testnet.json");
+    // dedicated client: no retries, no caching; every request is a fresh RPC call
+    const rpc = createPublicClient({ chain: chainFor(cfg), transport: http(cfg.rpcUrl, { retryCount: 0 }) });
+    liveBoundary = createLiveSigningBoundary({
+      rpc: { request: (a) => rpc.request(a as never) },
+      expectedSigner: addr,
+    });
+  }
   return keystoreSessionSigner({
+    ...(liveBoundary ? { liveBoundary } : {}),
     keystorePath,
     passwordFile,
     expectedAddress: addr,

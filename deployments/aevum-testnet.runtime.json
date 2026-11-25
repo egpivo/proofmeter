@@ -1,0 +1,209 @@
+{
+  "description": "Expected deployed runtime of the Aevum PolicyVault (H2 signing boundary). Recompute with tests/integration/scripts/runtime-expectation.ts --check.",
+  "network": "QDay Aevum Testnet",
+  "chainId": 44005,
+  "contract": "PolicyVault",
+  "address": "0xc94a9A0CEDA9e43FFbc686b5212dB74791D847A0",
+  "compiler": {
+    "foundry": "1.5.0-stable",
+    "solc": "0.8.24",
+    "optimizer": true,
+    "optimizerRuns": 200,
+    "evmVersion": "shanghai",
+    "viaIR": false,
+    "bytecodeHash": "ipfs"
+  },
+  "runtimeLength": 13585,
+  "metadata": {
+    "policy": "compared exactly (not masked): the ipfs metadata hash pins the exact sources and settings",
+    "cborLength": 51,
+    "cborHex": "0xa2646970667358221220ee0a5cdd45dbaad3361356d34c2e431c31d6bb4dfbeb5af5dedf833d8424b8b264736f6c63430008180033"
+  },
+  "maskedRuntimeKeccak": "0x079d8a01975596682d101f3961471142b7b040c68f989644c3787e0e685b2b3e",
+  "fullRuntimeKeccak": "0x0751858f431a110cbac2531ccc28a1c62a1c35b6844f633aee78318129215775",
+  "immutables": [
+    {
+      "name": "PolicyVault.registry",
+      "ranges": [
+        {
+          "start": 743,
+          "length": 32
+        },
+        {
+          "start": 8549,
+          "length": 32
+        }
+      ],
+      "value": "0x00000000000000000000000030a000e602a501af028249f928a43c5ecbe04eb7"
+    },
+    {
+      "name": "PolicyVault.owner",
+      "ranges": [
+        {
+          "start": 1143,
+          "length": 32
+        },
+        {
+          "start": 2688,
+          "length": 32
+        },
+        {
+          "start": 5338,
+          "length": 32
+        }
+      ],
+      "value": "0x0000000000000000000000002c58afb04fd526618f06006c39ee5923b546c716"
+    },
+    {
+      "name": "PolicyVault.token",
+      "ranges": [
+        {
+          "start": 1577,
+          "length": 32
+        },
+        {
+          "start": 1911,
+          "length": 32
+        },
+        {
+          "start": 2082,
+          "length": 32
+        },
+        {
+          "start": 2210,
+          "length": 32
+        },
+        {
+          "start": 2284,
+          "length": 32
+        },
+        {
+          "start": 2412,
+          "length": 32
+        },
+        {
+          "start": 3708,
+          "length": 32
+        },
+        {
+          "start": 3855,
+          "length": 32
+        },
+        {
+          "start": 3975,
+          "length": 32
+        },
+        {
+          "start": 4050,
+          "length": 32
+        },
+        {
+          "start": 4178,
+          "length": 32
+        },
+        {
+          "start": 6164,
+          "length": 32
+        },
+        {
+          "start": 6410,
+          "length": 32
+        },
+        {
+          "start": 6559,
+          "length": 32
+        },
+        {
+          "start": 6679,
+          "length": 32
+        },
+        {
+          "start": 6741,
+          "length": 32
+        },
+        {
+          "start": 6890,
+          "length": 32
+        }
+      ],
+      "value": "0x000000000000000000000000456569838f1d43009a91eba4263147afd7233483"
+    },
+    {
+      "name": "EIP712._name",
+      "ranges": [
+        {
+          "start": 7987,
+          "length": 32
+        }
+      ],
+      "value": "0x50726f6f664d6574657220506f6c6963795661756c7400000000000000000016"
+    },
+    {
+      "name": "EIP712._version",
+      "ranges": [
+        {
+          "start": 8031,
+          "length": 32
+        }
+      ],
+      "value": "0x3100000000000000000000000000000000000000000000000000000000000001"
+    },
+    {
+      "name": "EIP712._cachedThis",
+      "ranges": [
+        {
+          "start": 8144,
+          "length": 32
+        }
+      ],
+      "value": "0x000000000000000000000000c94a9a0ceda9e43ffbc686b5212db74791d847a0"
+    },
+    {
+      "name": "EIP712._cachedChainId",
+      "ranges": [
+        {
+          "start": 8186,
+          "length": 32
+        }
+      ],
+      "value": "0x000000000000000000000000000000000000000000000000000000000000abe5"
+    },
+    {
+      "name": "EIP712._cachedDomainSeparator",
+      "ranges": [
+        {
+          "start": 8228,
+          "length": 32
+        }
+      ],
+      "value": "0xcdbceaa29629717e01315b271adcaba6ea7103dd29865a61d878635c2c7cbfd2"
+    },
+    {
+      "name": "EIP712._hashedName",
+      "ranges": [
+        {
+          "start": 8309,
+          "length": 32
+        }
+      ],
+      "value": "0x3103e3fdb603072f9ea95d04f7ba817226c351b83dc17a599724ba114e157331"
+    },
+    {
+      "name": "EIP712._hashedVersion",
+      "ranges": [
+        {
+          "start": 8349,
+          "length": 32
+        }
+      ],
+      "value": "0xc89efdaa54c0f20c7adf612882df0950f5a951637e0307cdcb4c672f298b8bc6"
+    }
+  ],
+  "procedure": [
+    "code = eth_getCode(address, 'latest') result, as bytes",
+    "require len(code) == runtimeLength",
+    "zero every immutables[*].ranges[*] byte range in a copy of code; require keccak256(copy) == maskedRuntimeKeccak",
+    "for every immutable range require code[start:start+length] == value",
+    "equivalently: require keccak256(code) == fullRuntimeKeccak"
+  ]
+}

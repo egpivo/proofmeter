@@ -50,6 +50,7 @@ import type { AuditStore } from "./audit-store.js";
 import { DEFAULT_FINALITY, type FinalityPolicy, finalHead, isFinalCanonical } from "./finality.js";
 import { type JournalRow, LeaseLostError, PaymentJournal, UnresolvedExistsError } from "./journal.js";
 import type { SessionSigner } from "./signer.js";
+import { SigningBoundaryRefusal } from "./signing-boundary.js";
 
 export interface AgentOptions {
   cfg: NetworkConfig;
@@ -713,6 +714,11 @@ export class ProofMeterAgent {
         ...fees,
       } as never);
     } catch (e) {
+      // H2: a boundary refusal keeps its machine-readable code (e.g. signing_boundary:rpc_chain_mismatch)
+      let c: unknown = e;
+      while (c instanceof Error && !(c instanceof SigningBoundaryRefusal)) c = c.cause;
+      if (c instanceof SigningBoundaryRefusal)
+        return refuse(`signing_boundary:${c.code}`, "signing", redact(safeMessage(c)));
       return refuse("signing_not_allowed", "signing", redact(safeMessage(e)));
     }
     const txHash = keccak256(raw);

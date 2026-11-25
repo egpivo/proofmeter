@@ -47,10 +47,11 @@ export interface Anvil {
   stop(): Promise<void>;
 }
 
-/** Starts a throwaway local anvil (chain id 31337). */
-export async function startAnvil(): Promise<Anvil> {
+/** Starts a throwaway local anvil (chain id 31337 unless `chainId` is given, e.g. 44005 for H2 tests). */
+export async function startAnvil(o: { chainId?: number } = {}): Promise<Anvil> {
   const port = await freePort();
-  const proc: ChildProcess = spawn("anvil", ["--port", String(port), "--silent", "--chain-id", "31337"], {
+  const chainId = String(o.chainId ?? 31337);
+  const proc: ChildProcess = spawn("anvil", ["--port", String(port), "--silent", "--chain-id", chainId], {
     stdio: "ignore",
   });
   const rpcUrl = `http://127.0.0.1:${port}`;

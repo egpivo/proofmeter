@@ -39,6 +39,8 @@ export const WARNING_CONSEQUENCE = {
   component_unversioned:
     "informational: no package version, so changes to this component cannot be versioned",
   migration_open: "the migration is not complete; it remains open (never treated as done)",
+  safe_handling_unverifiable:
+    "safeHandling on an interface whose fields are not enumerated cannot be checked; it is UNKNOWN, never PASS",
   evidence_unchecked: "no declaration has been checked against source; every evaluation is UNKNOWN",
 } as const;
 export type WarningCode = keyof typeof WARNING_CONSEQUENCE;
@@ -241,19 +243,26 @@ export function validateManifest(input: unknown, opts: ValidateOptions = {}): Ma
           // safeHandling evidence is always checked, and only an enum-constrained field can carry it
           if (cf.safeHandling) cite(`${fa}.safeHandling`, cf.safeHandling.evidence);
           const fc = fieldOf(u.interface, f);
-          if (cf.safeHandling && !fc?.constraints?.enum)
+          if (!i.fields) {
+            // cannot be established either way: UNKNOWN, not invalid input
+            if (cf.safeHandling)
+              warn(
+                fa,
+                "safe_handling_unverifiable",
+                `safeHandling on ${f}: ${u.interface} fields are not enumerated, so it cannot be checked`,
+              );
+            continue; // fields_not_enumerated is warned on the interface
+          }
+          if (!fc) {
+            err(fa, "unknown_field", `uses undeclared field ${f}`); // also covers a safeHandling on it
+            continue;
+          }
+          if (cf.safeHandling && !fc.constraints?.enum)
             err(
               fa,
               "safe_handling_not_enum",
-              i.fields
-                ? `safeHandling on ${f}, which has no enum constraint on ${u.interface}`
-                : `safeHandling on ${f}: ${u.interface} fields are not enumerated, so it cannot apply`,
+              `safeHandling on ${f}, which has no enum constraint on ${u.interface}`,
             );
-          if (!i.fields) continue; // warned on the interface
-          if (!fc) {
-            err(fa, "unknown_field", `uses undeclared field ${f}`);
-            continue;
-          }
           if (u.via !== undefined && !bounds.get(u.via)?.preserves.includes(f))
             err(fa, "field_not_available", `field ${f} is not preserved at ${u.via}`);
           if (cf.safeHandling) {

@@ -121,7 +121,11 @@ export interface EffectRow {
   compensationScope?: ManifestEffect["compensationScope"];
   compensatedBy?: string;
   limits?: string[];
-  /** Reached prerequisites and the component's verdict on each. */
+  /**
+   * Reached prerequisites and the component's verdict on each. An entry whose roles include "removed" is
+   * a prerequisite the base declared and the candidate dropped: never PASS (UNKNOWN, or the verdict of
+   * this change on the component's edges for it).
+   */
   prerequisites: Array<{ interface: string; verdict: Verdict; roles: string[] }>;
   decision: Decision;
   rule: Rule;
@@ -239,6 +243,7 @@ const FAIL_CODES = new Set([
   "enum_rejected",
   "constraint_widened",
   "unknown_field_rejected",
+  "no_emitter",
 ]);
 
 /** Boundaries on an interface, in order from the first after emission. */
@@ -364,10 +369,23 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
       cv.manifest?.interfaces.some((i) => i.id === m[1] && i.fields !== undefined) === true
     );
   };
+  /**
+   * An interface left without an emitter because the candidate removed the last one is a compatibility
+   * change (its consumers FAIL with no_emitter, evaluated below), not malformed input. An interface that
+   * had no emitter in the base either is.
+   */
+  const isLastEmitterRemoval = (e: ManifestIssue) => {
+    const m = /^interfaces\[([^\]]+)\]$/.exec(e.at);
+    return (
+      e.code === "no_emitter" &&
+      m !== null &&
+      bv.manifest?.components.some((c) => c.emits.some((x) => x.interface === m[1])) === true
+    );
+  };
   const inputErrors = [
     ...bv.errors.map((e) => ({ ...e, at: `base:${e.at}` })),
     ...cv.errors
-      .filter((e) => !COMPAT_ERROR_CODES.has(e.code) && !isFieldRemoval(e))
+      .filter((e) => !COMPAT_ERROR_CODES.has(e.code) && !isFieldRemoval(e) && !isLastEmitterRemoval(e))
       .map((e) => ({ ...e, at: `candidate:${e.at}` })),
   ];
   const resolve = (sha: string) => (opts.resolveCommit ? opts.resolveCommit(sha) : sha);
@@ -820,6 +838,12 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
             : "change_not_attributable",
           at: `interfaces[${u.interface}]`,
           message: `changed through: ${[...(a?.causes ?? [])].join("; ")}; affected fields cannot be named`,
+        });
+      if (!C.components.some((c) => c.emits.some((x) => x.interface === u.interface)))
+        reasons.push({
+          code: "no_emitter",
+          at: `interfaces[${u.interface}]`,
+          message: `the candidate removed every emitter of ${u.interface}; ${comp.id} still consumes it`,
         });
       // validator findings on this edge (e.g. a used field its via boundary does not preserve) are FAILs
       for (const e of compatErrors)

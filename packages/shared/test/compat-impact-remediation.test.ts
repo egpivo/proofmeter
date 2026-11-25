@@ -3,7 +3,12 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { analyzeImpact, type ImpactReport, type ManifestInput } from "../src/compat/index.js";
+import {
+  analyzeImpact,
+  type ImpactReport,
+  type ManifestInput,
+  validateManifest,
+} from "../src/compat/index.js";
 
 /**
  * M2 Final Remediation (after 7f0b494):
@@ -249,5 +254,93 @@ describe("Source provenance: the report says which tree the evidence was checked
     const r = analyzeImpact(real(), real(), { digest });
     expect(r.provenance.evidenceTree).toBeNull();
     expect(r.provenance.evidenceChecked).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------- OCR follow-up (A–F)
+describe("OCR follow-up after 995232c", () => {
+  const VE = "proofmeter.vault-events";
+  const handling = (file = "no/such/file.ts") => ({
+    values: ["x"],
+    evidence: [
+      { file, symbol: "nope", role: "implementation" },
+      { file, symbol: "nope", role: "test" },
+    ],
+  });
+  const onUnenumerated = (m: M, file?: string) => {
+    consumes(m, "provider-api", VE).fieldsUsed = {
+      x: {
+        semantic: "s",
+        meaning: 1,
+        unit: "u",
+        accepts: { enum: ["x"] },
+        safeHandling: handling(file),
+        evidence: [
+          { file: "packages/shared/src/verify.ts", symbol: "verifyPayment", role: "implementation" },
+        ],
+      },
+    };
+    return m;
+  };
+
+  it("A: safeHandling on an unenumerated interface is a warning (UNKNOWN), not invalid input", () => {
+    const m = onUnenumerated(real(), "packages/shared/src/verify.ts");
+    (m as M).components
+      .find((c: M) => c.id === "provider-api")
+      .consumes.find((u: M) => u.interface === VE)
+      .fieldsUsed.x.safeHandling.evidence.forEach((e: M) => {
+        e.symbol = "verifyPayment";
+      });
+    const v = validateManifest(m, { readSource });
+    expect(codes(v.errors)).not.toContain("safe_handling_not_enum");
+    expect(codes(v.warnings)).toContain("safe_handling_unverifiable");
+    const r = analyze(real(), m);
+    expect(r.ok).toBe(true);
+    expect(party(r, "provider-api", "consumes", VE)?.verdict).not.toBe("PASS");
+  });
+
+  it("A: its evidence is still checked against source", () => {
+    expect(codes(validateManifest(onUnenumerated(real()), { readSource }).errors)).toContain(
+      "evidence_file_missing",
+    );
+  });
+
+  it("D: safeHandling on an undeclared field reports unknown_field only", () => {
+    const m = real();
+    const u = consumes(m, "ops-indexer", TEL);
+    u.fieldsUsed.neverDeclared = { ...structuredClone(u.fieldsUsed.outcome), safeHandling: handling() };
+    const errs = codes(validateManifest(m).errors);
+    expect(errs).toContain("unknown_field");
+    expect(errs).not.toContain("safe_handling_not_enum");
+  });
+
+  it("B: removing the last emitter of an interface is evaluated, not invalid input", () => {
+    const m = real();
+    const p = comp(m, "provider-api");
+    p.emits = p.emits.filter((e: M) => e.interface !== "proofmeter.market-data");
+    const r = analyze(real(), m);
+    expect(r.ok).toBe(true);
+    expect(r.changes).toContain("provider-api emits proofmeter.market-data: removed");
+    const c = party(r, "mcp-agent", "consumes", "proofmeter.market-data");
+    expect(c?.verdict).toBe("FAIL");
+    expect(codes(c?.reasons)).toContain("no_emitter");
+    expect(eff(r, "mcp-agent/tool-response")).toMatchObject({ decision: "block", rule: 1 });
+    expect(r.release.decision).toBe("block");
+  });
+
+  it("B: an interface with no emitter in the base too stays invalid input", () => {
+    const m = real();
+    const p = comp(m, "provider-api");
+    p.emits = p.emits.filter((e: M) => e.interface !== "proofmeter.market-data");
+    const r = analyze(m, m);
+    expect(r.ok).toBe(false);
+    expect(codes(r.inputErrors)).toContain("no_emitter");
+  });
+
+  it("E: a dropped prerequisite is marked removed in the effect's prerequisites", () => {
+    const r = analyze(real(), dropPrereq(real(), "dashboard", "revoke-session", OPS));
+    expect(
+      eff(r, "dashboard/revoke-session")?.prerequisites.find((p) => p.interface === OPS)?.roles,
+    ).toContain("removed");
   });
 });

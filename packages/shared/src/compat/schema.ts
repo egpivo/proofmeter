@@ -20,6 +20,12 @@ import { z } from "zod";
  * `safeHandling` added (optional). A document using these is read only by a validator of this revision or
  * later; the validator travels with the manifest in the same commit. A change that removes a key,
  * tightens a constraint or changes a meaning requires `proofmeter.manifest/v2`.
+ *
+ * One known exception, accepted before v1 is released: the M2 validator rejects `safeHandling` on a declared
+ * field without an enum constraint (`safe_handling_not_enum`). An earlier M2 revision ignored such a
+ * declaration; it never had a meaning (safe handling of new enum values needs an enum), so no document
+ * changes meaning, but a document carrying it is now invalid input. On an interface whose fields are not
+ * enumerated it is only a warning (`safe_handling_unverifiable`). No tightening after release.
  */
 export const MANIFEST_FORMAT = "proofmeter.manifest/v1" as const;
 

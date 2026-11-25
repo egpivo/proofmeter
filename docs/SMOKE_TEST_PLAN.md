@@ -1,6 +1,6 @@
 # On-chain Smoke Test Plan — QDay Aevum Testnet
 
-Status: **EXECUTED — PASSED** on 2026-11-23 (blocks 3,902,754–3,902,937, 08:14:37–08:17:42 UTC). The Owner signed every transaction from their own terminal with keystores (`--account`, `--legacy`). The agent ran only read-only checks. See §8 for the execution record. The plan text below is unchanged.
+Status: **EXECUTED — PASSED** on 2026-11-23 (blocks 3,902,754–3,902,937, 08:14:37–08:17:42 UTC). The Owner signed every transaction from their own terminal with keystores (`--account`, `--legacy`). The agent ran only read-only checks. See §8 for the execution record. The plan text below is unchanged. Scope: this is a contract-level test driven by `cast`; it is not an application-level end-to-end test (agent → provider API → on-chain payment), which has not been run.
 
 Signatures, errors and events below are taken from `contracts/src/interfaces/IPolicyVault.sol`, `IServiceRegistry.sol` and `PolicyVault.sol` at commit `a2f6e44` (contracts unchanged since `65f0b79`). Hashes and selectors were computed with `cast keccak`, `cast sig` and `cast sig-event`.
 

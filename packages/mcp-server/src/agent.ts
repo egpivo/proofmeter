@@ -542,6 +542,21 @@ export class ProofMeterAgent {
 
     // 3. validate the requirement against our own configuration (never trust the provider)
     this.validateRequirement(req, (reason, stage, detail) => this.refuse(ctx, reason, stage, detail));
+    // Bind the quote to the requested resource before anything is signed. Canonical form: the quoted
+    // `resource` resolved against the Provider origin must keep that origin and have exactly the
+    // requested pathname+search. The caller's resource is never rewritten to match the quote.
+    let quoted: URL | undefined;
+    try {
+      quoted = new URL(req.resource, target.origin);
+    } catch {
+      quoted = undefined;
+    }
+    if (
+      !quoted ||
+      quoted.origin !== target.origin ||
+      `${quoted.pathname}${quoted.search}` !== `${target.pathname}${target.search}`
+    )
+      this.refuse(ctx, "resource_mismatch", "preflight");
     this.journal.transition(req.requestId, ["quoted"], "validated", {}, this.owner);
     return this.executePayment(req.requestId, maxAmountRaw, ctx);
   }

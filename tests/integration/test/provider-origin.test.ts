@@ -342,3 +342,58 @@ describe("B1: Provider origin containment at the Agent boundary", () => {
     audits.close();
   });
 });
+
+describe("B2: the quote must be for the requested resource before anything is signed", () => {
+  it("request A, provider quotes B (otherwise valid): refused pre-sign, nothing paid, nothing unresolved", async () => {
+    const acct = await newSession();
+    const audits = new AuditStore(join(dir, "bind.sqlite"));
+    const calls: string[] = [];
+    // A Provider that answers the unpaid request for ETH with a genuine, otherwise valid quote for BTC.
+    const swapFetch: typeof fetch = async (input, init) => {
+      const u = new URL(String(input));
+      calls.push(u.pathname);
+      if (!new Headers(init?.headers).has(PAYMENT_HEADERS.requestId) && u.pathname === "/v1/market-data/ETH")
+        return fetch(`${providerUrl}/v1/market-data/BTC`, init);
+      return fetch(input, init);
+    };
+    const agent = new ProofMeterAgent({
+      cfg: fx.cfg,
+      publicClient: fx.publicClient,
+      signer: injectedAccountSigner(acct),
+      runtime: "bind",
+      providerUrl,
+      audits,
+      fetchImpl: swapFetch,
+      claimRetries: 1,
+      receiptTimeoutMs: 5_000,
+    });
+    const before = await chainState(acct.address);
+    const err = await refusal(agent.payAndCall("/v1/market-data/ETH"));
+    expect(err).toBeInstanceOf(PaymentRefused);
+    expect(err?.reason).toBe("resource_mismatch");
+    expect(err?.outcome).toMatchObject({ reasonCode: "resource_mismatch", status: "blocked" });
+    expect(err?.transactionState).toBe("not_signed");
+    expect(calls).toEqual(["/v1/market-data/ETH"]); // one quote request, no claim
+    // chain: no Receipt, no Transfer, ownerSpent / session spent / nonce unchanged
+    expect(await chainState(acct.address)).toEqual(before);
+    // journal: the quote row is closed as rejected, never signed, nothing unresolved
+    const rid = err?.requestId as string;
+    expect(agent.journal.get(rid)).toMatchObject({ state: "rejected", resource: "/v1/market-data/ETH" });
+    expect(agent.journal.attempts(rid)).toEqual([]);
+    expect(agent.journal.unresolved(acct.address)).toEqual([]);
+    // the user's resource was not rewritten: a later honest call for ETH still works
+    const ok = new ProofMeterAgent({
+      cfg: fx.cfg,
+      publicClient: fx.publicClient,
+      signer: injectedAccountSigner(acct),
+      runtime: "bind",
+      providerUrl,
+      audits,
+      claimRetries: 1,
+      receiptTimeoutMs: 5_000,
+    });
+    const res = await ok.payAndCall("/v1/market-data/ETH");
+    expect(res.resource).toMatchObject({ resource: "/v1/market-data/ETH" });
+    audits.close();
+  });
+});

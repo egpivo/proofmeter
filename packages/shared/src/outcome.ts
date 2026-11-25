@@ -75,6 +75,7 @@ export const PERMANENT_REASONS = new Set<string>([
   "malformed_payment_requirement",
   "expected_http_402",
   "invalid_resource",
+  "resource_mismatch",
   "amount_above_caller_limit",
   "signing_not_allowed",
   "simulation_failed",

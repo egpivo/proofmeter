@@ -13,6 +13,14 @@ import { z } from "zod";
  * Roles (design names in parentheses): emits (provides), consumes (requires), derives (transforms).
  */
 
+/**
+ * Format compatibility contract for v1. Revisions of v1 may only add optional keys or relax a constraint,
+ * so every document valid under an earlier v1 revision stays valid, with the same meaning, under a later
+ * one. M2 revisions so far: `historical` optional (omitted = undecided, migration open); `backfill` and
+ * `safeHandling` added (optional). A document using these is read only by a validator of this revision or
+ * later; the validator travels with the manifest in the same commit. A change that removes a key,
+ * tightens a constraint or changes a meaning requires `proofmeter.manifest/v2`.
+ */
 export const MANIFEST_FORMAT = "proofmeter.manifest/v1" as const;
 
 const id = z.string().regex(/^[a-z0-9][a-z0-9._-]*$/, "lowercase id: [a-z0-9._-]");

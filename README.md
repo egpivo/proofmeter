@@ -48,7 +48,10 @@ See [CONTRACT_INTERFACES](docs/CONTRACT_INTERFACES.md), [STORAGE_LAYOUT](docs/ST
 - ✅ Contracts implemented; Phase 1.1 hardening (exact-delta deposit/withdraw, attestation TTL + epoch, deploy preflight, differential decay test, Slither 0.11.3 and Aderyn 0.6.8 (Linux; tool is retired upstream) reviews: 0 high findings — [SECURITY_REVIEW](docs/SECURITY_REVIEW.md))
 - ✅ 95 tests passing locally (both profiles; invariant stability stress-tested over 50 seeds, see docs/TEST_MATRIX.md); GitHub Actions has not run yet (account billing)
 - ✅ Aevum RPC / tUSD8 / EVM-level checks — [AEVUM_VERIFICATION](docs/AEVUM_VERIFICATION.md)
-- ⏳ Not deployed; not externally audited
+- ✅ Deployed to QDay Aevum Testnet (chain 44005) on 2026-11-23: ServiceRegistry `0x30a000e602a501AF028249F928a43C5ecBE04EB7`, PolicyVault `0xc94a9A0CEDA9e43FFbc686b5212dB74791D847A0` — [DEPLOYMENT](docs/DEPLOYMENT.md), [`deployments/aevum-testnet.json`](deployments/aevum-testnet.json)
+- ✅ Contract-level on-chain smoke test executed and passed on 2026-11-23 (cast transactions signed by the Owner: register, deposit, caps, sessions, 3 payments, revocation; 2 revert checks via `eth_call`) — [SMOKE_TEST_PLAN §8](docs/SMOKE_TEST_PLAN.md)
+- ⏳ No application-level end-to-end payment test (agent → provider API → on-chain pay) has been run
+- ⏳ Explorer source verification not done; not externally audited
 - ⏳ TypeScript components not started (by design)
 
 ## Known limitations

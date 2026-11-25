@@ -1,3 +1,4 @@
+export * from "./impact.js";
 export * from "./schema.js";
 export {
   type ManifestIssue,

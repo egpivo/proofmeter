@@ -25,7 +25,8 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.test.json",
     "test": "vitest run",
-    "compat:validate": "node scripts/validate-manifest.mjs"
+    "compat:validate": "node scripts/validate-manifest.mjs",
+    "compat:impact": "node scripts/impact.mjs"
   },
   "dependencies": {
     "viem": "2.57.17",

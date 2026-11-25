@@ -95,7 +95,7 @@ export function createMcpServer(agent: ProofMeterAgent): McpServer {
       inputSchema: {
         resource: z
           .string()
-          .regex(/^\/[A-Za-z0-9/_-]{1,200}$/)
+          .regex(/^\/(?!\/)[A-Za-z0-9/_-]{1,200}$/)
           .describe("Provider path, e.g. /v1/market-data/ETH"),
         maxAmountRaw: z
           .string()

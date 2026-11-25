@@ -25,7 +25,7 @@ Immutables (bytecode, no slot): `owner` (address), `token` (IERC20), `registry` 
 | 12 | 0 | `_allowed` | mapping(address ⇒ mapping(uint64 ⇒ mapping(bytes32 ⇒ bool))) | allowlist keyed by (key, generation, serviceId) |
 | 13 | 0 | `_usedRequestIds` | mapping(bytes32 ⇒ bool) | vault-lifetime replay protection |
 
-Phase 1.1 change: `attestorEpoch` was inserted at slot 9 (slot 8 has only 5 free bytes), so the mappings each moved down one slot (9–12 → 10–13). That is harmless: the contracts are not upgradeable and nothing has been deployed.
+Phase 1.1 change: `attestorEpoch` was inserted at slot 9 (slot 8 has only 5 free bytes), so the mappings each moved down one slot (9–12 → 10–13). That is harmless: the contracts are not upgradeable and nothing had been deployed at the time of that change (first deployment: 2026-11-23, after Phase 1.1).
 
 `Session` struct (4 slots): `perTxCap` uint256 · `sessionCap` uint256 · `spent` uint256 · {`expiry` uint48, `generation` uint64, `revoked` bool} packed.
 

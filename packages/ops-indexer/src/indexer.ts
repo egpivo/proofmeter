@@ -90,6 +90,14 @@ export class EventIndexer {
         PRIMARY KEY (tx_hash, log_index));
       CREATE TABLE IF NOT EXISTS checkpoint (id TEXT PRIMARY KEY, chain_id INTEGER NOT NULL, vault TEXT NOT NULL,
         last_block INTEGER NOT NULL);`);
+    // B4: canonicality columns, added in place to existing databases (both nullable).
+    const cols = (this.db.prepare("PRAGMA table_info(checkpoint)").all() as Array<{ name: string }>).map(
+      (c) => c.name,
+    );
+    if (!cols.includes("last_block_hash"))
+      this.db.exec("ALTER TABLE checkpoint ADD COLUMN last_block_hash TEXT");
+    if (!cols.includes("invalid_reason"))
+      this.db.exec("ALTER TABLE checkpoint ADD COLUMN invalid_reason TEXT");
     this.vaultEvents = VAULT_EVENTS.map((n) => getAbiItem({ abi: policyVaultAbi, name: n }) as AbiEvent);
     this.registryEvents = REGISTRY_EVENTS.map(
       (n) => getAbiItem({ abi: serviceRegistryAbi, name: n }) as AbiEvent,
@@ -106,11 +114,47 @@ export class EventIndexer {
     return BigInt(r.last_block);
   }
 
+  /**
+   * Canonicality of the index. `stale` means the checkpoint block is no longer on the canonical chain
+   * (a reorganisation): the index stops advancing and keeps every row as it was. Nothing is discarded
+   * or rebuilt automatically; the operator rebuilds by stopping the indexer, moving the INDEXER_DB
+   * file aside and restarting (it re-indexes from the deployment block).
+   */
+  status(): { status: "ok" | "stale"; reason: string | null; checkpointBlock: bigint | null } {
+    const r = this.db.prepare("SELECT last_block, invalid_reason FROM checkpoint WHERE id='main'").get() as
+      | { last_block: number; invalid_reason: string | null }
+      | undefined;
+    return {
+      status: r?.invalid_reason ? "stale" : "ok",
+      reason: r?.invalid_reason ?? null,
+      checkpointBlock: r ? BigInt(r.last_block) : null,
+    };
+  }
+
   /** Indexes from the checkpoint (or deployment block) to head - confirmations. Returns blocks covered. */
   async sync(): Promise<{ from: bigint; to: bigint; events: number } | undefined> {
+    const st = this.status();
+    if (st.status === "stale")
+      throw new Error(`indexer is stale (${st.reason}); rebuild it from a fresh INDEXER_DB`);
     const head = await withRetry(() => this.client.getBlockNumber({ cacheTime: 0 }), this.opts.retries ?? 3);
     const to = head - (this.opts.confirmations ?? 0n);
     const cp = this.checkpoint();
+    if (cp !== undefined) {
+      const stored = (
+        this.db.prepare("SELECT last_block_hash FROM checkpoint WHERE id='main'").get() as {
+          last_block_hash: string | null;
+        }
+      ).last_block_hash;
+      // databases written before the hash column existed cannot be checked until their next chunk
+      if (stored) {
+        const now = await withRetry(() => this.client.getBlock({ blockNumber: cp }), this.opts.retries ?? 3);
+        if (now.hash?.toLowerCase() !== stored.toLowerCase()) {
+          const reason = `reorg_detected_at_block_${cp}`;
+          this.db.prepare("UPDATE checkpoint SET invalid_reason = ? WHERE id='main'").run(reason);
+          throw new Error(`indexer checkpoint block ${cp} is not canonical (${reason}); index marked stale`);
+        }
+      }
+    }
     const from = cp === undefined ? this.cfg.deploymentBlock : cp + 1n;
     if (from > to) return undefined;
     let count = 0;
@@ -137,12 +181,13 @@ export class EventIndexer {
           this.opts.retries ?? 3,
         ),
       ]);
-      count += await this.store(vLogs as Log[], rLogs as Log[], b);
+      const end = await withRetry(() => this.client.getBlock({ blockNumber: b }), this.opts.retries ?? 3);
+      count += await this.store(vLogs as Log[], rLogs as Log[], b, end.hash as Hex);
     }
     return { from, to, events: count };
   }
 
-  private async store(vLogs: Log[], rLogs: Log[], chunkEnd: bigint): Promise<number> {
+  private async store(vLogs: Log[], rLogs: Log[], chunkEnd: bigint, chunkEndHash: Hex): Promise<number> {
     const timestamps = new Map<bigint, number>();
     const ts = async (bn: bigint) => {
       let t = timestamps.get(bn);
@@ -243,10 +288,11 @@ export class EventIndexer {
         );
       this.db
         .prepare(
-          `INSERT INTO checkpoint (id, chain_id, vault, last_block) VALUES ('main', ?, ?, ?)
-           ON CONFLICT(id) DO UPDATE SET last_block = excluded.last_block`,
+          `INSERT INTO checkpoint (id, chain_id, vault, last_block, last_block_hash) VALUES ('main', ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET last_block = excluded.last_block,
+             last_block_hash = excluded.last_block_hash`,
         )
-        .run(this.cfg.chainId, this.cfg.vault, Number(chunkEnd));
+        .run(this.cfg.chainId, this.cfg.vault, Number(chunkEnd), chunkEndHash.toLowerCase());
       this.db.exec("COMMIT");
     } catch (e) {
       this.db.exec("ROLLBACK");

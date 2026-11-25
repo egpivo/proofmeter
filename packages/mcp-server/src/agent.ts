@@ -114,6 +114,30 @@ type Rcpt = Awaited<ReturnType<PublicClient["getTransactionReceipt"]>>;
 const redact = (msg: string) => msg.replace(/0x[0-9a-fA-F]{200,}/g, "0x[redacted]");
 
 /**
+ * Resolves a Provider resource path strictly inside the configured Provider origin, or returns
+ * undefined. Accepted: one leading "/" followed by printable ASCII without "/" as the second
+ * character, backslashes, "%" or "@" (so no protocol-relative `//host`, no `/\\host` that WHATWG URL
+ * reads as `//host`, no encoded separators). The resolved URL must keep the Provider's origin and its
+ * pathname+search must equal the input exactly (no dot-segment or other normalisation), so the path the
+ * caller asked for is byte-for-byte the path requested and journaled.
+ */
+export function resolveProviderResource(providerUrl: string, resourcePath: unknown): URL | undefined {
+  if (typeof resourcePath !== "string" || !/^\/(?!\/)[\x21-\x7e]{0,1024}$/.test(resourcePath))
+    return undefined;
+  if (/[\\%@]/.test(resourcePath)) return undefined;
+  let base: URL;
+  let url: URL;
+  try {
+    base = new URL(providerUrl);
+    url = new URL(resourcePath, base);
+  } catch {
+    return undefined;
+  }
+  if (url.origin !== base.origin || `${url.pathname}${url.search}` !== resourcePath) return undefined;
+  return url;
+}
+
+/**
  * Fail-closed refusal or unresolved payment with a stable machine-readable reason. `outcome` is the
  * shared envelope; for any state after signing it says `doNotSubmitAnotherPayment: true`.
  */
@@ -476,11 +500,13 @@ export class ProofMeterAgent {
   ): Promise<PayResult> {
     const { cfg, signer } = this.o;
     const f = this.o.fetchImpl ?? fetch;
-    if (!resourcePath.startsWith("/")) throw new PaymentRefused("invalid_resource", "preflight");
-    const url = new URL(resourcePath, this.o.providerUrl).toString();
+    const target = resolveProviderResource(this.o.providerUrl, resourcePath);
+    if (!target) throw new PaymentRefused("invalid_resource", "preflight");
+    const url = target.toString();
 
-    // 1-2. request the resource and expect HTTP 402
-    const first = await f(url);
+    // 1-2. request the resource and expect HTTP 402. Redirects are never followed: a 3xx is not a 402
+    // and is refused, so a Provider (or anything in front of it) cannot move us to another origin.
+    const first = await f(url, { redirect: "manual" });
     if (first.status !== 402)
       throw new PaymentRefused("expected_http_402", "preflight", `got ${first.status}`);
     const parsed = PaymentRequiredBodySchema.safeParse(await first.json());
@@ -516,6 +542,21 @@ export class ProofMeterAgent {
 
     // 3. validate the requirement against our own configuration (never trust the provider)
     this.validateRequirement(req, (reason, stage, detail) => this.refuse(ctx, reason, stage, detail));
+    // Bind the quote to the requested resource before anything is signed. Canonical form: the quoted
+    // `resource` resolved against the Provider origin must keep that origin and have exactly the
+    // requested pathname+search. The caller's resource is never rewritten to match the quote.
+    let quoted: URL | undefined;
+    try {
+      quoted = new URL(req.resource, target.origin);
+    } catch {
+      quoted = undefined;
+    }
+    if (
+      !quoted ||
+      quoted.origin !== target.origin ||
+      `${quoted.pathname}${quoted.search}` !== `${target.pathname}${target.search}`
+    )
+      this.refuse(ctx, "resource_mismatch", "preflight");
     this.journal.transition(req.requestId, ["quoted"], "validated", {}, this.owner);
     return this.executePayment(req.requestId, maxAmountRaw, ctx);
   }
@@ -1096,12 +1137,20 @@ export class ProofMeterAgent {
     const f = this.o.fetchImpl ?? fetch;
     const txHash = row.txHash as Hex;
     const base = { serviceId: row.serviceId, requestId: row.requestId, amountRaw: row.amountRaw };
-    const url = new URL(row.resource, row.providerUrl).toString();
+    const target = resolveProviderResource(row.providerUrl, row.resource);
+    if (!target) {
+      // never claim outside the journaled Provider origin; hold the paid row for the operator
+      this.journal.setReason(row.requestId, "rpc_verified", "invalid_resource");
+      this.record({ stage: "provider", outcome: "pending", reason: "invalid_resource", txHash, ...base });
+      return undefined;
+    }
+    const url = target.toString();
     let body: { data: unknown; audit: unknown } | undefined;
     for (let i = 0; i <= (this.o.claimRetries ?? 5); i++) {
       let r: Response;
       try {
         r = await f(url, {
+          redirect: "manual", // a 3xx is a non-200 claim answer (held below), never followed
           headers: { [PAYMENT_HEADERS.requestId]: row.requestId, [PAYMENT_HEADERS.txHash]: txHash },
         });
       } catch (e) {

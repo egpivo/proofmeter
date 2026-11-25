@@ -1,5 +1,14 @@
 import { execFile } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -210,6 +219,52 @@ describe("keystore loading", () => {
     expect(() => keystoreSessionSigner({ ...ks, ...base, forbiddenDirs: [join(dir, "perm")] })).toThrow(
       "must not be inside",
     );
+  });
+
+  it("forbidden-directory containment follows symlinks (file, parent directory, forbidden dir itself)", () => {
+    const ks = fresh("forbidden-real"); // keystore + password file really live here
+    const forbidden = join(dir, "forbidden-real");
+    const base = { expectedAddress: ks.address, policy: policy(), forbiddenAddresses: [] };
+    const outside = join(dir, "outside");
+    mkdirSync(outside);
+    // 1. a symlinked file outside the forbidden dir pointing into it
+    symlinkSync(ks.keystorePath, join(outside, "ks.json"));
+    symlinkSync(ks.passwordFile, join(outside, "pw.txt"));
+    expect(() =>
+      keystoreSessionSigner({
+        ...ks,
+        ...base,
+        keystorePath: join(outside, "ks.json"),
+        forbiddenDirs: [forbidden],
+      }),
+    ).toThrow("must not be inside");
+    expect(() =>
+      keystoreSessionSigner({
+        ...ks,
+        ...base,
+        passwordFile: join(outside, "pw.txt"),
+        forbiddenDirs: [forbidden],
+      }),
+    ).toThrow("must not be inside");
+    // 2. a symlinked parent directory pointing into the forbidden dir
+    symlinkSync(forbidden, join(dir, "parent-link"));
+    const viaParent = join(dir, "parent-link", ks.keystorePath.slice(forbidden.length + 1));
+    expect(() =>
+      keystoreSessionSigner({ ...ks, ...base, keystorePath: viaParent, forbiddenDirs: [forbidden] }),
+    ).toThrow("must not be inside");
+    // 3. the forbidden dir itself named through a symlink
+    expect(() =>
+      keystoreSessionSigner({ ...ks, ...base, forbiddenDirs: [join(dir, "parent-link")] }),
+    ).toThrow("must not be inside");
+    // legitimate: same files, through symlinks, with an unrelated forbidden dir
+    const s = keystoreSessionSigner({
+      ...ks,
+      ...base,
+      keystorePath: join(outside, "ks.json"),
+      passwordFile: viaParent.replace(/[^/]+$/, ks.passwordFile.split("/").pop() as string),
+      forbiddenDirs: [outside.replace(/outside$/, "unrelated")],
+    });
+    expect(s.address).toBe(ks.address);
   });
 
   it("refuses the Owner (forbidden address) and a key that is not the configured session address", () => {

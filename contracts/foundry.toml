@@ -1,0 +1,37 @@
+[profile.default]
+src = "src"
+out = "out"
+libs = ["lib"]
+test = "test"
+script = "script"
+solc_version = "0.8.24"
+# Aevum verified 2026-11-22: PUSH0 ok (Shanghai); TSTORE/MCOPY rejected (no Cancun). See docs/AEVUM_VERIFICATION.md.
+evm_version = "shanghai"
+optimizer = true
+optimizer_runs = 200
+remappings = [
+  "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
+  "@prb/math/=lib/prb-math/",
+  "forge-std/=lib/forge-std/src/",
+]
+
+[profile.default.fuzz]
+runs = 1000
+
+[profile.default.invariant]
+runs = 256
+depth = 64
+fail_on_revert = true
+
+[profile.ci.fuzz]
+runs = 5000
+
+[profile.ci.invariant]
+runs = 512
+depth = 128
+
+[fmt]
+line_length = 120
+
+[rpc_endpoints]
+aevum = "${AEVUM_RPC_URL}"

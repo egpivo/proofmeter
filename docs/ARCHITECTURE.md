@@ -1,0 +1,59 @@
+# Architecture
+
+ProofMeter lets several AI runtimes (e.g. Claude and Codex) spend from **one Owner-controlled tUSD8 budget**, each through its own EOA session key, with every limit enforced on-chain and every successful payment producing a verifiable `Receipt` event.
+
+```text
+             Owner (EOA)                       Provider (EOA)
+                 │ deploy / fund / policy          │ register / update / deactivate
+                 ▼                                  ▼
+ ┌──────────────────────────────────┐     ┌──────────────────────┐
+ │ PolicyVault (one per Owner)       │────▶│ ServiceRegistry      │
+ │  Policy layer   caps, sessions    │ view│  price, payee,       │
+ │  Recency layer  shared accumulator│     │  version, active     │
+ │  Payment layer  pay() + Receipt   │     └──────────────────────┘
+ └──────────────────────────────────┘
+     ▲ pay()            ▲ pay()         │ SafeERC20 transfer
+  claude key         codex key          ▼
+  (session gen n)    (session gen m)   payee  ──► Evidence layer (off-chain: reads Receipt logs)
+     ▲ optional EIP-712 RiskAttestation (tier only) signed by Attestor (no fund access)
+```
+
+## 1. Policy layer
+Owner-only controls in `PolicyVault`:
+- **ownerCap / ownerSpent** — lifetime cumulative limit for the whole vault. Never reset by deposits or cap increases; cannot be set below `ownerSpent`.
+- **Sessions** — per EOA key: `perTxCap`, lifetime `sessionCap` (per generation), `expiry` (exclusive), service allowlist, `revoked`, `generation`. Recreating a revoked/expired key bumps the generation; allowlist storage is keyed by `(key, generation)` so old permissions never leak.
+- **Tiers** — tier 0 cap comes from `setVelocity`; tiers ≥ 1 from `setTierVelocityCap`; `maxTier` bounds what an attestation may select.
+
+## 2. Recency layer
+Exactly **one** accumulator per vault, shared by all sessions:
+
+```
+acc(t) = acc(t_prev) · 2^(-(t - t_prev)/halfLife) + amount
+```
+
+- Stored as PRBMath `UD60x18` where 1.0 == 1 raw token unit (so 1 tUSD8 = `1e6 · 1e18`). 6-decimal amounts are converted with `convert(amount)`; caps likewise.
+- Decay is computed lazily in views (`currentAccumulator()`) — it falls with time without any transaction.
+- Implementation: `acc.div(exp2(dt/halfLife))`; if the exponent exceeds PRBMath's `exp2` input bound (192), the accumulator is treated as 0.
+- Numerical accuracy is checked against an independent mpmath reference (80 digits): 90 vectors, measured maximum relative error ≈ 1.0002e-18 (asserted tolerance 1e-17; see SECURITY_REVIEW.md §3 for units), and the on-chain value was never below the exact value (it errs toward a slightly *higher* accumulator, the conservative direction). See `contracts/test/DecayDifferential.t.sol`.
+- `setVelocity` checkpoints the accumulator under the old half-life before switching.
+- A payment reverts with `VelocityCapExceeded` if `decayed + amount > cap(appliedTier)`.
+
+## 3. Payment layer
+`pay()` performs checks 1–13 in specification order, commits effects (request id, session/owner counters, accumulator), then performs the single token transfer guarded by `nonReentrant` and **exact balance-delta verification** (vault debit == payee credit == amount), then emits `Receipt`.
+
+The `RiskAttestation` only selects a tier. It is a short-lived (≤ 1 h, measured from `issuedAt`) session-level certificate bound to the session key, the session generation and the vault's `attestorEpoch`. Any attestation that is invalid, missing, forged, expired, too long-lived, for the wrong session, from an old generation, from an old epoch, or above `maxTier` silently falls back to tier 0 (`ECDSA.tryRecover`, never reverting). Every `setAttestor` call bumps the epoch, so rotating keys or re-setting the same key revokes every outstanding attestation, including the A → B → A case. The attestor holds no role in any fund-moving or policy function.
+
+`deposit`, `withdraw` and `pay` all verify that both sides of the transfer move by exactly the requested amount.
+
+## 4. Evidence layer
+`Receipt(owner, session, serviceId, requestId, payee, amount, serviceVersion, appliedTier, dataWatermark, sessionGeneration, timestamp)` is the authoritative record of a successful payment. Combined with the registry's `ServiceRegistered/ServiceUpdated` events, a verifier can reconstruct exactly which price/payee version was paid under which policy tier.
+
+Limits of evidence (frozen decisions):
+- A Receipt proves payment and authorization, **not** that the provider delivered correct API data.
+- `dataWatermark` references an off-chain risk dataset/version; it is not proof the data is truthful.
+- Failed transactions leave no events. The future Risk Attestor must collect failed-request telemetry off-chain.
+
+## Trust assumptions
+- tUSD8 is a standard ERC-20. On Aevum it is an **upgradeable proxy** (see AEVUM_VERIFICATION.md); a future implementation that charges fees or rebases would make payments revert with `TokenTransferMismatch` rather than silently mis-account.
+- The registry address is immutable per vault; providers are trusted only for their own services, and price/version confirmation defends against front-running changes.
+- Contracts are non-upgradeable.

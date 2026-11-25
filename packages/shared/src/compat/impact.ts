@@ -1,6 +1,12 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import type { Manifest, ManifestBoundary, ManifestComponent, ManifestEffect } from "./schema.js";
+import {
+  type Manifest,
+  type ManifestBoundary,
+  type ManifestComponent,
+  type ManifestEffect,
+  ManifestSchema,
+} from "./schema.js";
 import {
   type ManifestIssue,
   rangeAccepts,
@@ -128,6 +134,18 @@ export interface AffectedInterface {
   causes: string[];
 }
 
+export interface Provenance {
+  /** manifestDigest of the base and candidate (over the validated manifests); null if they do not parse. */
+  baseDigest: string | null;
+  candidateDigest: string | null;
+  /** Evaluated commit, resolved to a full SHA when a resolver is given; null if none was given. */
+  commit: string | null;
+  /** False when no readSource was given: evidence was not checked and every evaluation is UNKNOWN. */
+  evidenceChecked: boolean;
+  /** Execution records bound to this commit and candidate, and those that were stale. */
+  executions: { bound: string[]; stale: string[] };
+}
+
 export interface ImpactReport {
   format: typeof IMPACT_FORMAT;
   ok: boolean;
@@ -147,6 +165,10 @@ export interface ImpactReport {
   effects: EffectRow[];
   /** Effects present in the candidate that the change does not reach; not evaluated. */
   unreachedEffects: string[];
+  /** Effects declared in the base and absent from the candidate. */
+  removedEffects: Array<{ effect: string; finality: ManifestEffect["finality"] }>;
+  /** What was evaluated, so a stored report can be audited and reproduced. */
+  provenance: Provenance;
   unknowns: Array<Reason & { consequence?: string; affects: string[] }>;
   release: { decision: Decision; causes: Array<{ effect: string; rule: Rule }> };
 }
@@ -191,6 +213,7 @@ const FAIL_CODES = new Set([
   "field_unavailable",
   "field_not_supplied",
   "field_removed",
+  "field_not_available",
   "semantic_mismatch",
   "enum_rejected",
   "constraint_widened",
@@ -271,14 +294,27 @@ export const ExecutionRecordSchema = z.discriminatedUnion("kind", [
 ]);
 export type ExecutionRecord = z.infer<typeof ExecutionRecordSchema>;
 
-/** SHA-256 of the canonical JSON of a manifest; execution records bind to it. */
+/**
+ * SHA-256 of the canonical JSON of the validated manifest (schema defaults applied), so equivalent
+ * documents that differ only in written-out defaults have the same digest. Execution records bind to it.
+ * Input that does not parse is hashed as given.
+ */
 export function manifestDigest(manifest: unknown): string {
-  return createHash("sha256").update(canon(manifest)).digest("hex");
+  const parsed = ManifestSchema.safeParse(manifest);
+  return createHash("sha256")
+    .update(canon(parsed.success ? parsed.data : manifest))
+    .digest("hex");
 }
 
 export interface ImpactOptions extends ValidateOptions {
   /** Commit being evaluated; without it no execution record can be current. */
   commit?: string;
+  /**
+   * Resolves a (short) SHA to the full commit SHA, or undefined if unknown or ambiguous (the CLI uses
+   * git). With a resolver, the evaluated commit and every record's commit are compared as full SHAs and
+   * an unresolvable evaluated commit is invalid input; without one, commits are compared as given.
+   */
+  resolveCommit?: (sha: string) => string | undefined;
   executions?: unknown[];
 }
 
@@ -295,6 +331,23 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
       .filter((e) => !COMPAT_ERROR_CODES.has(e.code))
       .map((e) => ({ ...e, at: `candidate:${e.at}` })),
   ];
+  const resolve = (sha: string) => (opts.resolveCommit ? opts.resolveCommit(sha) : sha);
+  const commit = opts.commit === undefined ? undefined : resolve(opts.commit);
+  if (opts.commit !== undefined && commit === undefined)
+    inputErrors.push({
+      at: "commit",
+      code: "commit_unresolved",
+      message: `commit ${opts.commit} does not resolve to exactly one commit`,
+    });
+  const bound: string[] = [];
+  const stale: string[] = [];
+  const provenance = (): Provenance => ({
+    baseDigest: bv.manifest ? manifestDigest(bv.manifest) : null,
+    candidateDigest: cv.manifest ? manifestDigest(cv.manifest) : null,
+    commit: commit ?? null,
+    evidenceChecked: opts.readSource !== undefined,
+    executions: { bound: [...bound], stale: [...stale] },
+  });
   const empty: ImpactReport = {
     format: IMPACT_FORMAT,
     ok: false,
@@ -306,14 +359,16 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
     migrations: [],
     effects: [],
     unreachedEffects: [],
+    removedEffects: [],
     unknowns: [],
     release: { decision: "block", causes: [] },
+    provenance: provenance(),
   };
   if (inputErrors.length > 0 || !bv.manifest || !cv.manifest) return empty;
   const B = bv.manifest;
   const C = cv.manifest;
   // ---- execution records: only those bound to this commit and this candidate count
-  const candidateDigest = manifestDigest(candidate);
+  const candidateDigest = manifestDigest(C);
   const execs: ExecutionRecord[] = [];
   const staleExecs: string[] = [];
   for (const [n, raw] of (opts.executions ?? []).entries()) {
@@ -326,11 +381,18 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
       });
       continue;
     }
-    const bound = p.data.subject.commit === opts.commit && p.data.subject.candidateDigest === candidateDigest;
-    if (bound) execs.push(p.data);
-    else staleExecs.push(`executions[${n}]`);
+    const recCommit = resolve(p.data.subject.commit);
+    const isBound =
+      commit !== undefined && recCommit === commit && p.data.subject.candidateDigest === candidateDigest;
+    if (isBound) {
+      execs.push(p.data);
+      bound.push(`executions[${n}]`);
+    } else {
+      staleExecs.push(`executions[${n}]`);
+      stale.push(`executions[${n}]`);
+    }
   }
-  if (inputErrors.length > 0) return { ...empty, inputErrors };
+  if (inputErrors.length > 0) return { ...empty, inputErrors, provenance: provenance() };
   const compatErrors = cv.errors;
 
   const warnAt = new Map<string, Array<{ code: WarningCode; message: string }>>();
@@ -439,8 +501,39 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
       );
     }
   }
-  for (const c of B.components)
-    if (!C.components.some((x) => x.id === c.id)) changes.push(`component ${c.id} removed`);
+  // removed declarations: everything in the base that the candidate no longer has
+  const removedEdges = new Set<string>(); // "component|role|interface"
+  const removedEffects: ImpactReport["removedEffects"] = [];
+  for (const b of B.components) {
+    const c = C.components.find((x) => x.id === b.id);
+    if (!c) changes.push(`component ${b.id} removed`);
+    for (const e of b.emits)
+      if (!c?.emits.some((x) => x.interface === e.interface)) {
+        changes.push(`${b.id} emits ${e.interface}: removed`);
+        removedEdges.add(`${b.id}|emits|${e.interface}`);
+        touch(e.interface, e.fieldsSupplied ?? "*", `${b.id} no longer emits ${e.interface}`);
+      }
+    for (const u of b.consumes)
+      if (!c?.consumes.some((x) => x.interface === u.interface)) {
+        changes.push(`${b.id} consumes ${u.interface}: removed`);
+        removedEdges.add(`${b.id}|consumes|${u.interface}`);
+      }
+    for (const d of b.derives)
+      if (!c?.derives.some((x) => x.from === d.from && x.to === d.to)) {
+        changes.push(`${b.id} derives ${d.from} -> ${d.to}: removed`);
+        touch(d.to, "*", `${b.id} no longer derives it from ${d.from}`);
+      }
+    for (const e of b.effects)
+      if (!c?.effects.some((x) => x.id === e.id)) {
+        changes.push(`effect ${b.id}/${e.id}: removed`);
+        removedEffects.push({ effect: `${b.id}/${e.id}`, finality: e.finality });
+      }
+  }
+  // compatibility findings the validator made on an edge are evaluated on that edge
+  for (const e of compatErrors) {
+    const m = /^components\[([^\]]+)\]\.(emits|consumes)\[([^\]]+)\]/.exec(e.at);
+    if (m) changedEdges.add(`${m[1]}|${m[2]}|${m[3]}`);
+  }
   for (const b of [
     ...C.boundaries,
     ...B.boundaries.filter((x) => !C.boundaries.some((y) => y.id === x.id)),
@@ -660,8 +753,21 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
           at: `interfaces[${u.interface}]`,
           message: `changed through: ${[...(a?.causes ?? [])].join("; ")}; affected fields cannot be named`,
         });
+      // validator findings on this edge (e.g. a used field its via boundary does not preserve) are FAILs
+      for (const e of compatErrors)
+        if (e.code === "field_not_available" && e.at.startsWith(`${at}.`))
+          reasons.push({ code: e.code, at: e.at, message: e.message });
       const bfields = bIf.get(u.interface)?.fields;
-      for (const f of iface?.fields && contract ? namedFields(u.interface) : []) {
+      // a changed consumer contract is re-evaluated on every field it uses, not only on changed fields
+      const edgeChanged = changedEdges.has(edgeKey(comp.id, "consumes", u.interface));
+      const baseContract = bComp.get(comp.id)?.consumes.find((x) => x.interface === u.interface)?.fieldsUsed;
+      const fieldsToCheck = [
+        ...new Set([
+          ...namedFields(u.interface),
+          ...(edgeChanged ? Object.keys(contract ?? {}).filter((f) => iface?.fields?.[f]) : []),
+        ]),
+      ].sort(cmp);
+      for (const f of iface?.fields && contract ? fieldsToCheck : []) {
         const fc = iface?.fields?.[f];
         const old = bfields?.[f];
         const cf = contract?.[f];
@@ -731,7 +837,12 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
           const fresh = values.filter((v) => !known.includes(v));
           const syntactic = fresh.filter((v) => (cf.accepts?.enum ?? []).includes(v));
           const handled = syntactic.filter((v) => cf.safeHandling?.values.includes(v));
-          const rejected = fresh.filter((v) => !syntactic.includes(v));
+          // values the consumer accepted before (base contract) but no longer accepts are rejected too
+          const before = baseContract?.[f]?.accepts?.enum ?? known;
+          const narrowed = edgeChanged
+            ? values.filter((v) => before.includes(v) && !(cf.accepts?.enum ?? before).includes(v))
+            : [];
+          const rejected = [...fresh.filter((v) => !syntactic.includes(v)), ...narrowed];
           const list = (xs: string[]) => `[${xs.join(", ")}]`;
           if (rejected.length > 0) {
             if (cf.enumPolicy === "reject_unknown")
@@ -915,7 +1026,9 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
           own ||
           affected.has(p) ||
           changedEdges.has(edgeKey(comp.id, "emits", p)) ||
-          changedEdges.has(edgeKey(comp.id, "consumes", p)),
+          changedEdges.has(edgeKey(comp.id, "consumes", p)) ||
+          removedEdges.has(edgeKey(comp.id, "emits", p)) ||
+          removedEdges.has(edgeKey(comp.id, "consumes", p)),
       );
       if (prereqs.length === 0 && !own) {
         unreachedEffects.push(id);
@@ -1059,6 +1172,8 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
     migrations,
     effects: effects.sort((a, b) => cmp(a.effect, b.effect)),
     unreachedEffects: unreachedEffects.sort(cmp),
+    removedEffects: removedEffects.sort((a, b) => cmp(a.effect, b.effect)),
+    provenance: provenance(),
     unknowns: [...unknownIdx.values()]
       .map((u) => ({ ...u, affects: [...u.affects].sort(cmp) }))
       .sort((a, b) => cmp(`${a.at}|${a.code}`, `${b.at}|${b.code}`)),

@@ -238,7 +238,17 @@ export function validateManifest(input: unknown, opts: ValidateOptions = {}): Ma
         for (const [f, cf] of Object.entries(u.fieldsUsed)) {
           const fa = `${a}.fieldsUsed.${f}`;
           cite(fa, cf.evidence);
+          // safeHandling evidence is always checked, and only an enum-constrained field can carry it
+          if (cf.safeHandling) cite(`${fa}.safeHandling`, cf.safeHandling.evidence);
           const fc = fieldOf(u.interface, f);
+          if (cf.safeHandling && !fc?.constraints?.enum)
+            err(
+              fa,
+              "safe_handling_not_enum",
+              i.fields
+                ? `safeHandling on ${f}, which has no enum constraint on ${u.interface}`
+                : `safeHandling on ${f}: ${u.interface} fields are not enumerated, so it cannot apply`,
+            );
           if (!i.fields) continue; // warned on the interface
           if (!fc) {
             err(fa, "unknown_field", `uses undeclared field ${f}`);
@@ -247,7 +257,6 @@ export function validateManifest(input: unknown, opts: ValidateOptions = {}): Ma
           if (u.via !== undefined && !bounds.get(u.via)?.preserves.includes(f))
             err(fa, "field_not_available", `field ${f} is not preserved at ${u.via}`);
           if (cf.safeHandling) {
-            cite(`${fa}.safeHandling`, cf.safeHandling.evidence);
             for (const v of cf.safeHandling.values)
               if (!(cf.accepts?.enum ?? []).includes(v))
                 err(fa, "safe_handling_not_accepted", `safeHandling value ${v} is not in accepts.enum`);

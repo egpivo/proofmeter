@@ -30,7 +30,12 @@ export interface OpsOverview {
     spentLast60mRaw: string;
     receiptsLast60m: number;
   };
-  indexer: { checkpointBlock: string | null };
+  indexer: {
+    checkpointBlock: string | null;
+    /** "stale": the checkpoint block was reorganised away; the index stopped and needs a rebuild. */
+    status: "ok" | "stale";
+    statusReason: string | null;
+  };
 }
 
 export interface OpsSession {

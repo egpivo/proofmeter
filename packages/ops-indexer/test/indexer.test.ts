@@ -10,7 +10,7 @@ import {
   ZERO_ATTESTATION,
 } from "@proofmeter/shared";
 import { type Anvil, deployFixture, type Fixture, startAnvil } from "@proofmeter/testkit";
-import { type Account, createWalletClient, http, keccak256, toBytes } from "viem";
+import { type Account, createTestClient, createWalletClient, http, keccak256, toBytes } from "viem";
 import { foundry } from "viem/chains";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildOpsApi } from "../src/api.js";
@@ -77,7 +77,10 @@ describe("chunked event indexer", () => {
 
     // a crash/restart replaying old ranges must not duplicate records
     const again = new EventIndexer(fx.cfg, fx.publicClient, db, { chunkSize: 1000n });
-    again.db.prepare("UPDATE checkpoint SET last_block = ?").run(Number(fx.cfg.deploymentBlock) - 1);
+    // (a rewound checkpoint has no hash for its block: NULL = not checked, like a pre-hash database)
+    again.db
+      .prepare("UPDATE checkpoint SET last_block = ?, last_block_hash = NULL")
+      .run(Number(fx.cfg.deploymentBlock) - 1);
     const total = again.events().length;
     await again.sync();
     expect(again.events().length).toBe(total);
@@ -153,5 +156,61 @@ describe("ops API (aggregated, no raw logs)", () => {
     );
     await app.close();
     idx.close();
+  });
+});
+
+// Runs last: it reverts the chain to a snapshot (a reorganisation) on the shared anvil.
+describe("reorg detection (B4)", () => {
+  it("a non-canonical checkpoint marks the index stale, stops advancing and keeps every row", async () => {
+    const test = createTestClient({ chain: foundry, mode: "anvil", transport: http(fx.rpcUrl) });
+    const db = join(dir, "reorg.sqlite");
+    const idx = new EventIndexer(fx.cfg, fx.publicClient, db);
+    await idx.sync();
+    expect(idx.status()).toMatchObject({ status: "ok", reason: null });
+
+    const snap = await test.snapshot();
+    await pay(fx.accounts.codex, "reorg-a"); // mined at block N+1
+    await idx.sync();
+    const cp = idx.checkpoint() as bigint;
+    const receipts = idx.receipts().length;
+    const events = idx.events().length;
+
+    // reorganise: drop block N+1 and replace it (and more) with different blocks
+    await test.revert({ id: snap });
+    await test.mine({ blocks: 3 });
+
+    await expect(idx.sync()).rejects.toThrow(/not canonical/);
+    expect(idx.status()).toMatchObject({ status: "stale", checkpointBlock: cp });
+    expect(idx.status().reason).toMatch(/reorg/);
+    // never silently discarded or rebuilt, and never advanced
+    expect(idx.checkpoint()).toBe(cp);
+    expect(idx.receipts()).toHaveLength(receipts);
+    expect(idx.events()).toHaveLength(events);
+    await test.mine({ blocks: 2 });
+    await expect(idx.sync()).rejects.toThrow(/stale/);
+    expect(idx.checkpoint()).toBe(cp);
+    idx.close();
+
+    // persisted across restarts and exposed by the ops API
+    const again = new EventIndexer(fx.cfg, fx.publicClient, db);
+    expect(again.status().status).toBe("stale");
+    const app = buildOpsApi({
+      cfg: fx.cfg,
+      publicClient: fx.publicClient,
+      indexer: again,
+      labels: {},
+      attempts: () => [],
+    });
+    const ov = (await app.inject({ method: "GET", url: "/ops/overview" })).json() as OpsOverview;
+    expect(ov.indexer).toMatchObject({ checkpointBlock: cp.toString(), status: "stale" });
+    await app.close();
+    again.close();
+
+    // documented operator rebuild: a fresh database re-indexes the canonical chain from scratch
+    const rebuilt = new EventIndexer(fx.cfg, fx.publicClient, join(dir, "rebuilt.sqlite"));
+    await rebuilt.sync();
+    expect(rebuilt.status().status).toBe("ok");
+    expect(rebuilt.receipts().some((r) => r.requestId === keccak256(toBytes("reorg-a")))).toBe(false);
+    rebuilt.close();
   });
 });

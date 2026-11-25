@@ -17,6 +17,11 @@ import { EventIndexer } from "./indexer.js";
  *                             counts as past; for anvil demos that use time warps)
  *   PROOFMETER_SUMMARY_PROFILE  "default" (production) or "demo" (5-min window / 15-min baseline)
  *   PROOFMETER_CLOCK          "wall" (default) or "chain" (latest block timestamp + 1, so the latest block counts as past; for anvil time warps)
+ *
+ * Reorgs: the checkpoint stores its block hash. If that block is no longer canonical the index is marked
+ * `stale` (GET /ops/overview -> indexer.status / statusReason), stops advancing and keeps its rows; it is
+ * never rebuilt automatically. Operator rebuild: stop this process, move INDEXER_DB aside (keep it for
+ * inspection), restart; it re-indexes from the deployment block. OPS_DB (telemetry) is unaffected.
  */
 async function main() {
   const p = process.env.PROOFMETER_NETWORK_JSON;

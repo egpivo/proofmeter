@@ -135,7 +135,11 @@ export function buildOpsApi(o: OpsApiOptions): FastifyInstance {
         spentLast60mRaw: sum(t - 3600).toString(),
         receiptsLast60m: rs.filter((r) => r.timestamp >= t - 3600 && r.timestamp < t).length,
       },
-      indexer: { checkpointBlock: cp === undefined ? null : cp.toString() },
+      indexer: {
+        checkpointBlock: cp === undefined ? null : cp.toString(),
+        status: o.indexer.status().status,
+        statusReason: o.indexer.status().reason,
+      },
     };
   });
 

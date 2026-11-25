@@ -30,7 +30,7 @@ export const IMPACT_FORMAT = "proofmeter.impact/v1" as const;
 export type Verdict = "PASS" | "FAIL" | "UNKNOWN";
 export type Decision = "block" | "operator_review" | "allow_with_notice" | "allow";
 /** Rev 5 §1 per-effect rules, in the order they are checked. */
-export type Rule = 1 | 2 | 3 | 4 | 5 | 6;
+export type Rule = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 export const RULES: Record<Rule, { decision: Decision; text: string }> = {
   1: { decision: "block", text: "a FAIL on a prerequisite" },
   2: { decision: "block", text: "an open required migration on a field the effect uses" },
@@ -38,6 +38,9 @@ export const RULES: Record<Rule, { decision: Decision; text: string }> = {
   4: { decision: "allow_with_notice", text: "an UNKNOWN on a prerequisite, finality local" },
   5: { decision: "allow_with_notice", text: "a first_loss or projection_dropped field on the effect's path" },
   6: { decision: "allow", text: "otherwise" },
+  // removal policy (M2): an effect the candidate no longer declares is evaluated on its base finality
+  7: { decision: "operator_review", text: "a removed effect, finality external_irreversible" },
+  8: { decision: "allow_with_notice", text: "a removed effect, finality local" },
 };
 const RANK: Record<Decision, number> = { allow: 0, allow_with_notice: 1, operator_review: 2, block: 3 };
 
@@ -141,6 +144,15 @@ export interface Provenance {
   commit: string | null;
   /** False when no readSource was given: evidence was not checked and every evaluation is UNKNOWN. */
   evidenceChecked: boolean;
+  /**
+   * Source tree each manifest's evidence was checked against; null when not checked. M2 limitation: there
+   * is one `readSource`, the candidate's tree, so base evidence is checked against the candidate's source,
+   * not the base commit's. A base symbol the candidate deleted makes the base invalid input (fails closed);
+   * a base symbol that still exists but moved or changed meaning is not detected. M3 (Replay) resolves this
+   * by checking the base against the base commit's own tree (`git show <baseCommit>:<file>`) and recording
+   * `base: "<baseCommit>"`.
+   */
+  evidenceTree: { base: "candidate"; candidate: "candidate" } | null;
   /** Execution records bound to this commit and candidate, and those that were stale. */
   executions: { bound: string[]; stale: string[] };
 }
@@ -164,8 +176,18 @@ export interface ImpactReport {
   effects: EffectRow[];
   /** Effects present in the candidate that the change does not reach; not evaluated. */
   unreachedEffects: string[];
-  /** Effects declared in the base and absent from the candidate. */
-  removedEffects: Array<{ effect: string; finality: ManifestEffect["finality"] }>;
+  /**
+   * Effects declared in the base and absent from the candidate (also every effect of a removed component).
+   * Removal policy: an external_irreversible effect that stops is a change counterparties observe and needs
+   * operator review (rule 7); a local one is allowed with notice (rule 8). Both count toward the release.
+   */
+  removedEffects: Array<{
+    effect: string;
+    finality: ManifestEffect["finality"];
+    decision: Decision;
+    rule: Rule;
+    componentRemoved: boolean;
+  }>;
   /** What was evaluated, so a stored report can be audited and reproduced. */
   provenance: Provenance;
   unknowns: Array<Reason & { consequence?: string; affects: string[] }>;
@@ -363,6 +385,7 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
     candidateDigest: cv.manifest && opts.digest ? opts.digest(canonicalManifest(cv.manifest)) : null,
     commit: commit ?? null,
     evidenceChecked: opts.readSource !== undefined,
+    evidenceTree: opts.readSource !== undefined ? { base: "candidate", candidate: "candidate" } : null,
     executions: { bound: [...bound], stale: [...stale] },
   });
   const empty: ImpactReport = {
@@ -553,7 +576,14 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
     for (const e of b.effects)
       if (!c?.effects.some((x) => x.id === e.id)) {
         changes.push(`effect ${b.id}/${e.id}: removed`);
-        removedEffects.push({ effect: `${b.id}/${e.id}`, finality: e.finality });
+        removedEffects.push({
+          effect: `${b.id}/${e.id}`,
+          finality: e.finality,
+          ...(e.finality === "external_irreversible"
+            ? { decision: RULES[7].decision, rule: 7 as const }
+            : { decision: RULES[8].decision, rule: 8 as const }),
+          componentRemoved: !c,
+        });
       }
   }
   // compatibility findings the validator made on an edge are evaluated on that edge
@@ -798,13 +828,24 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
       const bfields = bIf.get(u.interface)?.fields;
       // a changed consumer contract is re-evaluated on every field it uses, not only on changed fields
       const edgeChanged = changedEdges.has(edgeKey(comp.id, "consumes", u.interface));
-      const baseContract = bComp.get(comp.id)?.consumes.find((x) => x.interface === u.interface)?.fieldsUsed;
+      const baseUse = bComp.get(comp.id)?.consumes.find((x) => x.interface === u.interface);
+      const baseContract = baseUse?.fieldsUsed;
+      // switching to (or adding a consumer with) unknownFields: reject makes every field it does not use
+      // a field it rejects, not only fields added in this change
+      const nowRejects = u.unknownFields === "reject" && baseUse?.unknownFields !== "reject";
+      if (nowRejects && !(iface?.fields && contract))
+        reasons.push({
+          code: "reject_policy_unverifiable",
+          at,
+          message: `unknownFields is now reject, but ${iface?.fields ? "the consumer declares no fieldsUsed" : `${u.interface} fields are not enumerated`}: which received fields it would reject is unknown`,
+        });
       const fieldsToCheck = [
         ...new Set([
           ...namedFields(u.interface),
           ...(edgeChanged ? Object.keys(contract ?? {}).filter((f) => iface?.fields?.[f]) : []),
           // a used field the candidate removed: the consumer still depends on it (FAIL below)
           ...removedFields(u.interface).filter((f) => contract?.[f]),
+          ...(nowRejects ? Object.keys(iface?.fields ?? {}).filter((f) => !contract?.[f]) : []),
         ]),
       ].sort(cmp);
       for (const f of iface?.fields && contract ? fieldsToCheck : []) {
@@ -827,11 +868,16 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
           status: "not_supplied",
         };
         if (!cf) {
-          if (!old && u.unknownFields === "reject" && sup.length > 0 && readStatus.status === "preserved")
+          if (
+            (!old || nowRejects) &&
+            u.unknownFields === "reject" &&
+            sup.length > 0 &&
+            readStatus.status === "preserved"
+          )
             reasons.push({
               code: "unknown_field_rejected",
               at,
-              message: `new field ${f} reaches a consumer that rejects unknown fields`,
+              message: `${old ? "field" : "new field"} ${f} reaches a consumer that ${old ? "now " : ""}rejects unknown fields`,
             });
           continue;
         }
@@ -1098,6 +1144,9 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
     for (const eff of comp.effects) {
       const id = `${comp.id}/${eff.id}`;
       const own = changedEffects.has(id);
+      // prerequisites the base declared and the candidate dropped: the dependency is only asserted gone
+      const baseEff = bComp.get(comp.id)?.effects.find((x) => x.id === eff.id);
+      const dropped = (baseEff?.prerequisites ?? []).filter((p) => !eff.prerequisites.includes(p));
       const prereqs = eff.prerequisites.filter(
         (p) =>
           own ||
@@ -1184,6 +1233,23 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
             });
           }
       }
+      for (const p of [...dropped].sort(cmp)) {
+        // Removing a prerequisite never clears it. It is UNKNOWN until Replay (M3) shows the effect no
+        // longer depends on it, and if this change also reaches the component's edges on it, those
+        // verdicts still apply: dropping the dependency in the same change cannot hide a FAIL.
+        const rows = parties.filter((r) => r.component === comp.id && r.interface === p && r.reached);
+        reasons.push({
+          code: "prerequisite_removed",
+          at: `components[${comp.id}].effects[${eff.id}].prerequisites`,
+          message: `${p} is no longer declared a prerequisite; that the effect no longer depends on it is unverified until Replay (M3)`,
+        });
+        for (const r of rows) for (const x of r.reasons) reasons.push(x);
+        pre.push({
+          interface: p,
+          verdict: worst(["UNKNOWN", ...rows.map((r) => r.verdict)]),
+          roles: ["removed", ...rows.map((r) => r.role)],
+        });
+      }
       const vs = pre.map((x) => x.verdict);
       const rule: Rule = vs.includes("FAIL")
         ? 1
@@ -1215,7 +1281,8 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
     }
 
   // ---- 7. release decision and unknown index
-  const top = effects.reduce<Decision>((d, e) => (RANK[e.decision] > RANK[d] ? e.decision : d), "allow");
+  const decided = [...effects, ...removedEffects];
+  const top = decided.reduce<Decision>((d, e) => (RANK[e.decision] > RANK[d] ? e.decision : d), "allow");
   const unknownIdx = new Map<string, Reason & { consequence?: string; affects: Set<string> }>();
   for (const e of effects)
     for (const r of e.reasons) {
@@ -1256,9 +1323,10 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
       .sort((a, b) => cmp(`${a.at}|${a.code}`, `${b.at}|${b.code}`)),
     release: {
       decision: top,
-      causes: effects
-        .filter((e) => e.decision === top && effects.length > 0)
-        .map((e) => ({ effect: e.effect, rule: e.rule })),
+      causes: decided
+        .filter((e) => e.decision === top)
+        .map((e) => ({ effect: e.effect, rule: e.rule }))
+        .sort((a, b) => cmp(a.effect, b.effect)),
     },
   };
 }

@@ -113,7 +113,13 @@ describe("R2 (HIGH-2): removed declarations are detected", () => {
     const r = run(m);
     expect(r.changes).toContain("effect mcp-agent/pay-broadcast: removed");
     expect(r.removedEffects).toEqual([
-      { effect: "mcp-agent/pay-broadcast", finality: "external_irreversible" },
+      {
+        effect: "mcp-agent/pay-broadcast",
+        finality: "external_irreversible",
+        decision: "operator_review",
+        rule: 7,
+        componentRemoved: false,
+      },
     ]);
   });
 

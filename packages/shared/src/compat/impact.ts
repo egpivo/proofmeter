@@ -430,9 +430,19 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
 
   // ---- 1. changes
   const changes: string[] = [];
-  const affected = new Map<string, { fields: Set<string> | "*"; causes: Set<string> }>();
+  /**
+   * `fields` is "*" once any cause cannot be attributed to named fields (an UNKNOWN). `named` keeps every
+   * field a cause did name, even after "*": a named field's FAIL (removal, semantic change) must still be
+   * evaluated and must not be masked by an unrelated untraceable change to the same interface.
+   */
+  const affected = new Map<string, { fields: Set<string> | "*"; named: Set<string>; causes: Set<string> }>();
   const touch = (iface: string, fields: string[] | "*", cause: string) => {
-    const a = affected.get(iface) ?? { fields: new Set<string>(), causes: new Set<string>() };
+    const a = affected.get(iface) ?? {
+      fields: new Set<string>(),
+      named: new Set<string>(),
+      causes: new Set<string>(),
+    };
+    if (fields !== "*") for (const f of fields) a.named.add(f);
     if (fields === "*" || a.fields === "*") a.fields = "*";
     else for (const f of fields) a.fields.add(f);
     a.causes.add(cause);
@@ -619,8 +629,8 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
   const namedFields = (iface: string): string[] => {
     const a = affected.get(iface);
     const fields = cIf.get(iface)?.fields;
-    if (!a || a.fields === "*" || !fields) return [];
-    return [...a.fields].filter((f) => fields[f]).sort(cmp);
+    if (!a || !fields) return [];
+    return [...a.named].filter((f) => fields[f]).sort(cmp);
   };
   const suppliers = (iface: string, f: string) =>
     C.components.filter((c) => c.emits.some((e) => e.interface === iface && e.fieldsSupplied?.includes(f)));
@@ -632,8 +642,8 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
     const a = affected.get(iface);
     const before = bIf.get(iface)?.fields;
     const after = cIf.get(iface)?.fields;
-    if (!a || a.fields === "*" || !before || !after) return [];
-    return [...a.fields].filter((f) => before[f] && !after[f]).sort(cmp);
+    if (!a || !before || !after) return [];
+    return [...a.named].filter((f) => before[f] && !after[f]).sort(cmp);
   };
   const boundaryRows: ImpactReport["boundaries"] = [];
   for (const iface of [...affected.keys()].sort(cmp))

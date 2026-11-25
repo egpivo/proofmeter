@@ -316,3 +316,49 @@ describe("Execution Evidence: conformance runs never prove safe handling in M2",
     expect(dash(r)?.reasons.map((x) => x.code)).not.toContain("conformance_unverified");
   });
 });
+
+// ---------------------------------------------------------------- final review HIGH
+describe("A named FAIL is not masked by an untraceable change to the same interface", () => {
+  const OPS = "proofmeter.ops-api";
+  const USED = "overview.network.name"; // used by dashboard, whose revoke-session is external_irreversible
+  const removeUsed = (m: M) => {
+    delete iface(m, OPS).fields[USED];
+    const e = emits(m, "ops-indexer", OPS);
+    e.fieldsSupplied = e.fieldsSupplied.filter((f: string) => f !== USED);
+    return m;
+  };
+  const changeUsedMeaning = (m: M) => {
+    iface(m, OPS).fields[USED].meaning += 1;
+    return m;
+  };
+  /** A consistent upstream upgrade (field and its consumer contract) that reaches ops-api via T4: ops-api becomes "*". */
+  const upstreamBump = (m: M) => {
+    iface(m, TEL).fields.ts.meaning += 1;
+    consumes(m, "ops-indexer", TEL).fieldsUsed.ts.meaning += 1;
+    return m;
+  };
+  const dash = (r: ImpactReport) => party(r, "dashboard", "consumes", OPS);
+
+  for (const [name, change, code] of [
+    ["removal", removeUsed, "field_removed"],
+    ["semantic change", changeUsedMeaning, "semantic_mismatch"],
+  ] as const) {
+    it(`${name} of a used field alone: FAIL, block`, () => {
+      const r = analyze(real(), change(real()));
+      expect(dash(r)?.verdict).toBe("FAIL");
+      expect(r.release.decision).toBe("block");
+    });
+
+    it(`${name} bundled with an upstream change that makes ${OPS} "*": still FAIL, still block`, () => {
+      const r = analyze(real(), upstreamBump(change(real())));
+      expect(r.ok).toBe(true);
+      expect(r.affectedInterfaces.find((a) => a.interface === OPS)?.fields).toBe("*");
+      const codes = dash(r)?.reasons.map((x) => x.code) ?? [];
+      expect(codes).toContain(code);
+      expect(codes).toContain("derivation_mapping_undeclared"); // the UNKNOWN is still reported
+      expect(dash(r)?.verdict).toBe("FAIL");
+      expect(eff(r, "dashboard/revoke-session")).toMatchObject({ decision: "block", rule: 1 });
+      expect(r.release.decision).toBe("block");
+    });
+  }
+});

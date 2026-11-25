@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import { analyzeImpact, type ImpactReport } from "../compat/impact.js";
+import { sha256Hex } from "./digest.js";
 
 /**
  * The `compat:impact` CLI (M2), as a function so it can be tested.
@@ -105,6 +106,7 @@ export function runImpactCli(argv: string[], env: CliEnv): CliResult {
     readSource,
     commit: opts["--commit"],
     resolveCommit: env.resolveCommit ?? gitResolveCommit(root),
+    digest: sha256Hex,
     executions,
   });
   const out = { ...r, provenance: { ...r.provenance, inputs } };

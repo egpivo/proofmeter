@@ -2,7 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { analyzeImpact, type ImpactReport, type ManifestInput, manifestDigest } from "../src/compat/index.js";
+import { analyzeImpact, type ImpactReport, type ManifestInput } from "../src/compat/index.js";
+import { manifestDigest, sha256Hex } from "../src/node/digest.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, "../../..");
@@ -97,7 +98,7 @@ const COMMIT = "5ffa640abc";
 const H = (c: string) => c.repeat(64);
 const run = (candidate: M, readSource = sourceWith(OVERLAY), executions: unknown[] = []) =>
   executions.length > 0
-    ? analyzeImpact(real(), candidate, { readSource, commit: COMMIT, executions })
+    ? analyzeImpact(real(), candidate, { readSource, commit: COMMIT, executions, digest: sha256Hex })
     : runPlain(candidate, readSource);
 const runPlain = (candidate: M, readSource = sourceWith(OVERLAY)) =>
   analyzeImpact(real(), candidate, { readSource });
@@ -205,7 +206,9 @@ describe("impact: migrations and projection", () => {
     expect(party(r, "dashboard", "consumes", "proofmeter.ops-api")?.dispositions[0]?.label).toBe(
       "unavailable_upstream(projection_dropped@t4)",
     );
-    expect(r.migrations[0]).toMatchObject({ requirement: "optional", status: "complete" });
+    // trust boundary: the round-trip observation is unverified until M3, so the (optional) migration stays open
+    expect(r.migrations[0]).toMatchObject({ requirement: "optional", status: "open" });
+    expect(r.migrations[0]?.reasons.map((x) => x.code)).toContain("round_trip_unverified");
     expect(eff(r, "ops-indexer/ops-disclosure")).toMatchObject({ decision: "allow_with_notice", rule: 5 });
   });
 
@@ -229,10 +232,11 @@ describe("impact: migrations and projection", () => {
     expect(eff(r, "ops-indexer/ops-disclosure")).toMatchObject({ decision: "block", rule: 2 });
   });
 
-  it("with the round-trip observation the required migration is complete", () => {
+  it("a round-trip observation is unverified in M2: the required migration stays open and blocks", () => {
     const r = run(indexerUsesLatency(migrateT2T3(addLatency(real()))));
-    expect(r.migrations[0]).toMatchObject({ requirement: "required", status: "complete" });
-    expect(eff(r, "ops-indexer/ops-disclosure")).toMatchObject({ decision: "allow_with_notice", rule: 5 });
+    expect(r.migrations[0]).toMatchObject({ requirement: "required", status: "open" });
+    expect(r.migrations[0]?.reasons.map((x) => x.code)).toEqual(["historical_rows", "round_trip_unverified"]);
+    expect(eff(r, "ops-indexer/ops-disclosure")).toMatchObject({ decision: "block", rule: 2 });
   });
 
   it("null_for_historical without missingHistorical: allowed keeps the migration open", () => {
@@ -386,11 +390,15 @@ describe("impact: migrations and projection", () => {
     }
   });
 
-  it("A2. complete backfill execution evidence bound to the candidate: complete", () => {
+  it("A2. complete backfill execution evidence bound to the candidate is still unverified: open, block", () => {
     const m = backfilled();
     const r = run(m, backfillSrc, [backfillRun(m)]);
-    expect(r.migrations[0]).toMatchObject({ requirement: "required", status: "complete" });
-    expect(eff(r, "ops-indexer/ops-disclosure")).toMatchObject({ decision: "allow_with_notice", rule: 5 });
+    expect(r.provenance.executions.bound).toEqual(["executions[0]"]);
+    expect(r.migrations[0]).toMatchObject({ requirement: "required", status: "open" });
+    const c = r.migrations[0]?.reasons.map((x) => x.code);
+    expect(c).toContain("execution_unverified");
+    expect(c).not.toContain("backfill_not_executed");
+    expect(eff(r, "ops-indexer/ops-disclosure")).toMatchObject({ decision: "block", rule: 2 });
   });
 
   it("A5. changing the candidate or the commit makes a backfill record stale", () => {
@@ -402,6 +410,7 @@ describe("impact: migrations and projection", () => {
     expect(r.migrations[0]?.status).toBe("open");
     expect(r.migrations[0]?.reasons.map((x) => x.message).join()).toMatch(/stale records: executions\[0\]/);
     const otherCommit = analyzeImpact(real(), m, {
+      digest: sha256Hex,
       readSource: backfillSrc,
       commit: "deadbeef",
       executions: [rec],
@@ -588,12 +597,14 @@ describe("impact: FAIL and UNKNOWN", () => {
       );
   });
 
-  it("A4. a passing conformance run for the evaluated commit and candidate is a semantic PASS", () => {
+  it("A4. a passing conformance run of the declared test is unverified in M2: UNKNOWN, not PASS", () => {
     const m = handledCandidate();
-    const r = run(m, sourceWith(ENUM_OVERLAY), [conformanceRun(m)]);
+    const exact = conformanceRun(m, { test: { file: DASH_TEST, name: "renders a refunded timeline entry" } });
+    const r = run(m, sourceWith(ENUM_OVERLAY), [exact]);
     expect(r.ok).toBe(true);
-    expect(dashVerdict(r)?.verdict).toBe("PASS");
-    expect(eff(r, "dashboard/revoke-session")).toMatchObject({ decision: "allow", rule: 6 });
+    expect(dashVerdict(r)?.verdict).toBe("UNKNOWN");
+    expect(dashVerdict(r)?.reasons.map((x) => x.code)).toEqual(["conformance_unverified"]);
+    expect(eff(r, "dashboard/revoke-session")).toMatchObject({ decision: "operator_review", rule: 3 });
   });
 
   it("A5. changing the candidate or the commit makes a conformance run stale: UNKNOWN", () => {
@@ -605,6 +616,7 @@ describe("impact: FAIL and UNKNOWN", () => {
     expect(dashVerdict(r)?.verdict).toBe("UNKNOWN");
     expect(dashVerdict(r)?.reasons[0]?.message).toMatch(/stale records/);
     const other = analyzeImpact(real(), m, {
+      digest: sha256Hex,
       readSource: sourceWith(ENUM_OVERLAY),
       commit: "deadbeef",
       executions: [rec],

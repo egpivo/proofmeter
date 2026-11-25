@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { z } from "zod";
 import {
   type Manifest,
@@ -135,7 +134,7 @@ export interface AffectedInterface {
 }
 
 export interface Provenance {
-  /** manifestDigest of the base and candidate (over the validated manifests); null if they do not parse. */
+  /** SHA-256 of canonicalManifest of the base and candidate; null if they do not parse or no digest was given. */
   baseDigest: string | null;
   candidateDigest: string | null;
   /** Evaluated commit, resolved to a full SHA when a resolver is given; null if none was given. */
@@ -295,15 +294,14 @@ export const ExecutionRecordSchema = z.discriminatedUnion("kind", [
 export type ExecutionRecord = z.infer<typeof ExecutionRecordSchema>;
 
 /**
- * SHA-256 of the canonical JSON of the validated manifest (schema defaults applied), so equivalent
- * documents that differ only in written-out defaults have the same digest. Execution records bind to it.
- * Input that does not parse is hashed as given.
+ * Canonical JSON of the validated manifest (schema defaults applied, keys sorted), so equivalent documents
+ * that differ only in written-out defaults serialize identically. Input that does not parse is serialized
+ * as given. The manifest digest is SHA-256 of this string; hashing is injected (`ImpactOptions.digest`,
+ * Node implementation in `@proofmeter/shared/node`) so this entry point stays free of Node built-ins.
  */
-export function manifestDigest(manifest: unknown): string {
+export function canonicalManifest(manifest: unknown): string {
   const parsed = ManifestSchema.safeParse(manifest);
-  return createHash("sha256")
-    .update(canon(parsed.success ? parsed.data : manifest))
-    .digest("hex");
+  return canon(parsed.success ? parsed.data : manifest);
 }
 
 export interface ImpactOptions extends ValidateOptions {
@@ -315,6 +313,11 @@ export interface ImpactOptions extends ValidateOptions {
    * an unresolvable evaluated commit is invalid input; without one, commits are compared as given.
    */
   resolveCommit?: (sha: string) => string | undefined;
+  /**
+   * SHA-256 (lowercase hex) of a canonical manifest string. Without it the report carries no digests and
+   * no execution record can be bound to the candidate.
+   */
+  digest?: (canonical: string) => string;
   executions?: unknown[];
 }
 
@@ -325,10 +328,24 @@ export interface ImpactOptions extends ValidateOptions {
 export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOptions = {}): ImpactReport {
   const bv = validateManifest(base, opts);
   const cv = validateManifest(candidate, opts);
+  /**
+   * A consumer still using a field the candidate removed from an interface the base declared it on is a
+   * compatibility change (FAIL, evaluated below), not malformed input. Any other unknown field is.
+   */
+  const isFieldRemoval = (e: ManifestIssue) => {
+    const m = /^components\[[^\]]+\]\.consumes\[([^\]]+)\]\.fieldsUsed\.(.+)$/.exec(e.at);
+    return (
+      e.code === "unknown_field" &&
+      m !== null &&
+      bv.manifest?.interfaces.some((i) => i.id === m[1] && i.fields?.[m[2] as string] !== undefined) ===
+        true &&
+      cv.manifest?.interfaces.some((i) => i.id === m[1] && i.fields !== undefined) === true
+    );
+  };
   const inputErrors = [
     ...bv.errors.map((e) => ({ ...e, at: `base:${e.at}` })),
     ...cv.errors
-      .filter((e) => !COMPAT_ERROR_CODES.has(e.code))
+      .filter((e) => !COMPAT_ERROR_CODES.has(e.code) && !isFieldRemoval(e))
       .map((e) => ({ ...e, at: `candidate:${e.at}` })),
   ];
   const resolve = (sha: string) => (opts.resolveCommit ? opts.resolveCommit(sha) : sha);
@@ -342,8 +359,8 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
   const bound: string[] = [];
   const stale: string[] = [];
   const provenance = (): Provenance => ({
-    baseDigest: bv.manifest ? manifestDigest(bv.manifest) : null,
-    candidateDigest: cv.manifest ? manifestDigest(cv.manifest) : null,
+    baseDigest: bv.manifest && opts.digest ? opts.digest(canonicalManifest(bv.manifest)) : null,
+    candidateDigest: cv.manifest && opts.digest ? opts.digest(canonicalManifest(cv.manifest)) : null,
     commit: commit ?? null,
     evidenceChecked: opts.readSource !== undefined,
     executions: { bound: [...bound], stale: [...stale] },
@@ -368,7 +385,7 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
   const B = bv.manifest;
   const C = cv.manifest;
   // ---- execution records: only those bound to this commit and this candidate count
-  const candidateDigest = manifestDigest(C);
+  const candidateDigest = opts.digest ? opts.digest(canonicalManifest(C)) : undefined;
   const execs: ExecutionRecord[] = [];
   const staleExecs: string[] = [];
   for (const [n, raw] of (opts.executions ?? []).entries()) {
@@ -607,6 +624,17 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
   };
   const suppliers = (iface: string, f: string) =>
     C.components.filter((c) => c.emits.some((e) => e.interface === iface && e.fieldsSupplied?.includes(f)));
+  /** Emitters that do not declare fieldsSupplied: what they supply is unknown (not "nothing"). */
+  const undeclaredSuppliers = (iface: string) =>
+    C.components.filter((c) => c.emits.some((e) => e.interface === iface && e.fieldsSupplied === undefined));
+  /** Changed fields the base declares and the candidate no longer does. */
+  const removedFields = (iface: string): string[] => {
+    const a = affected.get(iface);
+    const before = bIf.get(iface)?.fields;
+    const after = cIf.get(iface)?.fields;
+    if (!a || a.fields === "*" || !before || !after) return [];
+    return [...a.fields].filter((f) => before[f] && !after[f]).sort(cmp);
+  };
   const boundaryRows: ImpactReport["boundaries"] = [];
   for (const iface of [...affected.keys()].sort(cmp))
     for (const f of namedFields(iface)) {
@@ -765,6 +793,8 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
         ...new Set([
           ...namedFields(u.interface),
           ...(edgeChanged ? Object.keys(contract ?? {}).filter((f) => iface?.fields?.[f]) : []),
+          // a used field the candidate removed: the consumer still depends on it (FAIL below)
+          ...removedFields(u.interface).filter((f) => contract?.[f]),
         ]),
       ].sort(cmp);
       for (const f of iface?.fields && contract ? fieldsToCheck : []) {
@@ -796,10 +826,21 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
           continue;
         }
         if (!fc) {
-          reasons.push({ code: "field_removed", at: fa, message: `used field ${f} was removed` });
+          reasons.push({
+            code: "field_removed",
+            at: fa,
+            message: `${comp.id} uses ${f}, which ${u.interface} no longer declares`,
+          });
           continue;
         }
-        if (sup.length === 0)
+        const undeclared = undeclaredSuppliers(u.interface);
+        if (undeclared.length > 0)
+          reasons.push({
+            code: "field_supply_undeclared",
+            at: fa,
+            message: `${undeclared.map((c) => c.id).join(", ")} emit ${u.interface} without declaring fieldsSupplied: whether ${f} is supplied is unknown`,
+          });
+        else if (sup.length === 0)
           reasons.push({
             code: "field_not_supplied",
             at: fa,
@@ -888,16 +929,22 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
               x.field === f &&
               x.outcome === "passed" &&
               x.assertions.every((a) => a.passed) &&
-              tests.some((t) => t.file === x.test.file && x.test.name.includes(t.symbol)),
+              tests.some((t) => t.file === x.test.file && x.test.name === t.symbol),
           );
-          const unverified = handled.filter(
-            (v) => !runs.some((x) => x.assertions.some((a) => a.value === v)),
-          );
+          const covered = handled.filter((v) => runs.some((x) => x.assertions.some((a) => a.value === v)));
+          const unverified = handled.filter((v) => !covered.includes(v));
           if (unverified.length > 0)
             reasons.push({
               code: "enum_handling_unverified",
               at: fa,
-              message: `${list(unverified)}: no passing conformance run for this commit and candidate asserts the value${staleExecs.length ? ` (stale records: ${staleExecs.join(", ")})` : ""}`,
+              message: `${list(unverified)}: no passing conformance run of the declared test (exact name) for this commit and candidate asserts the value${staleExecs.length ? ` (stale records: ${staleExecs.join(", ")})` : ""}`,
+            });
+          // Execution Evidence trust boundary: a matching run is the producer's claim until Replay verifies it
+          if (covered.length > 0)
+            reasons.push({
+              code: "conformance_unverified",
+              at: fa,
+              message: `${list(covered)}: conformance run is unverified until Execution Evidence Replay (M3)`,
             });
         }
         const acc = cf.accepts;
@@ -979,22 +1026,42 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
         if (globalUnchecked)
           open("evidence_unchecked", "declaration evidence not checked against source", "evidence_unchecked");
         if (!rec.roundTrip) open("migration_open", "no round-trip observation", "migration_open");
+        // Execution Evidence trust boundary: an observation is not verified until Replay (M3) re-runs it
+        else
+          open(
+            "round_trip_unverified",
+            `round-trip observation ${rec.roundTrip.sha256.slice(0, 12)}… is unverified until Execution Evidence Replay (M3)`,
+          );
         if (rec.historical === undefined)
           open("historical_undecided", "no historical-data decision", "migration_open");
         if (rec.historical === "backfilled" && !rec.backfill)
           open("backfill_unevidenced", "backfilled without backfill completion evidence", "migration_open");
         if (rec.historical === "backfilled") {
           // implementation evidence shows a backfill exists; only an execution record shows it ran
-          const ran = execs.filter((x) => x.kind === "backfill" && x.migration === rec.id);
-          const ok = ran.some(
-            (x) => x.kind === "backfill" && x.outcome === "succeeded" && x.rows.failed === 0,
+          const ran = execs.filter(
+            (x): x is Extract<ExecutionRecord, { kind: "backfill" }> =>
+              x.kind === "backfill" && x.migration === rec.id,
           );
-          if (!ok)
+          const succeeded = ran.filter((x) => x.outcome === "succeeded" && x.rows.failed === 0);
+          if (ran.length > 0 && succeeded.every((x) => x.rows.processed === 0))
+            open(
+              succeeded.length > 0 ? "backfill_zero_rows" : "backfill_not_executed",
+              succeeded.length > 0
+                ? "backfill record processed zero rows: not a successful backfill"
+                : "backfill execution for this candidate did not succeed with zero failed rows",
+              "migration_open",
+            );
+          else if (ran.length === 0)
             open(
               "backfill_not_executed",
-              ran.length > 0
-                ? "backfill execution for this candidate did not succeed with zero failed rows"
-                : `no backfill execution record for this commit and candidate${staleExecs.length ? ` (stale records: ${staleExecs.join(", ")})` : ""}`,
+              `no backfill execution record for this commit and candidate${staleExecs.length ? ` (stale records: ${staleExecs.join(", ")})` : ""}`,
+              "migration_open",
+            );
+          // even a well-formed, bound, successful record is the producer's claim, not a verified execution
+          else
+            open(
+              "execution_unverified",
+              "backfill execution record is unverified until Execution Evidence Replay (M3)",
               "migration_open",
             );
         }

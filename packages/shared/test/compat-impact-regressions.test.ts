@@ -6,9 +6,9 @@ import {
   analyzeImpact,
   type ImpactReport,
   type ManifestInput,
-  manifestDigest,
   validateManifest,
 } from "../src/compat/index.js";
+import { manifestDigest, sha256Hex } from "../src/node/digest.js";
 
 /**
  * Regression tests for the adjudicated M2 review findings (independent reviewer + OpenCodeReview).
@@ -29,7 +29,7 @@ const TEL = "proofmeter.telemetry.attempt";
 const comp = (m: M, id: string) => m.components.find((c: M) => c.id === id);
 const consumes = (m: M, c: string, i: string) => comp(m, c).consumes.find((u: M) => u.interface === i);
 const run = (candidate: M, extra: Record<string, unknown> = {}) =>
-  analyzeImpact(real(), candidate, { readSource, ...extra });
+  analyzeImpact(real(), candidate, { readSource, digest: sha256Hex, ...extra });
 const eff = (r: ImpactReport, id: string) => r.effects.find((x) => x.effect === id);
 const party = (r: ImpactReport, c: string, role: string, i: string) =>
   r.parties.find((p) => p.component === c && p.role === role && p.interface === i);

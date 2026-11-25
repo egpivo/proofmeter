@@ -1,8 +1,8 @@
 # Aevum Live Payment — Milestone 1
 
-**Status (2026-11-25): blocked on H2 and on separate Owner approval.** Nothing in this document has been signed or broadcast. Sections 2–3 below record the **2026-11-24** preflight (block 3,960,920) and are superseded by a fresh preflight; do not reuse their state. The Owner setup transactions and the first Claude payment are a **plan**.
+**Status (2026-11-25): H2 implemented and reviewed on `feat/h2-signing-boundary` (pending merge); blocked on separate Owner approval.** Nothing in this document has been signed or broadcast. Sections 2–3 below record the **2026-11-24** preflight (block 3,960,920) and are superseded by a fresh preflight; do not reuse their state. The Owner setup transactions and the first Claude payment are a **plan**.
 
-**Revised gate for this milestone.** Required before the first limited live purchase: H1, H3, H4 (implemented) and H2 (fresh pre-sign chain/vault/deployment/signer checks, in progress). H5 (RPC/explorer cross-verification) and H6 (disagreement ledger, timeout demo) are **not** prerequisites for this one purchase, but remain required for the full demo. The first purchase keeps the existing Provider on-chain RPC verification, the Agent's independent verification and the delivery-integrity checks; it has no explorer corroboration.
+**Revised gate for this milestone.** Required before the first limited live purchase: H1, H3, H4 (implemented) and H2 (fresh pre-sign chain/vault/deployment/signer checks, implemented, pending merge). H5 (RPC/explorer cross-verification) and H6 (disagreement ledger, timeout demo) are **not** prerequisites for this one purchase, but remain required for the full demo. The first purchase keeps the existing Provider on-chain RPC verification, the Agent's independent verification and the delivery-integrity checks; it has no explorer corroboration.
 
 Scope after both gates pass: the approved Owner setup transactions and **one** Claude payment. Required harness controls must be implemented and tested first. Codex and the full demo need separate authorization; each live payment still needs separate explicit approval.
 

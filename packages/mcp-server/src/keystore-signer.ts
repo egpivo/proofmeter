@@ -1,5 +1,5 @@
 import { createDecipheriv, pbkdf2Sync, scryptSync, timingSafeEqual } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import { AEVUM_CHAIN_ID, policyVaultAbi, ZERO_ATTESTATION } from "@proofmeter/shared";
 import {
@@ -166,18 +166,33 @@ export interface KeystoreSignerOptions {
   forbiddenDirs?: string[];
 }
 
+const inside = (dir: string, path: string) => {
+  const rel = relative(dir, path);
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+};
+const real = (p: string) => {
+  try {
+    return realpathSync(p);
+  } catch {
+    return resolve(p); // a forbidden dir that does not exist can only match lexically
+  }
+};
+
 function assertPrivateFile(path: string, what: string, forbiddenDirs: string[]) {
   if (!isAbsolute(path)) throw new KeystoreError(`${what} path must be absolute`);
-  for (const d of forbiddenDirs) {
-    const rel = relative(resolve(d), resolve(path));
-    if (rel === "" || (!rel.startsWith("..") && !isAbsolute(rel)))
-      throw new KeystoreError(`${what} must not be inside ${d}`);
-  }
   let st: ReturnType<typeof statSync>;
+  let target: string;
   try {
     st = statSync(path);
+    // the file actually opened: every symlink (the file itself or any parent directory) resolved
+    target = realpathSync(path);
   } catch {
     throw new KeystoreError(`${what} not found`);
+  }
+  for (const d of forbiddenDirs) {
+    // lexical and real containment, against the lexical and the real forbidden directory
+    if (inside(resolve(d), resolve(path)) || inside(real(d), target))
+      throw new KeystoreError(`${what} must not be inside ${d}`);
   }
   if (!st.isFile()) throw new KeystoreError(`${what} is not a regular file`);
   if (process.platform !== "win32" && (st.mode & 0o077) !== 0)

@@ -24,6 +24,8 @@ M2 compares declarations; it doesn't observe behaviour. Each case below stays UN
 - **A dropped prerequisite.** When an effect stops listing an interface as a prerequisite, the result is `prerequisite_removed`: UNKNOWN, plus any verdict this change produces on that interface.
 - **Execution records and round-trip observations.** These give `execution_unverified`, `round_trip_unverified` and `conformance_unverified`.
 - **`safeHandling`.** It is never PASS.
+- **A finality downgrade.** When the candidate reclassifies an effect from `external_irreversible` to `local`, the result is `finality_downgrade_unverified`. The effect is still evaluated as `external_irreversible` (`effectiveFinality`), so the review level stays at least operator_review. Only Replay can show that the external behaviour actually changed.
+- **Undeclared field supply at a rejecting consumer.** If a consumer rejects unknown fields and an emitter omits `fieldsSupplied`, a field no declared emitter supplies is UNKNOWN (`rejected_field_supply_unknown`), never treated as absent.
 
 ## 3. Removal policy
 

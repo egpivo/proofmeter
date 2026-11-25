@@ -127,6 +127,11 @@ export interface EffectRow {
    * this change on the component's edges for it).
    */
   prerequisites: Array<{ interface: string; verdict: Verdict; roles: string[] }>;
+  /**
+   * Finality the rules were applied with. A candidate that reclassifies a base external_irreversible effect
+   * as local is still evaluated as external_irreversible: its own declaration cannot lower the review level.
+   */
+  effectiveFinality: ManifestEffect["finality"];
   decision: Decision;
   rule: Rule;
   reasons: Reason[];
@@ -869,7 +874,9 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
           ...(edgeChanged ? Object.keys(contract ?? {}).filter((f) => iface?.fields?.[f]) : []),
           // a used field the candidate removed: the consumer still depends on it (FAIL below)
           ...removedFields(u.interface).filter((f) => contract?.[f]),
-          ...(nowRejects ? Object.keys(iface?.fields ?? {}).filter((f) => !contract?.[f]) : []),
+          ...(nowRejects || (u.unknownFields === "reject" && a?.fields === "*")
+            ? Object.keys(iface?.fields ?? {}).filter((f) => !contract?.[f])
+            : []),
         ]),
       ].sort(cmp);
       for (const f of iface?.fields && contract ? fieldsToCheck : []) {
@@ -892,17 +899,30 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
           status: "not_supplied",
         };
         if (!cf) {
+          // a field the consumer does not use reaches it newly when the policy just became reject, the field
+          // is new, or no base emitter explicitly supplied it
+          const baseSup = B.components.filter((c) =>
+            c.emits.some((e) => e.interface === u.interface && e.fieldsSupplied?.includes(f)),
+          );
           if (
-            (!old || nowRejects) &&
             u.unknownFields === "reject" &&
-            sup.length > 0 &&
+            (nowRejects || !old || baseSup.length === 0) &&
             readStatus.status === "preserved"
-          )
-            reasons.push({
-              code: "unknown_field_rejected",
-              at,
-              message: `${old ? "field" : "new field"} ${f} reaches a consumer that ${old ? "now " : ""}rejects unknown fields`,
-            });
+          ) {
+            const undeclared = undeclaredSuppliers(u.interface);
+            if (sup.length > 0)
+              reasons.push({
+                code: "unknown_field_rejected",
+                at,
+                message: `${old ? "field" : "new field"} ${f} reaches a consumer that rejects unknown fields (supplied by ${sup.map((c) => c.id).join(", ")})`,
+              });
+            else if (undeclared.length > 0)
+              reasons.push({
+                code: "rejected_field_supply_unknown",
+                at,
+                message: `${undeclared.map((c) => c.id).join(", ")} emit ${u.interface} without declaring fieldsSupplied: whether ${f}, which this consumer rejects, is supplied is unknown`,
+              });
+          }
           continue;
         }
         if (!fc) {
@@ -1171,6 +1191,8 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
       // prerequisites the base declared and the candidate dropped: the dependency is only asserted gone
       const baseEff = bComp.get(comp.id)?.effects.find((x) => x.id === eff.id);
       const dropped = (baseEff?.prerequisites ?? []).filter((p) => !eff.prerequisites.includes(p));
+      const downgraded = baseEff?.finality === "external_irreversible" && eff.finality === "local";
+      const finality: ManifestEffect["finality"] = downgraded ? "external_irreversible" : eff.finality;
       const prereqs = eff.prerequisites.filter(
         (p) =>
           own ||
@@ -1185,6 +1207,12 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
         continue;
       }
       const reasons: Reason[] = [];
+      if (downgraded && baseEff)
+        reasons.push({
+          code: "finality_downgrade_unverified",
+          at: `components[${comp.id}].effects[${eff.id}]`,
+          message: `reclassified ${baseEff.kind}/${baseEff.recovery}/external_irreversible -> ${eff.kind}/${eff.recovery}/local; a declaration does not establish that the external behaviour changed (Replay, M3): evaluated as external_irreversible`,
+        });
       const pre: EffectRow["prerequisites"] = [];
       let pathLoss = false;
       let openRequired = false;
@@ -1279,8 +1307,8 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
         ? 1
         : openRequired
           ? 2
-          : vs.includes("UNKNOWN")
-            ? eff.finality === "external_irreversible"
+          : vs.includes("UNKNOWN") || downgraded
+            ? finality === "external_irreversible"
               ? 3
               : 4
             : pathLoss
@@ -1297,6 +1325,7 @@ export function analyzeImpact(base: unknown, candidate: unknown, opts: ImpactOpt
         ...(eff.compensatedBy ? { compensatedBy: eff.compensatedBy } : {}),
         ...(eff.limits ? { limits: eff.limits } : {}),
         prerequisites: pre,
+        effectiveFinality: finality,
         decision: RULES[rule].decision,
         rule,
         reasons: [...dedup.values()].sort((a, b) => cmp(`${a.at}|${a.code}`, `${b.at}|${b.code}`)),

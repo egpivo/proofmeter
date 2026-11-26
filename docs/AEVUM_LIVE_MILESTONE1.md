@@ -104,7 +104,7 @@ cast send $V "createSession(address,uint256,uint256,uint48,bytes32[])" $CLAUDE 1
   --account pm-owner --rpc-url $R --legacy                                                                    # O5
 ```
 
-About 97k gas in total, about 0.0001 tQDAY. After O5, rerun `preflight:aevum`. Expected: Claude `canPayNow: true` and `claudePaySimulation: would succeed`.
+In total 28,932 + 29,805 + 67,626 = 126,363 gas, about 0.000126 tQDAY at 1 gwei (re-estimated 2026-11-26, block 4,131,796; unchanged). After O5, rerun `preflight:aevum`. Expected: Claude `canPayNow: true` and `claudePaySimulation: would succeed`.
 
 **Resulting bounds.** The Claude key can make exactly one 10,000 payment, by both its session cap and the owner cap, and only to the demo service. A second payment would revert `SessionCapExceeded` and `OwnerCapExceeded`.
 
@@ -146,8 +146,26 @@ Shell access cannot be fenced off completely by path rules, so keep Bash prompts
 pnpm build && node packages/provider-api/dist/server.js
 ```
 
-Terminal 2 configures the signer:
+**Pinned MCP database (required before either MCP process starts).** The Claude session's live journal is fixed to one absolute path:
+
+```
+$HOME/.proofmeter/live/mcp-claude-aevum.sqlite
+```
+
+The first live run binds the Claude session key to the `MCP_DB` it starts with, permanently (`~/.proofmeter/sessions/<address>.json`). Without `MCP_DB` the server falls back to `.proofmeter/mcp-claude.sqlite` relative to its working directory, so route (a) and route (b) could silently use different journals and lose pending-payment reconciliation. Therefore:
+
+- **Do not start the MCP server by either route until `MCP_DB` is exported as the absolute path above.** Never use a relative path or the default.
+- Route (a) and route (b) must use **exactly** this path. Never point Claude at a second database for the same session key.
+- Create the directory once, private to the Owner, from the Owner terminal:
+  ```bash
+  ( umask 077; mkdir -p "$HOME/.proofmeter/live" ) && chmod 700 "$HOME/.proofmeter/live"
+  ```
+  Start the MCP process with `umask 077` in effect, so the SQLite file and its `-wal`/`-shm` siblings are created `0600`. Check with `ls -la ~/.proofmeter/live` (directory `drwx------`, files `-rw-------`).
+
+Terminal 2 configures the signer and the pinned database:
 ```bash
+umask 077
+export MCP_DB="$HOME/.proofmeter/live/mcp-claude-aevum.sqlite"
 export PROOFMETER_RUNTIME=claude PROOFMETER_SESSION_ADDRESS=0xaFF4162a12273309944E3a9E018b9e3E1c269eCA
 export PROOFMETER_SIGNER=keystore PROOFMETER_KEYSTORE_PATH=$HOME/.foundry/keystores/pm-claude
 export PROOFMETER_KEYSTORE_PASSWORD_FILE=$HOME/.proofmeter/secrets/pm-claude.password
@@ -159,9 +177,9 @@ Then use **either** route:
   ```bash
   pnpm --filter @proofmeter/integration-tests purchase:claude -- --confirm-live-payment --expect-generation 2
   ```
-- (b) Register the same server in Claude Code (env as above) and have Claude call `pay_and_call {"resource":"/v1/market-data/ETH","maxAmountRaw":"10000"}`.
+- (b) Register the same server in Claude Code with the same environment, **including `MCP_DB` set to the absolute path above** (write it out in full in the MCP server `env`; `$HOME` is not expanded there), and have Claude call `pay_and_call {"resource":"/v1/market-data/ETH","maxAmountRaw":"10000"}`.
 
-Route (a) passes the MCP child **only an explicit environment allowlist**: `PATH`, `HOME`, the `PROOFMETER_*` signer, network and provider settings, `MCP_DB` and `OPS_DB`. Everything else in the parent shell is dropped, including cloud credentials, tokens, `NODE_OPTIONS` and API keys (`scripts/child-env.ts`).
+Route (a) passes the MCP child **only an explicit environment allowlist**: `PATH`, `HOME`, the `PROOFMETER_*` signer, network and provider settings, `MCP_DB` and `OPS_DB`. Everything else in the parent shell is dropped, including cloud credentials, tokens, `NODE_OPTIONS` and API keys (`scripts/child-env.ts`). `MCP_DB` is on that allowlist, so the exported pinned path reaches the child unchanged; if it is unset the child would fall back to the relative default, which this runbook forbids.
 
 After the Agent's own verification, route (a) re-reads the transaction receipt independently. The explorer cross-check (H5) is deferred until after this first limited purchase, so the explorer row below is recorded for information only, not as a delivery gate. **The purchase fails closed and does not deliver the resource unless all of the other assertions hold:**
 
@@ -194,6 +212,7 @@ Expected post-state after the payment:
 - [ ] 1 `revokeSession(CODEX)`
 - [ ] 2 `setOwnerCap(40000)`
 - [ ] 3 `createSession(CLAUDE, 10000, 10000, 1797033600, [SVC])`
+- [ ] `MCP_DB` exported as `$HOME/.proofmeter/live/mcp-claude-aevum.sqlite` (directory `0700`, `umask 077`) before any MCP process starts
 - [ ] One Claude payment of 10,000 raw via route (a) or (b)
 
 Not part of M1: approve, deposit, the velocity change, any other Codex action, and the full-demo configuration.

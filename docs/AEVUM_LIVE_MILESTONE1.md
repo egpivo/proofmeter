@@ -117,7 +117,7 @@ For the nine-payment velocity scenario after M1:
 | Step | Call |
 |---|---|
 | Funding | The Owner will transfer 0.10 tUSD8 (100,000 raw) from the faucet wallet to `pm-owner` before full-demo preparation (outside this repo; not part of this milestone) |
-| Approve, deposit | Post-M1 the vault holds 10,000 and the Owner 50,000 (150,000 after the faucet transfer). Nine payments need a vault balance ≥ 90,000, so `approve(V, 80000)`, then `deposit(80000)` |
+| Approve, deposit | Post-M1 the vault holds 10,000 and the Owner 50,000 (150,000 after the faucet transfer). Nine payments need a vault balance ≥ 90,000, so `approve(V, 80000)`, then `deposit(80000)`. **Budget gap:** the nine payments cover scenarios 1–4 only; a live scenario 5 (timeout) needs a tenth (see [DEMO_RUNBOOK Part B](DEMO_RUNBOOK.md)) |
 | Owner cap | `setOwnerCap(130000)`: ownerSpent 40,000 after M1, plus 90,000 headroom |
 | Velocity | `setVelocity(30000, 120)`: **30,000 raw per 120 s**, the full-demo configuration |
 | Claude | Generation 2 will have spent its 10,000 cap. Revoke, then `createSession(CLAUDE, 10000, 60000, expiry, [SVC])` → generation 3 |
@@ -241,7 +241,13 @@ Not part of M1: approve, deposit, the velocity change, any other Codex action, a
 
 ## 6. M1 result (executed 2026-11-27): PASS
 
-Route (a), the scripted MCP client, was used. Claude Code (route b) has not made a live payment. The sanitized evidence is committed at [`deployments/evidence/aevum-m1-claude-payment.json`](../deployments/evidence/aevum-m1-claude-payment.json). It contains only public on-chain data and the demo fixture. The local evidence file, the live MCP journal and the session binding stay outside git.
+Route (a), the scripted MCP client, was used. Claude Code (route b) has not made a live payment. This was a **normal** payment: the broadcast was acknowledged and the receipt arrived. H4's timeout recovery path (lost acknowledgement → reconcile by requestId and receipt → no resend) was **not** exercised live; it is verified on local Anvil only and is scenario 5 of the full demo.
+
+The sanitized record is committed at [`deployments/evidence/aevum-m1-claude-payment.json`](../deployments/evidence/aevum-m1-claude-payment.json). It mixes two kinds of evidence:
+- **Public on-chain evidence**, re-checkable by anyone from the chain: the transaction, its receipt, the vault `Receipt` event, the vault→payee tUSD8 `Transfer`, and the vault and session state before and after.
+- **Off-chain records**, reproducible only from this run's outputs: the Agent's and Provider's verification results, the script's assertion verdicts, and the Provider's delivery metadata (quote time, delivery time, content SHA-256). The delivered body is the deterministic demo fixture. The Provider self-reports these records; they are not anchored on-chain.
+
+It contains no local paths, keys, passwords or journal contents. The local evidence file, the live MCP journal and the session binding stay outside git.
 
 | Transaction | Hash | Block | Gas used |
 |---|---|---|---|
@@ -272,6 +278,6 @@ Owner setup used 121,563 gas, about 0.000122 tQDAY. The payment cost Claude 0.00
 
 Both are covered in §4. The first failed run had already bound the Claude session to the pinned `MCP_DB`, as designed.
 
-**Preflight correction.** After M1 the preflight still reported Claude `canPayNow: true` while the simulated `pay` reverted. Readiness now mirrors the vault's checks 1–13 and lists every blocker. A new check, `readiness_matches_simulation`, fails if the readiness verdict and the simulation disagree. At block 4,222,922 it reports Claude `canPayNow: false` with blockers `SessionCapExceeded, OwnerCapExceeded`, matching the simulation.
+**Preflight correction.** After M1 the preflight still reported Claude `canPayNow: true` while the simulated `pay` reverted. Readiness is now a reporting approximation of the vault's pre-effect checks, valid under the M1 assumptions (tier 0, registry price and version). It is not a full implementation of checks 1–13; the checks it leaves to other places are listed in `tests/integration/src/payment-readiness.ts`. Every preflight read and the simulated `pay` are pinned to one block, with the same service, price and version. The new `readiness_matches_simulation` check fails if the two disagree, or if the simulation fails for any reason other than a decoded revert. Any failed check makes the preflight exit nonzero. At block 4,222,922 it reports Claude `canPayNow: false` with blockers `SessionCapExceeded, OwnerCapExceeded`, matching the simulation.
 
 **Still open:** H5 (RPC/explorer cross-verification), H6 (disagreement ledger, timeout demo), a live route (b) Claude Code payment, and the full five-scenario demo. M1 does not complete scenario 1 of the full demo.

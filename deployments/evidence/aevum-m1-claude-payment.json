@@ -3,9 +3,14 @@
   "milestone": "M1 limited live payment (Aevum testnet)",
   "result": "PASS",
   "sanitization": "Public on-chain data and the deterministic demo fixture only. No local paths, keystores, passwords, SQLite journals or session bindings. Copied verbatim from the local evidence file written by purchase:claude; that file and the live MCP journal stay outside git.",
+  "evidenceKinds": {
+    "onchainPublic": "transaction, transaction receipt, the PolicyVault Receipt event, the vault-to-payee tUSD8 Transfer, and the stateBefore/stateAfter reads. Anyone can re-check these against chain 44005.",
+    "offchainRecorded": "evidence.agentVerification, evidence.independentCheck, evidence.audit.verificationChecks, evidence.audit.deliveryMetadata and evidence.resource. These are this run's outputs, self-reported by the Agent, Provider and script, and not anchored on-chain. The resource is the deterministic demo fixture."
+  },
   "sourceEvidenceSha256": "a67d9036a8bbe2fe1eaaad80418ec4954d222a4beed5cd8e21ef8abf41d8ed3d",
   "route": "(a) scripted MCP client (tests/integration/scripts/claude-purchase.ts) driving the ProofMeter MCP server over stdio; not Claude Code (route b)",
   "verification": "RPC only (Provider on-chain verification, Agent independent verification, script receipt re-read). Explorer cross-check (H5) and disagreement ledger (H6) not yet implemented.",
+  "h4TimeoutRecovery": "not exercised: a normal payment, with the broadcast acknowledged; no ambiguous outcome occurred",
   "transaction": {
     "hash": "0xc50573fd08065ee8bbd98db41386af22a661c823fcc54b2b2f374d410ecc4ee9",
     "blockNumber": 4220308,

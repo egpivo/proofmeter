@@ -103,12 +103,31 @@ The existing deployment (vault `0xc94a9A0CEDA9e43FFbc686b5212dB74791D847A0`) aft
 
 | Parameter | Proposed | Why |
 |---|---|---|
-| `setOwnerCap` | **130,000** (lifetime; ownerSpent is 40,000) | Headroom 90,000 = the 9 scenario payments |
+| `setOwnerCap` | **130,000** (lifetime; ownerSpent is 40,000); 140,000 if scenario 5 runs live | Headroom 90,000 = the 9 payments of scenarios 1–4; see the budget gap below |
 | Vault balance needed | ≥ 90,000 → **deposit ≥ 80,000** | The vault holds 10,000. The Owner's 50,000 is not enough, so the planned 100,000 faucet transfer to `pm-owner` comes first |
 | `setVelocity` | **30,000 / 120 s** | Same dynamics as the Anvil scenario |
 | Claude | `revokeSession(claude)`, then `createSession(claude, 10000, 60000, now+24h, [svc])` → generation 3 | Generation 2 is still active (unexpired), so it cannot be recreated without a revoke (`SessionStillActive`) |
 | Codex | `createSession(codex, 10000, 60000, now+24h, [svc])` → generation 2 | Already revoked in M1 |
 | Summary profile | `PROOFMETER_SUMMARY_PROFILE=demo`, `PROOFMETER_CLOCK=wall` | No time warps on a live chain |
+
+### Payment budget and the timeout scenario (gap)
+The nine payments cover scenarios 1–4 (velocity, shared budget, revoke and renew), counted from A.4:
+
+| # | Payer | Purpose |
+|---|---|---|
+| 1 | Claude | first payment |
+| 2–4 | Codex | baseline #1–#3 |
+| 5–7 | Codex | burst |
+| — | Claude | blocked by `VelocityCapExceeded`: simulated only, no transaction, no spend |
+| 8 | Claude | retry after decay |
+| 9 | Codex | after Claude is revoked and Codex renewed |
+
+**Scenario 5 (H6, RPC-timeout recovery) is not inside these nine.** Its pass condition is exactly one mined payment, so a live run needs a **tenth payment of 10,000**. If it is run live:
+- `setOwnerCap(140000)` instead of 130,000;
+- vault ≥ 100,000, so `approve` and `deposit(90000)` instead of 80,000. The Owner's 150,000 after the faucet transfer still covers it.
+- Run it on a session with remaining cap, for example Claude generation 3 before it is revoked: 2 of 6 payments used. Space it at least one half-life (120 s) after the last payment, so velocity does not block it.
+
+The alternative is to show scenario 5 on local Anvil only and keep the nine-payment budget. This document does not decide between the two. The Owner chooses when approving the full-demo setup.
 
 ### Owner actions needing separate, explicit approval
 Each one is run by the Owner from their own terminal with `--account pm-owner --legacy`. None will be run by an agent. Exact calldata comes from a fresh preflight at that time.

@@ -21,7 +21,7 @@ No Solidity changes are in scope. Every Owner transaction—including funding, t
 | H3 | Durable payment journal: tx hash, nonce, quote binding persisted before broadcast | Implemented, locally validated (PR #14) |
 | H4 | No-double-pay reconciliation by tx hash, requestId, Receipt and nonce evidence | Implemented, locally validated (PR #14) |
 | H5 | Provider RPC-versus-explorer cross-verification gate (§5) | Implemented and locally validated (#20); historical M1 corroborated (read-only); no live H5-gated delivery yet |
-| H6 | Disagreement ledger and the RPC-timeout fault-injection demo (§7, §10) | Implemented on local Anvil (draft PR); the Aevum run of scenario 5 is prepared, not executed |
+| H6 | Disagreement ledger and the RPC-timeout fault-injection demo (§7, §10) | Implemented and locally validated (#22); the live Aevum recovery (scenario 5) is prepared, not executed |
 | Compat M1/M2 | Component manifest and Impact engine | Implemented and merged (PR #15) |
 | Compat M3 | Execution-evidence Replay | Pending |
 
@@ -30,7 +30,7 @@ No Solidity changes are in scope. Every Owner transaction—including funding, t
 - The first purchase still keeps the existing Provider on-chain RPC verification, the Agent's independent verification and the delivery-integrity checks.
 - Without H5 the first purchase is verified through the configured RPC only; it has no explorer corroboration.
 - **M1 result (2026-11-27): PASS.** One 10,000-raw payment, tx `0xc50573fd…4ee9`, block 4,220,308. All Provider, Agent and script receipt checks passed, through RPC only. It was driven by the scripted MCP client (`scripts/claude-purchase.ts`), not by Claude Code. Exercised live on the normal path: the H1 outcome envelope, the H3 payment journal (the intent was recorded before broadcast and settled by receipt), and the H2 signing boundary. **H4 timeout recovery was not exercised live:** no broadcast acknowledgement was lost, so reconciling an ambiguous outcome without a resend is verified only on local Anvil. Two attempts failed closed before signing: the keystore file permissions, then a wrong password file. H5/H6 were not exercised. See [AEVUM_LIVE_MILESTONE1 §6](AEVUM_LIVE_MILESTONE1.md).
-- **H6 (draft, under review).**
+- **H6 (#22, merged).** With H6, **H1–H6 are implemented and locally validated**. Live H5 delivery and live H6 recovery on Aevum are still pending.
   - **Ledger:** a separate, versioned, append-only SQLite ledger (`proofmeter.disagreement/v1`). It refuses to open a path that aliases a payment journal, audit, quote or telemetry database (by path, symlink or contents). UPDATE and DELETE are refused by triggers. This is **not tamper-proof**: anyone with write access to the file can drop the triggers. Status is derived from appended resolutions, and a resolution never authorizes a payment.
   - **Classification at the recording site:** `safeRecord` writes only confirmed conflicting observations:
     - `rpc_vs_explorer`: an H5 `explorer_mismatch` or block identity mismatch, with field-level RPC and explorer values;

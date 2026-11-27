@@ -369,3 +369,41 @@ curl -s http://127.0.0.1:8402/health   # must include "ledgerWriteFailures"
 - Also make sure no older Provider, indexer or dashboard is running (`pgrep -fl 'provider-api/dist/server.js'` shows exactly one).
 - Start the Provider in the foreground and watch for "Server listening". An `EADDRINUSE` error means a stale process owns the port.
 - After a payment, confirm `settlementEvidence.explorer.status` is `agree` in the tool result. If it is absent, stop and investigate.
+
+## 13. Scenario 3 (velocity enforcement) plan, prepared 2026-11-27; NOT executed
+State before the burst (read-only): P1–P4 delivered with H5 `agree`. `ownerSpent` 80,000, remaining 60,000 (exactly six payments), Vault 60,000, Codex generation 2 spent 30,000, Claude generation 3 spent 10,000. Velocity cap 30,000, half-life 120 s. The accumulator was 4,850 at 13:45:19 UTC and is decaying.
+
+### 13.1 The contract's exact rule
+`_decayedAccumulator() = acc × 2^(−(block.timestamp − lastUpdate) / halfLife)` (UD60x18 `exp2`, rounded down). `pay` allows a payment only if `decayed + amount ≤ baseVelocityCap`, evaluated at the **mined block's timestamp**. So a 10,000 payment is allowed while the decayed accumulator is ≤ 20,000. Time until the accumulator `A` falls to 20,000 is `120 × log2(A / 20,000)` s.
+
+### 13.2 Sequence
+P5, P6, P7 (Codex, 10,000 each) → **Claude attempt** (must revert `VelocityCapExceeded`, a simulation-only refusal) → P8 (Claude, after decay) → then P10, O8–O10 and P9 as in section 4.
+- **Start the burst only from a low accumulator.** The three payments succeed only if the accumulator at P5 is ≤ about 1,900 (10 s gaps), 4,000 (20 s), 6,400 (30 s) or 9,100 (40 s). Recommended: start with ≤ 600, which the decay reaches at about 13:51:20 UTC (303 at 13:53:20, 152 at 13:55:20).
+- **Window for the Claude attempt** (start 600, gap g between P5/P6/P7): the attempt is blocked for 64 s (g = 10), 54 s (20), 45 s (30), 36 s (40), 27 s (50) and 19 s (60) after the P7 block. The measured attempt latency after P7 is 19–29 s (H5 delivery about 8 s, switching terminal and typing "go" 10–20 s, quote and simulation about 1 s). So keep the gap **≤ 40 s**; at 60 s the window is too short.
+- **P8** is allowed once the accumulator is ≤ 20,000 again (about 45 s after P7 at g = 30). After a payment lands near 29,700, the next one needs about 68 s of decay.
+- **Measured latency (journal):** quote → signed about 2 s; mined at signing; confirmed about 2–4 s; with H5, delivered 10–12 s after the quote (6–8 s after confirmation). Without H5 it was 6 s.
+- **Unintended payment risk:** if the attempt lands after the window closes, `pay_and_call` would actually pay 10,000. It takes the slot meant for P8, so the budget still holds, but the demonstration of the block is lost. The watcher shows the remaining window live.
+
+### 13.3 Environments, both staged before the burst
+- **Codex:** the session from P2 stays open (`--no-daemon`, live signing on), with MCP server pid 49437. Each payment still needs a separate "go". `maxAmountRaw` must be a JSON string.
+- **Claude Code:** per-run files exist (`claude-mcp.json`, `claude-settings.json`, mode 0600, paths only). Launch with `claude --mcp-config … --strict-mcp-config --settings …` in a second terminal. Then give it the staged prompt that waits for "go".
+- **Read-only watcher:** `~/.proofmeter/live/run/velocity-watch.sh` prints every 4 s: block, accumulator, seconds until 10,000 is allowed again, `ownerSpent`, and the simulated `pay` result for Claude and Codex. It logs JSONL to `~/.proofmeter/live/run/velocity-evidence-<ts>.jsonl` (mode 0600). It uses no keys: `eth_call` only.
+- **Both MCP servers have live signing on at the same time during the burst.** Exit both and delete the per-run files afterwards.
+- **Before every payment:** the Owner checks the watcher line (`Codex: OK` / the expected result), and approves each payment separately.
+
+### 13.4 Verification of the blocked Claude attempt
+- **Result:** the tool returns `VelocityCapExceeded` (not another policy error), with the meter block.
+- **Chain, unchanged:** Claude's nonce (3), `ownerSpent`, the Vault balance, the Receipt and Transfer events, and Claude's session spent (10,000).
+- **Claude journal:** the new row is pre-sign (`quoted`/`validated`/`simulated` then `rejected`), reason `VelocityCapExceeded`, with no tx hash and no `payment_attempts` row, so nothing was signed or broadcast.
+- **Provider:** one new quote stays `issued`, never settled (the 402 quote is expected).
+- **Dashboard and ledgers:** a blocked entry from off-chain telemetry ("No transaction broadcast — off-chain simulation"); both disagreement ledgers stay empty (a policy denial is not a disagreement).
+
+### 13.5 Why the dashboard says "insufficient baseline"
+Rule R1 (`packages/shared/src/summaries.ts`, demo profile): compare spend in the current window `[now−300 s, now)` with the average per-300-s spend over the baseline `[now−1200 s, now−300 s)`. It needs **at least 3 receipts of that session inside the baseline**, and a non-zero baseline. The exception fires at ratio ≥ 3.
+- **Codex receipts (block time):** P2 13:14:03, P3 13:39:33, P4 13:42:17 (the 2026-11-23 receipts are far outside).
+- **No evaluation time works:** the baseline can hold P3 and P4 (13:47:17–13:59:33 UTC) but never P2, so at most **2** of the 3 required. The dashboard reads "0 receipt(s)" when evaluated at 13:44, because the window excludes the most recent 5 minutes. A burst now would read "2 receipt(s) in baseline, need 3".
+- **Consequence:** the on-chain behavior (three payments, the block, the retry) is unaffected, but the "Codex spent 3x its baseline rate" line will **not** appear. Nothing will be fabricated.
+- **Options:**
+  1. **Accept it (recommended).** The velocity gauge, the blocked timeline entry and the on-chain facts carry scenario 3.
+  2. **Extend the budget:** a third Codex baseline payment inside the same 15-minute window needs a seventh payment (a higher `setOwnerCap` and another `deposit`, each its own Owner approval), and the whole burst would then have to finish by about 13:59:33. Not practical now.
+  3. **Skip live scenario 5** (do it on local Anvil only) to free one payment. The baseline timing is still too tight.

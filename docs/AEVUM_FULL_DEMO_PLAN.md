@@ -247,3 +247,101 @@ All on chain 44005. Every successful receipt was checked against its prepared ca
 - **Claude:** generation 3, 0 / 60,000, `canPayNow: true`, simulated payment would succeed.
 - **Codex:** generation 2, 0 / 60,000, `canPayNow: true`, simulated payment would succeed.
 - **Live signing:** disabled and unconfigured; no MCP server running.
+
+## 11. P1 run sheet (prepared 2026-11-27; NOT executed)
+P1 is the first demo payment: Claude, generation 3, one `pay_and_call` of 10,000 raw through **real Claude Code**. This sheet is not authorization. The Owner approves the run explicitly, and approves the payment again at the Claude Code permission prompt.
+
+### 11.1 Read-only baseline (verified before P1)
+The read-only Provider, ops indexer and dashboard run on the approved persistent paths. No MCP server is running, and live signing is off.
+
+| Item | Observed (block ≈ 4,247,390) |
+|---|---|
+| Provider `127.0.0.1:8402` | `/health` → chain 44005, vault `0xc94a…47A0`. `PROVIDER_DB=<HOME>/.proofmeter/live/provider-aevum.sqlite`. The H5 explorer is mandatory and pinned to `https://explorer-test.qday.info` |
+| Ops indexer `127.0.0.1:8403` | indexed from the deployment block, `status: ok`. `INDEXER_DB`, `OPS_DB` under `<HOME>/.proofmeter/live/`; `PROOFMETER_SUMMARY_PROFILE=demo`; `POLL_SECONDS=2` |
+| Dashboard `127.0.0.1:5173` | Vite dev server, proxying `/ops` to 8403 |
+| Owner cap / spent / remaining | 0.140000 / 0.040000 / **0.100000** tUSD8 (140,000 / 40,000 / 100,000 raw) |
+| Vault balance | **0.100000** tUSD8 (100,000 raw) |
+| Velocity | cap **0.030000** tUSD8 (30,000 raw), half-life **120 s**, accumulator ≈ 0 |
+| Claude | **generation 3**, spent 0 of 0.060000 tUSD8, per-tx cap 0.010000, active, expiry 2026-12-12 |
+| Codex | **generation 2**, spent 0 of 0.060000, per-tx cap 0.010000, active, same expiry |
+
+**Dashboard checks (rendered in a browser):**
+- **Shared budget bar:** Claude 0.02 (2 receipts: M1 plus the 2026-11-23 smoke test) + Codex 0.02 (2) + Remaining 0.10 = OwnerCap 0.14, matching `ownerSpent − receipts = 0`.
+- **Velocity gauge:** accumulator 0.000002 against a 0.03 cap, with a projection labelled "Derived projection assuming no new payments (not historical observations)".
+- **Timeline:** 9 events; each payment and revocation links to `explorer-test.qday.info/tx/<hash>`, including M1 (`0xc50573…cc4ee9`) and O5 (`0x31df50…ccce6c`).
+- **Provenance labels:** "On-chain fact" for chain reads and events, and "Derived summary" for projections and rate summaries. The receipts table shows "Receipt ↔ Transfer verified", which is the indexer's own chain-level check. **M1 is not shown as explorer-corroborated**: H5 delivery evidence (`settlementEvidence`) isn't displayed on the dashboard at all.
+
+**Observations to keep in mind (no code changed):**
+1. **Reconciliation label.** The "segments may be incomplete" note appears whenever the indexer checkpoint is behind the head, which is nearly always on a chain with 1 s blocks. The difference figure (`ownerSpent − receipts = 0`) is exact; treat the label as conservative.
+2. **Timeline.** It lists payments and revocations only. `createSession` events (O6 and O7) are not shown.
+3. **Console.** React logs a duplicate-key warning for two identical "Claude session was revoked successfully" summary lines (two real revocations). It's cosmetic.
+4. **Deny rules.** `~/.claude/settings.json` has **no** `permissions.deny` rules, so the keystore and secrets path protections are not active. Section 11.3 adds them for the run only.
+
+### 11.2 Preconditions the Owner must complete first
+- Nothing in the P1 run needs Codex. The Codex steps in section 5.1 are needed before P2.
+- `~/.foundry/keystores/pm-claude` is `0600` and `~/.proofmeter/secrets/pm-claude.password` is `0600` (both verified by listing).
+- Claude's session binding stays `~/.proofmeter/sessions/0xaff4….json` → `<HOME>/.proofmeter/live/mcp-claude-aevum.sqlite`. The same `MCP_DB` value is used in the config below.
+
+### 11.3 Per-run files (create only after approval; mode 0600; paths only, no secrets)
+```zsh
+umask 077; export L=$HOME/.proofmeter/live; mkdir -p $L/run && chmod 700 $L/run
+```
+`$L/run/claude-mcp.json` (replace `<HOME>` and `<REPO>` with absolute paths; `$HOME` is not expanded here):
+```json
+{ "mcpServers": { "proofmeter-claude": {
+  "command": "node", "args": ["<REPO>/packages/mcp-server/dist/main.js"],
+  "env": {
+    "PROOFMETER_RUNTIME": "claude",
+    "PROOFMETER_SESSION_ADDRESS": "0xaFF4162a12273309944E3a9E018b9e3E1c269eCA",
+    "PROOFMETER_SIGNER": "keystore",
+    "PROOFMETER_KEYSTORE_PATH": "<HOME>/.foundry/keystores/pm-claude",
+    "PROOFMETER_KEYSTORE_PASSWORD_FILE": "<HOME>/.proofmeter/secrets/pm-claude.password",
+    "PROOFMETER_ENABLE_LIVE_SIGNING": "44005",
+    "PROOFMETER_MAX_PAYMENT_RAW": "10000",
+    "PROOFMETER_MAX_FEE_WEI": "2000000000000000",
+    "PROOFMETER_PROVIDER_URL": "http://127.0.0.1:8402",
+    "MCP_DB": "<HOME>/.proofmeter/live/mcp-claude-aevum.sqlite",
+    "OPS_DB": "<HOME>/.proofmeter/live/ops-aevum.sqlite",
+    "PROOFMETER_DISAGREEMENT_DB": "<HOME>/.proofmeter/live/disagreements-claude.sqlite"
+  } } } }
+```
+`$L/run/claude-settings.json` (per-run deny rules; path rules don't fence the shell completely, so keep Bash prompts on and never auto-approve):
+```json
+{ "permissions": { "deny": [
+  "Read(~/.foundry/keystores/**)", "Read(~/.proofmeter/secrets/**)", "Read(~/.proofmeter/sessions/**)",
+  "Edit(~/.proofmeter/**)", "Write(~/.proofmeter/**)"
+] } }
+```
+
+### 11.4 Launch (Owner terminal; default permission mode, so the payment tool prompts)
+```zsh
+cd <REPO>
+claude --mcp-config $L/run/claude-mcp.json --strict-mcp-config --settings $L/run/claude-settings.json
+```
+`--strict-mcp-config` loads only the ProofMeter server, and nothing is written to user or project MCP settings. Don't use `--allowedTools` or `--permission-mode bypassPermissions`: the Owner must see the prompt for `mcp__proofmeter-claude__pay_and_call` and approve that one call.
+
+Prompt for Claude Code:
+> Call the `pay_and_call` tool of the `proofmeter-claude` MCP server exactly once with resource `/v1/market-data/ETH` and `maxAmountRaw` `10000`. Do not retry, do not call it again, and do not call any other tool except `get_receipts` afterwards. If the result is an error or `pending`, stop and show me the full result.
+
+If the result is `broadcast_unknown` or any pending outcome, **do not rerun `pay_and_call`**. Use `recover_payment` with the original requestId and txHash, or send me the output.
+
+### 11.5 Expected result and post-state (to be verified read-only after the run)
+- **Tool result:** `delivered`, `agentVerification.status` `verified`, a requestId and a transaction hash, and an audit with `settlementEvidence`:
+  - `explorer.status: agree`, origin `https://explorer-test.qday.info`;
+  - `chainIdentity: not_independently_verified`;
+  - `rpc.recheckedBeforeDelivery: true`;
+  - an interpretation stating it is corroboration, not consensus.
+- **Chain:** exactly one successful receipt to the Vault from Claude; one `Receipt` event (session = Claude, generation 3, amount 10,000); one tUSD8 `Transfer` Vault → payee for 10,000; `ownerSpent` 40,000 → **50,000**; Vault 100,000 → **90,000**; payee 40,000 → **50,000**.
+- **Claude session:** generation 3, spent **10,000** of 60,000 (remaining 50,000).
+- **Velocity:** accumulator ≈ 10,000 raw, decaying with a 120 s half-life, against the 30,000 cap.
+- **Codex:** unchanged (generation 2, 0 / 60,000). Owner balance unchanged at 60,000.
+- **Local state:** the Provider quote for the request is `delivered` with that txHash. `mcp-claude-aevum.sqlite` has a new `delivered` journal row, and its session binding is unchanged. The Provider's disagreement ledger and the Claude ledger stay empty.
+- **H5 check (read-only, after the run):** `pnpm --filter @proofmeter/integration-tests h5:m1-check <txHash>` returns `agree`.
+
+### 11.6 Shutdown (after the run, and also if aborted)
+1. Exit Claude Code (`/exit`). Its MCP child ends with it.
+2. `pgrep -fl 'mcp-server/dist/main.js'` must print nothing; `claude mcp list` must show no `proofmeter` entry.
+3. `rm $L/run/claude-mcp.json $L/run/claude-settings.json` (paths only; journals, ledgers and bindings stay).
+4. `unset PROOFMETER_ENABLE_LIVE_SIGNING PROOFMETER_SIGNER PROOFMETER_KEYSTORE_PATH PROOFMETER_KEYSTORE_PASSWORD_FILE` in any terminal that set them.
+5. Leave the Provider, indexer and dashboard running for P2, or stop them with Ctrl-C or `pkill -f 'provider-api/dist/server.js|ops-indexer/dist/main.js'`.
+6. Run the read-only preflight and record the new state.

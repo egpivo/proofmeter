@@ -13,89 +13,22 @@ import { buildProviderApp } from "@proofmeter/provider-api";
 import {
   AEVUM_TESTNET,
   AuditRecordSchema,
-  ExplorerError,
-  type ExplorerErrorKind,
-  type ExplorerLog,
   PAYMENT_HEADERS,
   PaymentOutcomeSchema,
   policyVaultAbi,
-  type SettlementExplorer,
 } from "@proofmeter/shared";
 import { type Anvil, deployFixture, type Fixture, startAnvil } from "@proofmeter/testkit";
 import type { FastifyInstance } from "fastify";
-import { type Account, type Address, erc20Abi, type Hex, type PublicClient } from "viem";
+import type { Account, Address, Hex, PublicClient } from "viem";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { AnvilExplorer } from "../src/anvil-explorer.js";
 
 /**
  * H5 on local Anvil: the Provider cross-verifies RPC settlement evidence against an explorer before delivery.
  * The explorer here is an index derived from Anvil itself, with switchable failure modes; the HTTP adapter and
  * every field-level mismatch are covered by packages/shared/test/explorer-settlement.test.ts.
  */
-type Mode = "agree" | ExplorerErrorKind | "tamper_amount";
-class AnvilExplorer implements SettlementExplorer {
-  readonly origin = "https://explorer.anvil.test";
-  readonly adapter = "anvil-index";
-  mode: Mode = "agree";
-  constructor(private readonly c: PublicClient) {}
-  private gate() {
-    if (this.mode !== "agree" && this.mode !== "tamper_amount") throw new ExplorerError(this.mode, this.mode);
-  }
-  async transaction(hash: Hex) {
-    this.gate();
-    const r = await this.c.getTransactionReceipt({ hash });
-    return {
-      hash,
-      status: r.status === "success" ? ("ok" as const) : ("error" as const),
-      result: r.status === "success" ? "success" : "Reverted",
-      blockNumber: r.blockNumber,
-      from: r.from,
-      to: r.to,
-    };
-  }
-  async logs(hash: Hex): Promise<ExplorerLog[]> {
-    this.gate();
-    const r = await this.c.getTransactionReceipt({ hash });
-    return r.logs.map((l) => {
-      let data = l.data;
-      // tamper: the Receipt's amount word (word 2) reads 1 higher on the explorer
-      if (this.mode === "tamper_amount" && l.topics.length === 4) {
-        const w = data.slice(2 + 128, 2 + 192);
-        const bumped = (BigInt(`0x${w}`) + 1n).toString(16).padStart(64, "0");
-        data = `0x${data.slice(2, 2 + 128)}${bumped}${data.slice(2 + 192)}` as Hex;
-      }
-      return {
-        address: l.address,
-        logIndex: l.logIndex,
-        topics: l.topics as Hex[],
-        data,
-        blockNumber: l.blockNumber,
-        blockHash: l.blockHash,
-        txHash: l.transactionHash,
-      };
-    });
-  }
-  async tokenTransfers(hash: Hex) {
-    this.gate();
-    const r = await this.c.getTransactionReceipt({ hash });
-    const { parseEventLogs } = await import("viem");
-    return parseEventLogs({ abi: erc20Abi, eventName: "Transfer", logs: r.logs }).map((t) => ({
-      token: t.address,
-      from: t.args.from,
-      to: t.args.to,
-      valueRaw: t.args.value,
-      logIndex: t.logIndex,
-      blockNumber: t.blockNumber,
-      blockHash: t.blockHash,
-      txHash: t.transactionHash,
-    }));
-  }
-  async block(n: bigint) {
-    this.gate();
-    const b = await this.c.getBlock({ blockNumber: n });
-    return { number: b.number, hash: b.hash };
-  }
-}
-
 let anvil: Anvil;
 let fx: Fixture;
 let dir: string;

@@ -140,6 +140,29 @@ Each one is run by the Owner from their own terminal with `--account pm-owner --
 7. `createSession` for Codex (generation 2).
 8. During the demo: revoking Claude, and the Codex renewal step of the scenario.
 
+### B.5 Scenario 5 on Aevum: lost acknowledgement (prepared, NOT executed)
+H6 is implemented and passes on local Anvil (`tests/integration/test/h6-fault-injection.test.ts`). Running it on Aevum needs:
+- separate explicit Owner approval of that one payment;
+- the tenth-payment budget decision above.
+
+Procedure, when approved:
+1. **Preflight:** read-only preflight; Claude must have a remaining session cap and Owner headroom of at least 10,000.
+2. **Proxy:** in the Owner's terminal, run `node --experimental-strip-types tests/integration/scripts/ack-drop-proxy.ts https://rpc-test.qday.info 1`. It prints a local `proxyUrl`.
+3. **Network file:** write a NetworkConfig JSON equal to Aevum, except `rpcUrl` = that `proxyUrl`, and point **only the MCP process** at it (`PROOFMETER_NETWORK_JSON`). The Provider keeps the direct RPC and the pinned explorer. The H2 boundary still checks chain 44005, the vault, the runtime code and the signer through the proxy, which forwards every call unchanged.
+4. **First run:** the scripted purchase (route a), once. Expected:
+   - `broadcast_unknown` with the original requestId and txHash;
+   - the transaction mined on Aevum;
+   - no resend.
+5. **Restart and recover (recovery-only):** stop the proxy and point `PROOFMETER_NETWORK_JSON` back at plain Aevum (or unset it). Restart the MCP server.
+   - Startup reconciliation reads the chain only. It moves the row to `rpc_verified` but does **not** claim or deliver it, so the result cannot be consumed by a process nobody is reading.
+   - A `pay_and_call` for **another** resource is refused with `unresolved_payment_exists` (no quote, no signature).
+   - Call the MCP tool **`recover_payment {requestId, txHash}`** with the ORIGINAL ids from step 4. It never quotes, signs or broadcasts. It reconciles, claims through H5 and returns the resource and audit for those exact ids. Calling it again after delivery replays the stored result.
+   - Expected: one Receipt, one Transfer, one ownerSpent increment, one broadcast, one delivery, and a `recoveries` row in the Agent's ledger.
+   - This exact sequence runs on Anvil through the real stdio MCP server in `tests/integration/test/h6-mcp-restart.test.ts`.
+6. **Never:** a second quote, signature or broadcast. If the explorer lags, the result stays pending; re-run later. Never pay again.
+
+The proxy never runs Owner transactions or changes contract policy.
+
 ### MCP-driven Aevum payments
 Before any live signature, the required harness must freshly verify chain ID 44005 and the exact Owner-approved PolicyVault address; it must reconcile any ambiguous broadcast before retrying and require RPC/explorer agreement before delivery. These controls are tracked in [Issue #13](https://github.com/egpivo/proofmeter/issues/13). Reconciliation of ambiguous broadcasts (H3/H4) is implemented; the fresh pre-sign check (H2) is merged (#16); RPC/explorer agreement (H5) and the timeout demo (H6) are still pending after the first limited live purchase (M1, passed) and remain required for the full demo (see [HARNESS_ENGINEERING §1](HARNESS_ENGINEERING.md)). The keystore Agent Session Signer (`PROOFMETER_SIGNER=keystore`) signs only tier-0 `PolicyVault.pay`. On 44005 it signs only with `PROOFMETER_ENABLE_LIVE_SIGNING=44005`; live signing is off by default. The preflight, the Owner plan and the first Claude purchase are in [AEVUM_LIVE_MILESTONE1.md](AEVUM_LIVE_MILESTONE1.md). M1 (one limited payment through the scripted MCP client, route a) passed on 2026-11-27 with RPC-only verification. Claude Code (route b) has not paid live yet.
 

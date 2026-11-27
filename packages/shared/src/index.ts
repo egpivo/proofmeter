@@ -1,6 +1,7 @@
 export * from "./abi.generated.js";
 export * from "./audit.js";
 export * from "./config.js";
+export * from "./disagreement.js";
 export * from "./errors.js";
 export * from "./explorer.js";
 export * from "./logs.js";

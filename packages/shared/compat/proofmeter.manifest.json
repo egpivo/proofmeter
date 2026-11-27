@@ -1677,6 +1677,26 @@
             "min": 1,
             "max": 100
           }
+        },
+        "recover_payment.requestId": {
+          "type": "bytes32",
+          "optional": false,
+          "semantic": "tool.recover_payment.request_id",
+          "meaning": 1,
+          "unit": "bytes32_hex",
+          "constraints": {
+            "pattern": "^0x[0-9a-fA-F]{64}$"
+          }
+        },
+        "recover_payment.txHash": {
+          "type": "bytes32",
+          "optional": false,
+          "semantic": "tool.recover_payment.tx_hash",
+          "meaning": 1,
+          "unit": "bytes32_hex",
+          "constraints": {
+            "pattern": "^0x[0-9a-fA-F]{64}$"
+          }
         }
       }
     },
@@ -2231,6 +2251,26 @@
               "role": "test"
             }
           ]
+        },
+        {
+          "id": "disagreement-row",
+          "kind": "local_record",
+          "recovery": "forward_correctable",
+          "finality": "local",
+          "retention": "retain",
+          "prerequisites": ["proofmeter.vault-events", "erc20.transfer"],
+          "evidence": [
+            {
+              "file": "packages/provider-api/src/app.ts",
+              "symbol": "o.disagreements,",
+              "role": "implementation"
+            },
+            {
+              "file": "packages/shared/src/node/disagreement-ledger.ts",
+              "symbol": "disagreement ledger is append-only",
+              "role": "implementation"
+            }
+          ]
         }
       ]
     },
@@ -2360,7 +2400,9 @@
             "get_budget.amountRaw",
             "pay_and_call.resource",
             "pay_and_call.maxAmountRaw",
-            "get_receipts.limit"
+            "get_receipts.limit",
+            "recover_payment.requestId",
+            "recover_payment.txHash"
           ],
           "evidence": [
             {
@@ -3174,6 +3216,26 @@
               "file": "tests/integration/test/payment-flow.test.ts",
               "symbol": "8. both runtimes draw from the same Owner budget",
               "role": "test"
+            }
+          ]
+        },
+        {
+          "id": "disagreement-row",
+          "kind": "local_record",
+          "recovery": "forward_correctable",
+          "finality": "local",
+          "retention": "retain",
+          "prerequisites": ["proofmeter.audit"],
+          "evidence": [
+            {
+              "file": "packages/mcp-server/src/agent.ts",
+              "symbol": "this.o.disagreements,",
+              "role": "implementation"
+            },
+            {
+              "file": "packages/shared/src/node/disagreement-ledger.ts",
+              "symbol": "disagreement ledger is append-only",
+              "role": "implementation"
             }
           ]
         }

@@ -23,6 +23,12 @@ export class AuditStore {
         JSON.stringify(a),
       );
   }
+  get(requestId: string): AuditRecord | undefined {
+    const r = this.db
+      .prepare("SELECT audit_json FROM audits WHERE request_id = ?")
+      .get(requestId.toLowerCase()) as { audit_json: string } | undefined;
+    return r ? AuditRecordSchema.parse(JSON.parse(r.audit_json)) : undefined;
+  }
   listForSession(session: string, limit = 50): AuditRecord[] {
     const rows = this.db
       .prepare("SELECT audit_json FROM audits WHERE session = ? ORDER BY stored_at DESC, rowid DESC LIMIT ?")

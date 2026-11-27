@@ -21,7 +21,7 @@ No Solidity changes are in scope. Every Owner transaction—including funding, t
 | H3 | Durable payment journal: tx hash, nonce, quote binding persisted before broadcast | Implemented, locally validated (PR #14) |
 | H4 | No-double-pay reconciliation by tx hash, requestId, Receipt and nonce evidence | Implemented, locally validated (PR #14) |
 | H5 | Provider RPC-versus-explorer cross-verification gate (§5) | Implemented and locally validated (#20); historical M1 corroborated (read-only); no live H5-gated delivery yet |
-| H6 | Disagreement ledger and the RPC-timeout fault-injection demo (§7, §10) | Pending; next, after M1 |
+| H6 | Disagreement ledger and the RPC-timeout fault-injection demo (§7, §10) | Implemented on local Anvil (draft PR); the Aevum run of scenario 5 is prepared, not executed |
 | Compat M1/M2 | Component manifest and Impact engine | Implemented and merged (PR #15) |
 | Compat M3 | Execution-evidence Replay | Pending |
 
@@ -30,6 +30,21 @@ No Solidity changes are in scope. Every Owner transaction—including funding, t
 - The first purchase still keeps the existing Provider on-chain RPC verification, the Agent's independent verification and the delivery-integrity checks.
 - Without H5 the first purchase is verified through the configured RPC only; it has no explorer corroboration.
 - **M1 result (2026-11-27): PASS.** One 10,000-raw payment, tx `0xc50573fd…4ee9`, block 4,220,308. All Provider, Agent and script receipt checks passed, through RPC only. It was driven by the scripted MCP client (`scripts/claude-purchase.ts`), not by Claude Code. Exercised live on the normal path: the H1 outcome envelope, the H3 payment journal (the intent was recorded before broadcast and settled by receipt), and the H2 signing boundary. **H4 timeout recovery was not exercised live:** no broadcast acknowledgement was lost, so reconciling an ambiguous outcome without a resend is verified only on local Anvil. Two attempts failed closed before signing: the keystore file permissions, then a wrong password file. H5/H6 were not exercised. See [AEVUM_LIVE_MILESTONE1 §6](AEVUM_LIVE_MILESTONE1.md).
+- **H6 (draft, under review).**
+  - **Ledger:** a separate, versioned, append-only SQLite ledger (`proofmeter.disagreement/v1`). It refuses to open a path that aliases a payment journal, audit, quote or telemetry database (by path, symlink or contents). UPDATE and DELETE are refused by triggers. This is **not tamper-proof**: anyone with write access to the file can drop the triggers. Status is derived from appended resolutions, and a resolution never authorizes a payment.
+  - **Classification at the recording site:** `safeRecord` writes only confirmed conflicting observations:
+    - `rpc_vs_explorer`: an H5 `explorer_mismatch` or block identity mismatch, with field-level RPC and explorer values;
+    - `agent_claim_vs_chain`: a claim the chain contradicts. The claimant is recorded as an unauthenticated HTTP client, never as the transaction's sender;
+    - `provider_vs_chain`: the Provider says the chain shows no valid payment while the Agent's own read verified it, or the Provider's audit differs from the Agent's evidence, with concrete expected and observed values.
+  - **Not written:** legitimate H5 withholding, malformed or misconfigured evidence, unavailable or pending evidence, ambiguous broadcasts and policy denials.
+  - **Write failures:** observable (stderr, and `ledgerWriteFailures` on Provider `/health`) but never change a decision.
+  - **Restart recovery:**
+    - MCP startup reconciliation, and calls for other resources, never claim a recovered payment.
+    - The recovery-only MCP tool `recover_payment {requestId, txHash}` returns the original payment's result and never quotes, signs or broadcasts, including after delivery, when it replays the stored result.
+    - Broadcast uses a dedicated transport with `retryCount: 0`.
+    - The fault proxy drops an acknowledgement only after the upstream accepted the send.
+    - Tested through the real stdio MCP server on Anvil.
+  - **Aevum procedure:** DEMO_RUNBOOK B.5 (prepared, not executed).
 - **H5 (#20, merged).** Before `markDelivered`, the Provider cross-checks the RPC-verified payment against the pinned Blockscout explorer (`packages/shared/src/explorer.ts`, `settlement.ts`).
   - **What it compares:** transaction hash, status, sender and destination; block number **and** block hash; log count and identity; every `Receipt` field, decoded with the local ABI, plus its emitter and log index; the `Transfer` log; and the explorer's token-transfer index.
   - **Outcomes:**

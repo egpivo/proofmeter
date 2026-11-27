@@ -10,7 +10,7 @@ import {
   type NetworkConfig,
   policyVaultAbi,
 } from "@proofmeter/shared";
-import { TelemetryStore } from "@proofmeter/shared/node";
+import { DisagreementLedger, TelemetryStore } from "@proofmeter/shared/node";
 import { type Address, createPublicClient, http, isAddress, isAddressEqual, type PublicClient } from "viem";
 import { ProofMeterAgent } from "./agent.js";
 import { AuditStore } from "./audit-store.js";
@@ -34,6 +34,8 @@ const FORBIDDEN_SIGNERS: Address[] = [
  *   MCP_DB / OPS_DB             SQLite paths. Every process of one session key MUST use the same MCP_DB:
  *                               the payment journal and session lease live there. Enforced at startup via
  *                               PROOFMETER_SESSION_REGISTRY_DIR (default ~/.proofmeter/sessions).
+ *   PROOFMETER_DISAGREEMENT_DB  H6 disagreement ledger, a SEPARATE database from MCP_DB
+ *                               (default: disagreements-<runtime>.sqlite next to MCP_DB).
  * Signing (PROOFMETER_SIGNER):
  *   anvil-unlocked (default)    anvil dev accounts via eth_sendTransaction, chain 31337 only
  *   keystore                    one Agent Session Key from an encrypted V3 keystore:
@@ -61,7 +63,9 @@ async function main() {
     : AEVUM_TESTNET;
   const mcpDb = process.env.MCP_DB ?? `.proofmeter/mcp-${runtime}.sqlite`;
   const opsDb = process.env.OPS_DB ?? ".proofmeter/ops.sqlite";
-  for (const p of [mcpDb, opsDb]) mkdirSync(dirname(p), { recursive: true });
+  const ledgerDb =
+    process.env.PROOFMETER_DISAGREEMENT_DB ?? join(dirname(mcpDb), `disagreements-${runtime}.sqlite`);
+  for (const p of [mcpDb, opsDb, ledgerDb]) mkdirSync(dirname(p), { recursive: true });
   // fail closed: a second journal for the same session would bypass the session payment lease
   bindSessionDatabase(
     process.env.PROOFMETER_SESSION_REGISTRY_DIR ?? join(homedir(), ".proofmeter", "sessions"),
@@ -81,6 +85,8 @@ async function main() {
     providerUrl: process.env.PROOFMETER_PROVIDER_URL ?? "http://127.0.0.1:8402",
     audits: new AuditStore(mcpDb),
     telemetry: new TelemetryStore(opsDb),
+    // a separate file: refused if it aliases the payment journal or the telemetry database
+    disagreements: new DisagreementLedger(ledgerDb, { mustNotAlias: [mcpDb, opsDb] }),
   });
   // Reconcile any payment left unresolved by a previous process (never signs or broadcasts).
   try {

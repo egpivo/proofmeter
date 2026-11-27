@@ -6,6 +6,7 @@ import {
   chainFor,
   DEMO_SERVICE_ID,
   DEMO_SERVICE_LABEL,
+  type DisagreementSink,
   getLogsChunked,
   type MeterSnapshot,
   meterSnapshot,
@@ -22,7 +23,9 @@ import {
   requiresLegacyTx,
   revertErrorName,
   safeMessage,
+  safeRecord,
   serviceRegistryAbi,
+  sourceIdentity,
   type TelemetrySink,
   type TransactionState,
   verifyPayment,
@@ -65,6 +68,12 @@ export interface AgentOptions {
   fetchImpl?: typeof fetch;
   /** Retries of the provider claim while the payment is not yet confirmed. */
   claimRetries?: number;
+  /**
+   * H6 disagreement ledger (separate database). Material disagreements between the Provider and the Agent's
+   * own chain read are appended here, and ambiguous-broadcast recoveries are recorded as recovery evidence.
+   * Recording never changes a decision: a hold stays a hold, and nothing here can authorize a payment.
+   */
+  disagreements?: DisagreementSink;
   /** Durable payment journal; defaults to a table in the AuditStore's database. */
   journal?: PaymentJournal;
   /** How long a fresh payment waits for its receipt before reporting `pending` (default 60 s). */
@@ -789,6 +798,96 @@ export class ProofMeterAgent {
     throw this.unresolvedError(this.journal.get(q.requestId) as JournalRow);
   }
 
+  // ------------------------------------------------------------------ recovery-only
+  /**
+   * Recovery-only: returns the result of the ORIGINAL payment identified by (requestId, txHash). It never
+   * quotes, signs or broadcasts, whatever the row's state. An unresolved row is reconciled from the chain and
+   * claimed; an already delivered row is re-fetched from the Provider's idempotent replay and must equal the
+   * stored audit. Anything else is refused with the payment still standing.
+   */
+  async recoverPayment(requestId: string, txHash: string): Promise<PayResult> {
+    return this.withSession(async () => {
+      const row = this.journal.get(requestId);
+      const ids = { requestId, txHash };
+      if (!row || !sameAddr(row.session, this.address))
+        throw new PaymentRefused(
+          "unknown_payment",
+          "reconciliation",
+          "no payment of this session has that requestId",
+          {
+            ...ids,
+            transactionState: "not_signed",
+          },
+        );
+      if (!row.txHash || !sameHex(row.txHash, txHash))
+        throw new PaymentRefused(
+          "tx_hash_mismatch",
+          "reconciliation",
+          "txHash is not the journaled transaction",
+          {
+            requestId,
+            transactionState: row.state,
+          },
+        );
+      if (row.state === "delivered") return this.replayDelivered(row);
+      if (row.state === "reconciliation_required") throw this.unresolvedError(row);
+      if (PRE_SIGN.includes(row.state) || row.state === "rejected" || row.state === "retry_ready")
+        throw new PaymentRefused("not_recoverable", "reconciliation", "no settled payment to recover", {
+          ...ids,
+          transactionState: row.state,
+        });
+      // signed / broadcast_unknown / pending / confirmed / reverted / rpc_verified: read-only reconciliation
+      const out = await this.advance(row.requestId, 0, true);
+      if (out) return { ...out, recovered: true };
+      throw this.unresolvedError(this.journal.get(row.requestId) as JournalRow);
+    });
+  }
+
+  /** Delivered earlier (e.g. before a crash): re-fetch via the Provider's idempotent replay; never pays. */
+  private async replayDelivered(row: JournalRow): Promise<PayResult> {
+    const stored = this.o.audits.get(row.requestId);
+    const txHash = row.txHash as Hex;
+    const target = resolveProviderResource(row.providerUrl, row.resource);
+    const ids = { requestId: row.requestId, txHash, transactionState: "delivered" as const };
+    if (!stored || !target)
+      throw new PaymentRefused("recovery_record_missing", "reconciliation", undefined, ids);
+    let body: { data?: unknown; audit?: unknown } = {};
+    try {
+      const r = await (this.o.fetchImpl ?? fetch)(target.toString(), {
+        redirect: "manual",
+        headers: { [PAYMENT_HEADERS.requestId]: row.requestId, [PAYMENT_HEADERS.txHash]: txHash },
+      });
+      if (r.status !== 200) throw new Error(`http ${r.status}`);
+      body = (await r.json()) as typeof body;
+    } catch (e) {
+      throw new PaymentRefused("provider_unavailable", "provider", redact(safeMessage(e)), ids);
+    }
+    const sha = body.data === undefined ? undefined : sha256(toBytes(JSON.stringify(body.data)));
+    if (
+      JSON.stringify(body.audit) !== JSON.stringify(stored) ||
+      !sha ||
+      stored.deliveryMetadata.contentSha256.toLowerCase() !== sha.toLowerCase()
+    )
+      throw new PaymentRefused(
+        "audit_mismatch",
+        "provider",
+        "replayed delivery differs from the stored audit",
+        ids,
+      );
+    return {
+      resource: body.data,
+      audit: stored,
+      agentVerification: { status: "verified", failedChecks: [], contentSha256Matches: true },
+      auditBinding: { independentlyBound: INDEPENDENTLY_BOUND, providerAsserted: PROVIDER_ASSERTED },
+      outcome: buildOutcome({
+        reasonCode: "delivered",
+        stage: "provider",
+        ...ids,
+      }),
+      recovered: true,
+    };
+  }
+
   // ------------------------------------------------------------------ reconciliation
   /**
    * Reconciles unresolved rows. Returns a delivery for `resourcePath` if one completes now, or a
@@ -810,8 +909,12 @@ export class ProofMeterAgent {
     let delivered: PayResult | undefined;
     for (const row of j.unresolved(this.address)) {
       try {
-        const out = await this.advance(row.requestId, 0);
-        if (out && row.resource === resourcePath) delivered ??= { ...out, recovered: true };
+        // Only the caller of THIS resource may claim (and receive) a recovered payment. Startup reconciliation
+        // and calls for other resources stop at rpc_verified, so a delivery can never be consumed silently
+        // (which would let a later call for that resource buy it again).
+        const mine = resourcePath !== undefined && row.resource === resourcePath;
+        const out = await this.advance(row.requestId, 0, mine);
+        if (out && mine) delivered ??= { ...out, recovered: true };
       } catch (e) {
         if (!(e instanceof PaymentRefused)) {
           // RPC/provider unavailable during reconciliation: the row simply stays unresolved
@@ -880,6 +983,8 @@ export class ProofMeterAgent {
   private async advance(
     requestId: string,
     waitMs: number,
+    /** false: reconcile chain state only and keep an rpc_verified row for its caller to claim. */
+    claim = true,
   ): Promise<Omit<PayResult, "recovered"> | undefined> {
     for (let i = 0; i < 8; i++) {
       const row = this.journal.get(requestId);
@@ -888,7 +993,7 @@ export class ProofMeterAgent {
       if (CHAIN_UNKNOWN.includes(row.state)) await this.reconcileChain(row, waitMs);
       else if (row.state === "reverted") await this.reconcileRevert(row);
       else if (row.state === "confirmed") await this.verifyOwn(row);
-      else if (row.state === "rpc_verified") return this.claim(row);
+      else if (row.state === "rpc_verified") return claim ? this.claim(row) : undefined;
       else return undefined;
       if (this.journal.get(requestId)?.state === before) return undefined; // no progress possible now
     }
@@ -1181,7 +1286,10 @@ export class ProofMeterAgent {
         }
         break;
       }
-      const err = (await r.json().catch(() => ({}))) as { error?: string };
+      const err = (await r.json().catch(() => ({}))) as {
+        error?: string;
+        checks?: { id: string; ok: boolean; detail: string }[];
+      };
       // H5: the Provider has RPC-verified the payment but explorer evidence is missing, lagging or temporarily
       // unavailable. The payment stands: keep rpc_verified with the original requestId/txHash, never re-pay.
       const evidencePending = r.status === 402 && err.error === "settlement_evidence_pending";
@@ -1204,6 +1312,19 @@ export class ProofMeterAgent {
       this.journal.transition(row.requestId, ["rpc_verified"], "reconciliation_required", {
         reason: `provider_rejected_claim:${err.error ?? `http_${r.status}`}`,
       });
+      // Classified at the recording site: only "the Provider says the chain shows no valid payment" is a
+      // provider_vs_chain disagreement. H5 withholding, pending evidence and other refusals are not.
+      this.recordDisagreement(
+        row,
+        `provider_rejected_claim:${err.error ?? `http_${r.status}`}`,
+        (err.checks ?? [])
+          .filter((c) => c && c.ok === false)
+          .map((c) => ({
+            field: `provider.check.${c.id}`,
+            expected: "pass (the agent's own chain read verified this payment)",
+            observed: String(c.detail),
+          })),
+      );
       this.record({
         stage: "provider",
         outcome: "failed",
@@ -1217,9 +1338,23 @@ export class ProofMeterAgent {
 
     // Delivery gate: the resource reaches the caller only if EVERY check passes. Any failure holds the
     // payment in reconciliation_required, withholds `data`, and never leads to another payment.
-    const hold = (failed: string[]) => {
+    const hold = (failed: string[], values: Record<string, [unknown, unknown]> = {}) => {
       const reason = `audit_mismatch:${failed.join(",")}`;
       this.journal.transition(row.requestId, ["rpc_verified"], "reconciliation_required", { reason });
+      // A malformed audit is a broken answer, not a conflicting observation: not a disagreement.
+      if (!(failed.length === 1 && failed[0] === "schema"))
+        this.recordDisagreement(
+          row,
+          "audit_mismatch",
+          failed.map((f) => {
+            const v = values[f];
+            return {
+              field: `audit.${f}`,
+              expected: v ? String(v[0]) : "agent's independent evidence",
+              observed: v ? String(v[1]) : "provider audit",
+            };
+          }),
+        );
       this.record({
         stage: "provider",
         outcome: "failed",
@@ -1297,7 +1432,36 @@ export class ProofMeterAgent {
       audit.deliveryMetadata.contentSha256.toLowerCase() !== contentSha.toLowerCase()
     )
       failed.push("content_sha256");
-    if (failed.length > 0) return hold(failed);
+    if (failed.length > 0) {
+      // Concrete expected (agent config / journal / own chain read / received body) vs observed (Provider audit)
+      const t = audit.matchingTokenTransfer;
+      return hold(failed, {
+        tx_hash: [txHash, audit.transactionHash],
+        request_id: [row.requestId, audit.requestId],
+        session: [this.address, audit.session],
+        chain_id: [cfg.chainId, audit.network.chainId],
+        vault: [cfg.vault, audit.vault],
+        token: [cfg.token, audit.token],
+        resource: [row.resource, audit.deliveryMetadata.resource],
+        data_resource: [row.resource, (d as { resource?: unknown } | null)?.resource],
+        content_sha256: [contentSha, audit.deliveryMetadata.contentSha256],
+        block_number: [mine.blockNumber, audit.blockNumber],
+        owner: [rc?.owner, audit.owner],
+        service_id: [rc?.serviceId, audit.serviceId],
+        payee: [rc?.payee, audit.payee],
+        amount: [rc?.amountRaw, audit.amountRaw],
+        service_version: [rc?.serviceVersion, audit.serviceVersion],
+        applied_tier: [rc?.appliedTier, audit.appliedTier],
+        data_watermark: [rc?.dataWatermark, audit.dataWatermark],
+        session_generation: [rc?.sessionGeneration, audit.sessionGeneration],
+        timestamp: [rc?.timestamp, audit.timestamp],
+        transfer_token: [tr?.token, t.token],
+        transfer_from: [tr?.from, t.from],
+        transfer_to: [tr?.to, t.to],
+        transfer_value: [tr?.valueRaw, t.valueRaw],
+        transfer_log_index: [tr?.logIndex, t.logIndex],
+      });
+    }
 
     // Delivery commits only if THIS process still moves the row out of rpc_verified. Another process may
     // have held it (reconciliation_required) or delivered it meanwhile; then nothing is stored and the
@@ -1311,6 +1475,24 @@ export class ProofMeterAgent {
     });
     if (!delivered) return undefined;
     this.record({ stage: "provider", outcome: "success", txHash, ...base });
+    // H6 recovery evidence: an ambiguous broadcast (lost acknowledgement) settled by the ORIGINAL transaction.
+    const path = this.journal.transitions(row.requestId).map((t) => t.to);
+    if (path.includes("broadcast_unknown"))
+      try {
+        this.o.disagreements?.recordRecovery?.({
+          requestId: row.requestId,
+          txHash,
+          chainId: this.o.cfg.chainId,
+          vault: this.o.cfg.vault,
+          recordedBy: `mcp-agent:${this.o.runtime}`,
+          fromState: "broadcast_unknown",
+          toState: "delivered",
+          method: "receipt_by_original_tx_hash",
+          evidenceRefs: [`tx:${txHash}`, `journal:${path.join(">")}`],
+        });
+      } catch {
+        // evidence recording never changes the delivered outcome
+      }
     return {
       resource: body.data,
       audit,
@@ -1328,6 +1510,40 @@ export class ProofMeterAgent {
         txHash,
       }),
     };
+  }
+
+  /** Appends a provider_vs_chain disagreement; never throws, never changes the hold. */
+  /** Ledger write failures since start (observable; never changes a decision). */
+  ledgerWriteFailures = 0;
+
+  private recordDisagreement(
+    row: JournalRow,
+    reasonCode: string,
+    fields: { field: string; expected: string; observed: string }[],
+  ) {
+    safeRecord(
+      this.o.disagreements,
+      {
+        type: "provider_vs_chain",
+        correlationId: row.requestId,
+        requestId: row.requestId,
+        ...(row.txHash ? { txHash: row.txHash } : {}),
+        chainId: this.o.cfg.chainId,
+        vault: this.o.cfg.vault,
+        recordedBy: `mcp-agent:${this.o.runtime}`,
+        sources: [
+          { role: "expected", kind: "rpc", identity: sourceIdentity(this.o.cfg.rpcUrl) },
+          { role: "observed", kind: "provider", identity: sourceIdentity(row.providerUrl) },
+        ],
+        fields,
+        reasonCode,
+        evidenceRefs: row.txHash ? [`tx:${row.txHash}`] : [],
+      },
+      (m) => {
+        this.ledgerWriteFailures++;
+        console.error(m);
+      },
+    );
   }
 
   private validateRequirement(

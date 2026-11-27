@@ -116,7 +116,7 @@ describe("impact: no change", () => {
     expect(r.ok).toBe(true);
     expect(r.changes).toEqual([]);
     expect(r.effects).toEqual([]);
-    expect(r.unreachedEffects).toHaveLength(17);
+    expect(r.unreachedEffects).toHaveLength(19); // 17 + the two H6 disagreement-row effects
     expect(r.release).toEqual({ decision: "allow", causes: [] });
   });
 });

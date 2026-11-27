@@ -1,6 +1,6 @@
-# Aevum Full Demo: Ten-Payment Plan (proposal, not executed)
+# Aevum Full Demo: Ten-Payment Plan (setup executed 2026-11-27; payments not started)
 
-**Status:** this is a proposal for Owner review. Nothing here has been signed or broadcast. Every Owner transaction, the faucet transfer and every live payment needs separate, explicit Owner approval. Exact calldata must be re-checked against a fresh read-only preflight right before execution.
+**Status (2026-11-27):** the on-chain **setup is complete** (F1 and O1–O7, receipts in section 10). **No demo payment has been made.** Every demo payment and every in-demo Owner transaction (O8–O10) still needs separate, explicit Owner approval. Sections 1–9 record the plan as proposed; section 10 records what was executed. Re-check exact calldata against a fresh read-only preflight right before each step.
 
 ## 1. Live state (read-only preflight, 2026-11-27, block 4,244,961)
 All preflight checks pass:
@@ -222,3 +222,28 @@ State is unchanged since block 4,244,961, and the full preflight still passes (b
 - **Commit metadata:** author and committer emails are the repository owner's configured git identity on every commit. That is a deliberate git setting, not file content.
 - **Email-like strings in content:** only test fixtures (`p@x.test`, `secret@rpc.example`).
 - **Evidence files:** contain public on-chain data and the demo fixture only. No keystores, passwords, journals or session bindings are tracked.
+
+## 10. Setup executed (2026-11-27), verified read-only against the chain
+All on chain 44005. Every successful receipt was checked against its prepared calldata and expected events. Gas is in units; fees are at 1 gwei (legacy, except F1, which MetaMask sent as type 2).
+
+| Step | Transaction | Nonce | Block | Gas used | Result |
+|---|---|---|---|---|---|
+| F1 faucet → Owner, 100,000 raw | `0xae8dfe9bcf6059899522153907f21d0b26e3fb5aeccd9c41bdb9c396477a961c` | 5 (faucet) | 4,246,496 | 45,271 | success; one tUSD8 `Transfer` |
+| O1 `approve(VAULT, 90000)` | `0x5c0348a634ac2aaaca08b0a0f829ea8c24d9967739ceafc82b2bc9a9cc9fc9f9` | 12 | 4,246,643 | 55,580 | success; one `Approval` |
+| O2 `deposit(90000)` | `0x0d294f931374d1481ed45855600601f40e73265c990f4f003a64b2749b134adb` | 13 | 4,246,692 | 60,587 | success; `Transfer` and `Deposited` |
+| O3 `setOwnerCap(140000)` | `0x60af8e42862c53f73dcb3a831a0fa3f887ee820c644a1685a180a5eb8605edb6` | 14 | 4,246,745 | 29,817 | success |
+| O4 attempt 1 `setVelocity(30000, 120)` | `0x75ea6df1d1e6059609fe9fa28fce697484013da233592ac77fbab9d4b5f39752` | 15 | 4,246,833 | 46,670 | **reverted (`OutOfGas`)**: no state change, fee only |
+| O4 attempt 2 (resend) | `0xb4f94414fb55a73beaee2a961122457d06d7e2205ae49bfee8db93e02955ecf5` | 16 | 4,246,855 | 46,600 | success |
+| O5 `revokeSession(CLAUDE)` | `0x31df50c13fba0088d102bf087738d2f0236c7f15fc01891f4720715102ccce6c` | 17 | 4,246,961 | 28,932 | success; Claude generation 2 revoked |
+| O6 `createSession(CLAUDE, 10000, 60000, 1797033600, [SVC])` | `0x22fd453680ef53d34a6f5d7d10592c98289ff3a3822ea87135711479314eee59` | 18 | 4,247,006 | 62,826 | success; Claude **generation 3** |
+| O7 `createSession(CODEX, 10000, 60000, 1797033600, [SVC])` | `0x3e7da85be876bde7c6374018b3abbc218ecc7ad9e463260c25b2e11b9f1bbea2` | 19 | 4,247,063 | 62,826 | success; Codex **generation 2** |
+
+**The reverted O4 attempt:** `cast` used its own estimate (46,670) as the gas limit. `setVelocity` checkpoints the decaying accumulator, so its cost depends on the block it lands in, and the call ran out of gas at exactly that limit. The EVM rolled back everything, so nothing changed except the fee (about 0.0000467 tQDAY). From O5 on, every command carried an explicit `--gas-limit` with headroom. Keep doing that for O8–O10.
+
+**Post-setup state (read-only preflight, block 4,247,077; all checks pass):**
+- **Budget:** `ownerCap` 140,000; `ownerSpent` 40,000; headroom 100,000.
+- **Balances:** Vault 100,000; Owner 60,000; payee 40,000; Owner's approval to the Vault 0.
+- **Velocity:** 30,000 per 120 s.
+- **Claude:** generation 3, 0 / 60,000, `canPayNow: true`, simulated payment would succeed.
+- **Codex:** generation 2, 0 / 60,000, `canPayNow: true`, simulated payment would succeed.
+- **Live signing:** disabled and unconfigured; no MCP server running.

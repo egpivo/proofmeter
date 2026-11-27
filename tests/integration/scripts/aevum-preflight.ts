@@ -35,6 +35,7 @@ import {
   keccak256,
   type PublicClient,
 } from "viem";
+import { paymentReadiness } from "../src/payment-readiness.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(here, "../../..");
@@ -173,7 +174,8 @@ async function main() {
     `provider ${svcProvider}, payee ${svcPayee}, price ${svcPrice}, version ${svcVersion}`,
   );
 
-  // 7. sessions
+  // 7. sessions (readiness mirrors PolicyVault.pay checks 1-13; see src/payment-readiness.ts)
+  const vaultBalance = BigInt((out.balances as { tUSD8: { vault: string } }).tUSD8.vault);
   const sessions: Record<string, unknown> = {};
   for (const name of ["claude", "codex"] as const) {
     const s = await r<{
@@ -196,7 +198,17 @@ async function main() {
       generation: s.generation.toString(),
       revoked: s.revoked,
       demoServiceAllowed: allowed,
-      canPayNow: s.generation > 0n && !s.revoked && now < Number(s.expiry) && allowed,
+      ...paymentReadiness({
+        now,
+        amount: svcPrice,
+        session: { ...s, expiry: Number(s.expiry) },
+        serviceAllowed: allowed,
+        serviceActive: svcActive,
+        ownerCap,
+        ownerSpent,
+        velocity: { halfLifeSec: Number(halfLife), baseVelocityCap, currentAccumulatorUD60x18: acc },
+        vaultBalance,
+      }),
     };
   }
   out.sessions = sessions;
@@ -218,6 +230,15 @@ async function main() {
       error: rev instanceof ContractFunctionRevertedError ? rev.data?.errorName : "unknown",
     };
   }
+  // The readiness report must agree with the simulation: same verdict, and the first blocker is the revert.
+  const claude = sessions.claude as { canPayNow: boolean; blockers: string[] };
+  const sim = out.claudePaySimulation as { result: string; error?: string };
+  const simOk = sim.result === "would succeed";
+  check(
+    "readiness_matches_simulation",
+    claude.canPayNow === simOk && (simOk || claude.blockers[0] === sim.error),
+    `claude canPayNow=${claude.canPayNow} blockers=[${claude.blockers.join(",")}]; simulated pay() ${simOk ? "would succeed" : `reverts ${sim.error}`}`,
+  );
 
   // 9. provider HTTP 402 leg, in-process, read-only client, temp databases
   const tmp = mkdtempSync(join(tmpdir(), "pm-preflight-"));

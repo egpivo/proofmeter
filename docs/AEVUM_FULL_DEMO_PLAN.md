@@ -248,7 +248,7 @@ All on chain 44005. Every successful receipt was checked against its prepared ca
 - **Codex:** generation 2, 0 / 60,000, `canPayNow: true`, simulated payment would succeed.
 - **Live signing:** disabled and unconfigured; no MCP server running.
 
-## 11. P1 run sheet (prepared 2026-11-27; NOT executed)
+## 11. P1 run sheet (prepared 2026-11-27; executed, see section 12)
 P1 is the first demo payment: Claude, generation 3, one `pay_and_call` of 10,000 raw through **real Claude Code**. This sheet is not authorization. The Owner approves the run explicitly, and approves the payment again at the Claude Code permission prompt.
 
 ### 11.1 Read-only baseline (verified before P1)
@@ -345,3 +345,27 @@ If the result is `broadcast_unknown` or any pending outcome, **do not rerun `pay
 4. `unset PROOFMETER_ENABLE_LIVE_SIGNING PROOFMETER_SIGNER PROOFMETER_KEYSTORE_PATH PROOFMETER_KEYSTORE_PASSWORD_FILE` in any terminal that set them.
 5. Leave the Provider, indexer and dashboard running for P2, or stop them with Ctrl-C or `pkill -f 'provider-api/dist/server.js|ops-indexer/dist/main.js'`.
 6. Run the read-only preflight and record the new state.
+
+## 12. P1 executed (2026-11-27): payment correct, but delivered by a stale Provider
+**Payment (verified read-only against the chain):** tx `0xb3319295bec0995af3d5a01e4e835a856560a085204d4106183abd3bf6fe5300`, block 4,258,803, status success, 157,321 gas, Claude nonce 2.
+- **Events:** exactly one tUSD8 `Transfer` (Vault → payee, 10,000) and one Vault `Receipt` (session = Claude, generation 3, requestId `0xa961fa9e…9e8c`).
+- **State:** `ownerSpent` 50,000, Vault 90,000, payee 50,000, Owner 60,000. Claude generation 3 has spent 10,000 of 60,000; Codex is unchanged.
+- **Journal:** the row went `quoted>validated>simulated>signed>pending>confirmed>rpc_verified>delivered`, so one broadcast and no retry. The Agent reported `verified` with 12 of 12 checks.
+
+**What went wrong:** the Provider that served P1 was the M1 Provider, started at 09:32 with the pre-H5 build and the default repo paths (`<REPO>/.proofmeter/provider.sqlite`). The H5-enabled Provider I started failed with `EADDRINUSE`, and the preparation only checked `/health`, which the old process answered. Consequences:
+- The P1 audit has **no `settlementEvidence`**: P1 was verified through the RPC only, like M1. It was not H5-gated.
+- The P1 quote is in `<REPO>/.proofmeter/provider.sqlite` (next to M1's), not in the demo Provider database.
+- A read-only H5 check of the P1 transaction returns **`agree`** (block hash `0x9f4b2e48…ca63`). This is after-the-fact corroboration; P1 is **not** recorded as an H5-verified delivery.
+
+**Fixed:** the old Provider was stopped, and an H5-enabled Provider (pid 44615, started 20:28) now owns port 8402. It has the demo databases open (`provider-aevum.sqlite`, `provider-disagreements-aevum.sqlite`, `ops-aevum.sqlite`), and `/health` reports `ledgerWriteFailures: 0`, which only appears when the ledger is configured.
+
+### 12.1 Provider start check (required before every run)
+`/health` alone is not enough. A stale process answers it identically. Check the listener and its files:
+```zsh
+P=$(lsof -nP -iTCP:8402 -sTCP:LISTEN -t); ps -o pid,lstart,command -p $P
+lsof -p $P | grep '\.sqlite$'        # must list provider-aevum.sqlite, provider-disagreements-aevum.sqlite, ops-aevum.sqlite
+curl -s http://127.0.0.1:8402/health   # must include "ledgerWriteFailures"
+```
+- Also make sure no older Provider, indexer or dashboard is running (`pgrep -fl 'provider-api/dist/server.js'` shows exactly one).
+- Start the Provider in the foreground and watch for "Server listening". An `EADDRINUSE` error means a stale process owns the port.
+- After a payment, confirm `settlementEvidence.explorer.status` is `agree` in the tool result. If it is absent, stop and investigate.

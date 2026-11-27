@@ -112,16 +112,7 @@ In total 28,932 + 29,805 + 67,626 = 126,363 gas, about 0.000126 tQDAY at 1 gwei 
 
 ### Later: full-demo configuration (separate authorization, not M1)
 
-For the nine-payment velocity scenario after M1:
-
-| Step | Call |
-|---|---|
-| Funding | The Owner will transfer 0.10 tUSD8 (100,000 raw) from the faucet wallet to `pm-owner` before full-demo preparation (outside this repo; not part of this milestone) |
-| Approve, deposit | Post-M1 the vault holds 10,000 and the Owner 50,000 (150,000 after the faucet transfer). Nine payments need a vault balance ≥ 90,000, so `approve(V, 80000)`, then `deposit(80000)`. **Budget gap:** the nine payments cover scenarios 1–4 only; a live scenario 5 (timeout) needs a tenth (see [DEMO_RUNBOOK Part B](DEMO_RUNBOOK.md)) |
-| Owner cap | `setOwnerCap(130000)`: ownerSpent 40,000 after M1, plus 90,000 headroom |
-| Velocity | `setVelocity(30000, 120)`: **30,000 raw per 120 s**, the full-demo configuration |
-| Claude | Generation 2 will have spent its 10,000 cap. Revoke, then `createSession(CLAUDE, 10000, 60000, expiry, [SVC])` → generation 3 |
-| Codex | Already revoked by M1 step 1, so only `createSession(CODEX, 10000, 60000, expiry, [SVC])` → generation 2 |
+The full demo uses the **ten-payment budget**: faucet 100,000 → `pm-owner`; `approve` and `deposit(90000)`; `setOwnerCap(140000)`; `setVelocity(30000, 120)`; Claude generation 3 and Codex generation 2. That is 7 setup Owner transactions plus 3 during the demo (the Claude revoke and the Codex renewal), plus the separate faucet transfer. See [DEMO_RUNBOOK Part B](DEMO_RUNBOOK.md) and [AEVUM_FULL_DEMO_PLAN.md](AEVUM_FULL_DEMO_PLAN.md). It is a proposal, not authorization.
 
 Exact calldata will be produced from a fresh preflight at that time.
 

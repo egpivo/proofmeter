@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { buildProviderApp } from "@proofmeter/provider-api";
 import {
   AEVUM_TESTNET,
+  BlockscoutExplorer,
   chainFor,
   DEMO_SERVICE_ID,
   PaymentRequiredBodySchema,
@@ -208,6 +209,8 @@ async function main() {
   try {
     const app = buildProviderApp({
       cfg,
+      // H5 is mandatory on Aevum; the 402 leg never reaches the explorer
+      explorer: new BlockscoutExplorer({ origin: cfg.explorerUrl as string }),
       publicClient: client,
       serviceId: DEMO_SERVICE_ID,
       dbPath: join(tmp, "p.sqlite"),

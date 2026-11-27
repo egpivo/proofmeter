@@ -68,7 +68,13 @@ export interface VerificationResult {
   txHash: Hex;
   checks: Check[];
   blockNumber?: bigint;
+  /** Block hash of the receipt (canonical at read time); H5 compares it with the explorer and rechecks it. */
+  blockHash?: Hex;
   txSender?: Address;
+  /** `to` of the transaction receipt. */
+  txTo?: Address;
+  /** Number of logs in the receipt; H5 requires the explorer to index exactly these. */
+  logCount?: number;
   receipt?: DecodedReceipt;
   transfer?: MatchedTransfer;
 }
@@ -207,7 +213,10 @@ export async function verifyPayment(
     txHash,
     checks,
     blockNumber: rcpt.blockNumber,
+    blockHash: rcpt.blockHash,
     txSender: rcpt.from,
+    ...(rcpt.to ? { txTo: rcpt.to } : {}),
+    logCount: rcpt.logs.length,
     receipt,
     ...(transfer ? { transfer } : {}),
   };

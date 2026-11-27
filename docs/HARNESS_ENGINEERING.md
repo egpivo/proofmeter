@@ -20,7 +20,7 @@ No Solidity changes are in scope. Every Owner transaction—including funding, t
 | H2 | Identity and signing boundary (§2): fresh pre-sign chain check, pinned vault, deployment identity, signer identity | Implemented, locally validated and independently reviewed; merged (#16) |
 | H3 | Durable payment journal: tx hash, nonce, quote binding persisted before broadcast | Implemented, locally validated (PR #14) |
 | H4 | No-double-pay reconciliation by tx hash, requestId, Receipt and nonce evidence | Implemented, locally validated (PR #14) |
-| H5 | Provider RPC-versus-explorer cross-verification gate (§5) | Pending; next, after M1 |
+| H5 | Provider RPC-versus-explorer cross-verification gate (§5) | Implemented in a draft PR, under review (see the H5 note below); not yet exercised by a live payment |
 | H6 | Disagreement ledger and the RPC-timeout fault-injection demo (§7, §10) | Pending; next, after M1 |
 | Compat M1/M2 | Component manifest and Impact engine | Implemented and merged (PR #15) |
 | Compat M3 | Execution-evidence Replay | Pending |
@@ -30,6 +30,15 @@ No Solidity changes are in scope. Every Owner transaction—including funding, t
 - The first purchase still keeps the existing Provider on-chain RPC verification, the Agent's independent verification and the delivery-integrity checks.
 - Without H5 the first purchase is verified through the configured RPC only; it has no explorer corroboration.
 - **M1 result (2026-11-27): PASS.** One 10,000-raw payment, tx `0xc50573fd…4ee9`, block 4,220,308. All Provider, Agent and script receipt checks passed, through RPC only. It was driven by the scripted MCP client (`scripts/claude-purchase.ts`), not by Claude Code. Exercised live on the normal path: the H1 outcome envelope, the H3 payment journal (the intent was recorded before broadcast and settled by receipt), and the H2 signing boundary. **H4 timeout recovery was not exercised live:** no broadcast acknowledgement was lost, so reconciling an ambiguous outcome without a resend is verified only on local Anvil. Two attempts failed closed before signing: the keystore file permissions, then a wrong password file. H5/H6 were not exercised. See [AEVUM_LIVE_MILESTONE1 §6](AEVUM_LIVE_MILESTONE1.md).
+- **H5 (draft, under review).** Before `markDelivered`, the Provider cross-checks the RPC-verified payment against the pinned Blockscout explorer (`packages/shared/src/explorer.ts`, `settlement.ts`).
+  - **What it compares:** transaction hash, status, sender and destination; block number **and** block hash; log count and identity; every `Receipt` field, decoded with the local ABI, plus its emitter and log index; the `Transfer` log; and the explorer's token-transfer index.
+  - **Outcomes:**
+    - `agree` delivers, after an RPC recheck that the receipt is still in the same block.
+    - `pending` covers 404, lag, 5xx, 429, timeouts and incomplete pagination. The Provider answers 402 `settlement_evidence_pending` and the quote stays issued. The Agent keeps the row `rpc_verified` with the same requestId and txHash, and never pays again.
+    - `disagree` covers mismatches, malformed evidence, 422 and redirects. The Provider answers 409 and the Agent holds the payment in `reconciliation_required`.
+  - **Aevum:** the Provider refuses to start without an explorer, so there is no RPC-only fallback.
+  - **Audit:** a new optional `settlementEvidence` field records the explorer's chain identity as `not_independently_verified`. It states that agreement is corroboration between two observers, not consensus.
+  - **History:** M1's audit stays RPC-only; a read-only re-check of M1 agrees (`h5:m1-check`).
 - **Preflight readiness** now mirrors `PolicyVault.pay` checks 1–13 (`tests/integration/src/payment-readiness.ts`). It must agree with a simulated `pay` (`readiness_matches_simulation`). Before this fix, an exhausted session was reported as `canPayNow: true`.
 
 ### Baseline before the harness work

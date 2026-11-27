@@ -1,7 +1,13 @@
 #!/usr/bin/env node
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { AEVUM_TESTNET, chainFor, DEMO_SERVICE_ID, type NetworkConfig } from "@proofmeter/shared";
+import {
+  AEVUM_TESTNET,
+  BlockscoutExplorer,
+  chainFor,
+  DEMO_SERVICE_ID,
+  type NetworkConfig,
+} from "@proofmeter/shared";
 import { TelemetryStore } from "@proofmeter/shared/node";
 import { createPublicClient, type Hex, http, type PublicClient } from "viem";
 import { buildProviderApp } from "./app.js";
@@ -12,6 +18,7 @@ import { buildProviderApp } from "./app.js";
  *   PROOFMETER_SERVICE_ID    optional (defaults to keccak256("proofmeter.demo.market-data.v1"))
  *   PROVIDER_DB / OPS_DB     SQLite paths (default .proofmeter/provider.sqlite / .proofmeter/ops.sqlite)
  *   PORT                     default 8402
+ * The explorer (H5) is the configured `explorerUrl`; on Aevum it is mandatory and pinned to that origin.
  */
 async function main() {
   const { readFileSync } = await import("node:fs");
@@ -36,6 +43,7 @@ async function main() {
     dbPath,
     telemetry: new TelemetryStore(opsPath),
     logger: true,
+    ...(cfg.explorerUrl ? { explorer: new BlockscoutExplorer({ origin: cfg.explorerUrl }) } : {}),
   });
   await app.listen({ port: Number(process.env.PORT ?? 8402), host: "127.0.0.1" });
 }

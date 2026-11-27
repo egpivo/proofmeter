@@ -205,6 +205,8 @@ const PROVIDER_ASSERTED = [
   // Provider-declared schema identifier: the parser accepts only the v1 literal, but nothing
   // independent proves which schema the Provider actually implements.
   "schemaVersion",
+  // H5 provenance: the Agent does not query the explorer itself; this is the Provider's statement.
+  "settlementEvidence",
   "network.name",
   "verificationChecks",
   "evidence",
@@ -1180,12 +1182,20 @@ export class ProofMeterAgent {
         break;
       }
       const err = (await r.json().catch(() => ({}))) as { error?: string };
-      if (r.status >= 500 || (r.status === 402 && err.error === "payment_not_confirmed")) {
+      // H5: the Provider has RPC-verified the payment but explorer evidence is missing, lagging or temporarily
+      // unavailable. The payment stands: keep rpc_verified with the original requestId/txHash, never re-pay.
+      const evidencePending = r.status === 402 && err.error === "settlement_evidence_pending";
+      if (r.status >= 500 || (r.status === 402 && err.error === "payment_not_confirmed") || evidencePending) {
         if (i < (this.o.claimRetries ?? 5)) {
           await new Promise((res) => setTimeout(res, 500));
           continue;
         }
-        const reason = r.status >= 500 ? "provider_unavailable" : "provider_claim_pending";
+        const reason =
+          r.status >= 500
+            ? "provider_unavailable"
+            : evidencePending
+              ? "provider_settlement_evidence_pending"
+              : "provider_claim_pending";
         this.journal.setReason(row.requestId, "rpc_verified", reason);
         this.record({ stage: "provider", outcome: "pending", reason, txHash, ...base });
         return undefined;

@@ -6,6 +6,7 @@ import {
   chainFor,
   DEMO_SERVICE_ID,
   DEMO_SERVICE_LABEL,
+  type DisagreementSink,
   getLogsChunked,
   type MeterSnapshot,
   meterSnapshot,
@@ -22,7 +23,9 @@ import {
   requiresLegacyTx,
   revertErrorName,
   safeMessage,
+  safeRecord,
   serviceRegistryAbi,
+  sourceIdentity,
   type TelemetrySink,
   type TransactionState,
   verifyPayment,
@@ -65,6 +68,12 @@ export interface AgentOptions {
   fetchImpl?: typeof fetch;
   /** Retries of the provider claim while the payment is not yet confirmed. */
   claimRetries?: number;
+  /**
+   * H6 disagreement ledger (separate database). Material disagreements between the Provider and the Agent's
+   * own chain read are appended here, and ambiguous-broadcast recoveries are recorded as recovery evidence.
+   * Recording never changes a decision: a hold stays a hold, and nothing here can authorize a payment.
+   */
+  disagreements?: DisagreementSink;
   /** Durable payment journal; defaults to a table in the AuditStore's database. */
   journal?: PaymentJournal;
   /** How long a fresh payment waits for its receipt before reporting `pending` (default 60 s). */
@@ -1204,6 +1213,13 @@ export class ProofMeterAgent {
       this.journal.transition(row.requestId, ["rpc_verified"], "reconciliation_required", {
         reason: `provider_rejected_claim:${err.error ?? `http_${r.status}`}`,
       });
+      this.recordDisagreement(row, `provider_rejected_claim:${err.error ?? `http_${r.status}`}`, [
+        {
+          field: "provider.claim",
+          expected: "delivered (chain shows an rpc_verified payment)",
+          observed: `http ${r.status} ${err.error ?? ""}`.trim(),
+        },
+      ]);
       this.record({
         stage: "provider",
         outcome: "failed",
@@ -1220,6 +1236,15 @@ export class ProofMeterAgent {
     const hold = (failed: string[]) => {
       const reason = `audit_mismatch:${failed.join(",")}`;
       this.journal.transition(row.requestId, ["rpc_verified"], "reconciliation_required", { reason });
+      this.recordDisagreement(
+        row,
+        "audit_mismatch",
+        failed.map((f) => ({
+          field: `audit.${f}`,
+          expected: "agent chain read / journaled quote",
+          observed: "provider audit",
+        })),
+      );
       this.record({
         stage: "provider",
         outcome: "failed",
@@ -1311,6 +1336,24 @@ export class ProofMeterAgent {
     });
     if (!delivered) return undefined;
     this.record({ stage: "provider", outcome: "success", txHash, ...base });
+    // H6 recovery evidence: an ambiguous broadcast (lost acknowledgement) settled by the ORIGINAL transaction.
+    const path = this.journal.transitions(row.requestId).map((t) => t.to);
+    if (path.includes("broadcast_unknown"))
+      try {
+        this.o.disagreements?.recordRecovery?.({
+          requestId: row.requestId,
+          txHash,
+          chainId: this.o.cfg.chainId,
+          vault: this.o.cfg.vault,
+          recordedBy: `mcp-agent:${this.o.runtime}`,
+          fromState: "broadcast_unknown",
+          toState: "delivered",
+          method: "receipt_by_original_tx_hash",
+          evidenceRefs: [`tx:${txHash}`, `journal:${path.join(">")}`],
+        });
+      } catch {
+        // evidence recording never changes the delivered outcome
+      }
     return {
       resource: body.data,
       audit,
@@ -1328,6 +1371,30 @@ export class ProofMeterAgent {
         txHash,
       }),
     };
+  }
+
+  /** Appends a provider_vs_chain disagreement; never throws, never changes the hold. */
+  private recordDisagreement(
+    row: JournalRow,
+    reasonCode: string,
+    fields: { field: string; expected: string; observed: string }[],
+  ) {
+    safeRecord(this.o.disagreements, {
+      type: "provider_vs_chain",
+      correlationId: row.requestId,
+      requestId: row.requestId,
+      ...(row.txHash ? { txHash: row.txHash } : {}),
+      chainId: this.o.cfg.chainId,
+      vault: this.o.cfg.vault,
+      recordedBy: `mcp-agent:${this.o.runtime}`,
+      sources: [
+        { role: "expected", kind: "rpc", identity: sourceIdentity(this.o.cfg.rpcUrl) },
+        { role: "observed", kind: "provider", identity: sourceIdentity(row.providerUrl) },
+      ],
+      fields,
+      reasonCode,
+      evidenceRefs: row.txHash ? [`tx:${row.txHash}`] : [],
+    });
   }
 
   private validateRequirement(

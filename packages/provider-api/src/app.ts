@@ -5,6 +5,7 @@ import {
   buildOutcome,
   type Check,
   crossVerifyWithExplorer,
+  type DisagreementSink,
   EXPLORER_CHAIN_IDENTITY_NOTE,
   EXPLORER_COMPARED_FIELDS,
   type NetworkConfig,
@@ -17,7 +18,9 @@ import {
   type SettlementEvidence,
   type SettlementExplorer,
   safeMessage,
+  safeRecord,
   serviceRegistryAbi,
+  sourceIdentity,
   type TelemetrySink,
   type TransactionState,
   verifyPayment,
@@ -40,6 +43,11 @@ export interface ProviderOptions {
    * there is no RPC-only fallback. Optional on local chains, where the audit records `not_configured`.
    */
   explorer?: SettlementExplorer;
+  /**
+   * H6 disagreement ledger (separate database). Confirmed rpc_vs_explorer and agent_claim_vs_chain
+   * disagreements are appended. Recording never changes the decision (no delivery stays no delivery).
+   */
+  disagreements?: DisagreementSink;
 }
 
 const SYMBOL = /^[A-Z]{1,10}$/;
@@ -218,6 +226,25 @@ export function buildProviderApp(o: ProviderOptions): FastifyInstance {
     }
     if (v.status !== "verified") {
       const failed = v.checks.filter((c) => !c.ok).map((c) => c.id);
+      // The client claims this tx pays this quote; the chain says otherwise (a confirmed conflict).
+      safeRecord(o.disagreements, {
+        type: "agent_claim_vs_chain",
+        correlationId: requestId,
+        requestId,
+        txHash,
+        chainId: o.cfg.chainId,
+        vault: o.cfg.vault,
+        recordedBy: "provider-api",
+        sources: [
+          { role: "expected", kind: "agent", identity: v.txSender ?? "unknown-claimant" },
+          { role: "observed", kind: "rpc", identity: sourceIdentity(o.cfg.rpcUrl) },
+        ],
+        fields: v.checks
+          .filter((c) => !c.ok)
+          .map((c) => ({ field: c.id, expected: expectedFor(c.id, quote), observed: c.detail })),
+        reasonCode: "payment_verification_failed",
+        evidenceRefs: [`tx:${txHash}`, ...failed.map((f) => `check:${f}`)],
+      });
       record("blocked", {
         requestId,
         txHash,
@@ -242,6 +269,31 @@ export function buildProviderApp(o: ProviderOptions): FastifyInstance {
         return reply.code(402).send(pe("settlement_evidence_pending", { explorer: x }, requestId, txHash));
       }
       if (x.outcome !== "agree") {
+        // Only a CONFIRMED mismatch is a disagreement. Malformed or misconfigured explorer evidence fails
+        // closed too, but it is a broken source, not a conflicting observation, so it is not recorded.
+        if (x.reason === "explorer_mismatch" || x.reason === "explorer_block_identity_mismatch")
+          safeRecord(o.disagreements, {
+            type: "rpc_vs_explorer",
+            correlationId: requestId,
+            requestId,
+            txHash,
+            chainId: o.cfg.chainId,
+            vault: o.cfg.vault,
+            recordedBy: "provider-api",
+            sources: [
+              { role: "expected", kind: "rpc", identity: sourceIdentity(o.cfg.rpcUrl) },
+              { role: "observed", kind: "explorer", identity: x.origin },
+            ],
+            fields:
+              x.fields ??
+              x.mismatches.map((f) => ({ field: f, expected: "rpc", observed: "explorer differs" })),
+            reasonCode: "settlement_evidence_disagreement",
+            evidenceRefs: [
+              `tx:${txHash}`,
+              `explorer:${x.origin}`,
+              `block:${x.blockNumber ?? "?"}:${x.blockHash ?? "?"}`,
+            ],
+          });
         record("failed", {
           requestId,
           txHash,
@@ -375,4 +427,27 @@ async function canonicalRecheck(
   if (block.number !== v.blockNumber || !block.hash || block.hash.toLowerCase() !== want)
     return "rpc_canonical_block_changed";
   return "same";
+}
+
+/** What the quote expected for a failed verification check (for disagreement field evidence). */
+function expectedFor(
+  id: string,
+  q: { amountRaw: string; serviceId: string; serviceVersion: number; payee: string; requestId: string },
+): string {
+  switch (id) {
+    case "amount":
+      return q.amountRaw;
+    case "service_id":
+      return q.serviceId;
+    case "service_version":
+      return String(q.serviceVersion);
+    case "payee":
+      return q.payee;
+    case "request_id":
+      return q.requestId;
+    case "tx_confirmed_success":
+      return "success";
+    default:
+      return "pass";
+  }
 }

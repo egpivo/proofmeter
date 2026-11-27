@@ -21,7 +21,7 @@ No Solidity changes are in scope. Every Owner transaction—including funding, t
 | H3 | Durable payment journal: tx hash, nonce, quote binding persisted before broadcast | Implemented, locally validated (PR #14) |
 | H4 | No-double-pay reconciliation by tx hash, requestId, Receipt and nonce evidence | Implemented, locally validated (PR #14) |
 | H5 | Provider RPC-versus-explorer cross-verification gate (§5) | Implemented in a draft PR, under review (see the H5 note below); not yet exercised by a live payment |
-| H6 | Disagreement ledger and the RPC-timeout fault-injection demo (§7, §10) | Pending; next, after M1 |
+| H6 | Disagreement ledger and the RPC-timeout fault-injection demo (§7, §10) | Implemented on local Anvil (draft PR); the Aevum run of scenario 5 is prepared, not executed |
 | Compat M1/M2 | Component manifest and Impact engine | Implemented and merged (PR #15) |
 | Compat M3 | Execution-evidence Replay | Pending |
 
@@ -30,6 +30,12 @@ No Solidity changes are in scope. Every Owner transaction—including funding, t
 - The first purchase still keeps the existing Provider on-chain RPC verification, the Agent's independent verification and the delivery-integrity checks.
 - Without H5 the first purchase is verified through the configured RPC only; it has no explorer corroboration.
 - **M1 result (2026-11-27): PASS.** One 10,000-raw payment, tx `0xc50573fd…4ee9`, block 4,220,308. All Provider, Agent and script receipt checks passed, through RPC only. It was driven by the scripted MCP client (`scripts/claude-purchase.ts`), not by Claude Code. Exercised live on the normal path: the H1 outcome envelope, the H3 payment journal (the intent was recorded before broadcast and settled by receipt), and the H2 signing boundary. **H4 timeout recovery was not exercised live:** no broadcast acknowledgement was lost, so reconciling an ambiguous outcome without a resend is verified only on local Anvil. Two attempts failed closed before signing: the keystore file permissions, then a wrong password file. H5/H6 were not exercised. See [AEVUM_LIVE_MILESTONE1 §6](AEVUM_LIVE_MILESTONE1.md).
+- **H6 (draft, under review).**
+  - **Ledger:** a separate, versioned, append-only SQLite ledger (`proofmeter.disagreement/v1`). UPDATE and DELETE are refused by triggers, and status is derived from appended resolutions. It holds only confirmed disagreements of three types: `rpc_vs_explorer` (Provider, H5 mismatch, with field-level expected and observed values), `agent_claim_vs_chain` (Provider, a claim the chain contradicts) and `provider_vs_chain` (Agent, the Provider refuses or misreports a payment the chain verified).
+  - **Kept out of the ledger:** unavailable or pending evidence, ambiguous broadcasts and policy denials are classified separately and not recorded as disagreements. Malformed or misconfigured explorer responses fail closed, but they are a broken source, not a conflicting observation, so they aren't recorded.
+  - **Recovery evidence:** an ambiguous broadcast that is recovered adds a `recoveries` row.
+  - **Effect on decisions:** recording never changes a decision, and resolving a disagreement never authorizes a payment (`authorizesPayment: false`).
+  - **Fault injection:** scenario 5 runs on local Anvil. The ack is dropped after the upstream accepts the payment, explorer indexing is delayed, and the Provider and Agent both restart. The original requestId and txHash are recovered, with one Receipt, one Transfer, one ownerSpent increment and one delivery, and no re-quote, re-sign or rebroadcast. The Aevum procedure is in DEMO_RUNBOOK B.5 (prepared, not executed).
 - **H5 (draft, under review).** Before `markDelivered`, the Provider cross-checks the RPC-verified payment against the pinned Blockscout explorer (`packages/shared/src/explorer.ts`, `settlement.ts`).
   - **What it compares:** transaction hash, status, sender and destination; block number **and** block hash; log count and identity; every `Receipt` field, decoded with the local ABI, plus its emitter and log index; the `Transfer` log; and the explorer's token-transfer index.
   - **Outcomes:**

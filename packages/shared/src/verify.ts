@@ -61,6 +61,17 @@ export interface MatchedTransfer {
   logIndex: number;
 }
 
+/** A receipt log in canonical form (lowercase hex), kept so H5 can compare raw evidence by log index. */
+export interface RawLog {
+  address: Address;
+  logIndex: number;
+  topics: Hex[];
+  data: Hex;
+  blockNumber: bigint;
+  blockHash: Hex;
+  txHash: Hex;
+}
+
 export type VerificationStatus = "verified" | "rejected" | "pending";
 
 export interface VerificationResult {
@@ -75,6 +86,8 @@ export interface VerificationResult {
   txTo?: Address;
   /** Number of logs in the receipt; H5 requires the explorer to index exactly these. */
   logCount?: number;
+  /** Every receipt log, normalized; H5 compares the explorer's raw logs against these by index. */
+  logs?: RawLog[];
   receipt?: DecodedReceipt;
   transfer?: MatchedTransfer;
 }
@@ -217,6 +230,15 @@ export async function verifyPayment(
     txSender: rcpt.from,
     ...(rcpt.to ? { txTo: rcpt.to } : {}),
     logCount: rcpt.logs.length,
+    logs: rcpt.logs.map((l) => ({
+      address: l.address.toLowerCase() as Address,
+      logIndex: l.logIndex,
+      topics: l.topics.map((t) => t.toLowerCase() as Hex),
+      data: l.data.toLowerCase() as Hex,
+      blockNumber: l.blockNumber,
+      blockHash: l.blockHash.toLowerCase() as Hex,
+      txHash: l.transactionHash.toLowerCase() as Hex,
+    })),
     receipt,
     ...(transfer ? { transfer } : {}),
   };

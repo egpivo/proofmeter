@@ -46,14 +46,18 @@ export const EXPLORER_COMPARED_FIELDS = [
   "transaction.to",
   "transaction.blockNumber",
   "block.hash",
+  // raw evidence: every explorer log equals the RPC receipt log with the same index
   "logs.count",
+  "logs.index",
+  "logs.emitter",
+  "logs.topics",
+  "logs.data",
   "logs.blockNumber",
   "logs.blockHash",
   "logs.transactionHash",
+  // decoded semantics (local ABI)
   "receipt.emitter",
   "receipt.logIndex",
-  "receipt.topics",
-  "receipt.data",
   "receipt.owner",
   "receipt.session",
   "receipt.serviceId",
@@ -107,7 +111,9 @@ export async function crossVerifyWithExplorer(
     !rpc.blockHash ||
     !rpc.txSender ||
     !rpc.txTo ||
-    rpc.logCount === undefined
+    rpc.logCount === undefined ||
+    !rpc.logs ||
+    rpc.logs.length !== rpc.logCount
   )
     return out("disagree", "rpc_evidence_incomplete"); // programming/configuration error: fail closed
 
@@ -129,21 +135,42 @@ export async function crossVerifyWithExplorer(
     const logs = await explorer.logs(rpc.txHash);
     if (logs.length < rpc.logCount) return out("pending", "explorer_logs_incomplete");
     if (logs.length > rpc.logCount) return out("disagree", "explorer_mismatch", ["logs.count"]);
-    const seen = new Set<number>();
+    const byIndex = new Map<number, ExplorerLog>();
     for (const l of logs) {
-      if (seen.has(l.logIndex)) return out("disagree", "explorer_malformed", ["logs.duplicateIndex"]);
-      seen.add(l.logIndex);
-      if (l.blockNumber !== rpc.blockNumber) m.push("logs.blockNumber");
-      if (lc(l.blockHash) !== lc(rpc.blockHash)) m.push("logs.blockHash");
-      if (lc(l.txHash) !== lc(rpc.txHash)) m.push("logs.transactionHash");
+      if (byIndex.has(l.logIndex)) return out("disagree", "explorer_malformed", ["logs.duplicateIndex"]);
+      byIndex.set(l.logIndex, l);
     }
-    if (m.length) return out("disagree", "explorer_mismatch", [...new Set(m)]);
+    // Raw evidence, by log index, against the normalized RPC receipt logs. Collected (not returned early) so
+    // the decoded semantic checks below still report which fields differ.
+    for (const want of rpc.logs ?? []) {
+      const got = byIndex.get(want.logIndex);
+      if (!got) {
+        m.push("logs.index");
+        continue;
+      }
+      if (lc(got.address) !== lc(want.address)) m.push("logs.emitter");
+      if (
+        got.topics.length !== want.topics.length ||
+        got.topics.some((x, i) => lc(x) !== lc(want.topics[i] as string))
+      )
+        m.push("logs.topics");
+      if (lc(got.data) !== lc(want.data)) m.push("logs.data");
+      if (got.blockNumber !== want.blockNumber || got.blockNumber !== rpc.blockNumber)
+        m.push("logs.blockNumber");
+      if (lc(got.blockHash) !== lc(want.blockHash) || lc(got.blockHash) !== lc(rpc.blockHash))
+        m.push("logs.blockHash");
+      if (lc(got.txHash) !== lc(want.txHash) || lc(got.txHash) !== lc(rpc.txHash))
+        m.push("logs.transactionHash");
+    }
 
     // Receipt: exactly one log from the vault whose topic0 decodes as Receipt with the LOCAL ABI.
     const receipts = logs.filter((l) => same(l.address, cfg.vault) && decodes(l, "Receipt"));
     const forged = logs.filter((l) => !same(l.address, cfg.vault) && decodes(l, "Receipt"));
     if (receipts.length !== 1 || forged.length > 0)
-      return out("disagree", "explorer_mismatch", [`receipt.count(${receipts.length}+${forged.length})`]);
+      return out("disagree", "explorer_mismatch", [
+        ...new Set(m),
+        `receipt.count(${receipts.length}+${forged.length})`,
+      ]);
     const rl = receipts[0] as ExplorerLog;
     if (rl.logIndex !== r.logIndex) m.push("receipt.logIndex");
     const ra = decodeEventLog({
@@ -184,7 +211,7 @@ export async function crossVerifyWithExplorer(
         if (ta.value !== t.valueRaw) m.push("transfer.value");
       }
     }
-    if (m.length) return out("disagree", "explorer_mismatch", m);
+    if (m.length) return out("disagree", "explorer_mismatch", [...new Set(m)]);
 
     // The explorer's own token-transfer index must contain the same transfer (indexed separately).
     const rpcBlockHash = rpc.blockHash;

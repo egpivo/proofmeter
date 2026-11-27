@@ -309,3 +309,76 @@ describe("H5: disagreement and block identity changes fail closed", () => {
     expect((await chain(claude)).receipts).toBe(before.receipts + 1);
   }, 120_000);
 });
+
+describe("H5: pre-delivery canonical block recheck", () => {
+  /** Restarts the Provider (same DB and origin) on a client whose getBlock is replaced. */
+  async function providerWithBlock(
+    getBlock: (t: PublicClient, a: { blockNumber: bigint }) => Promise<unknown>,
+  ) {
+    await provider.close();
+    const c = new Proxy(fx.publicClient, {
+      get(t, k, r) {
+        if (k === "getBlock") return (a: { blockNumber: bigint }) => getBlock(t, a);
+        return Reflect.get(t, k, r);
+      },
+    });
+    provider = buildProviderApp({
+      cfg: fx.cfg,
+      publicClient: c,
+      serviceId: fx.serviceId,
+      dbPath: providerDb(),
+      explorer,
+    });
+    await provider.listen({ port: providerPort, host: "127.0.0.1" });
+  }
+
+  for (const [name, getBlock, reason, resource] of [
+    [
+      "same receipt blockHash but a different canonical block at that height",
+      async (t: PublicClient, a: { blockNumber: bigint }) => ({
+        ...(await t.getBlock(a)),
+        hash: `0x${"cd".repeat(32)}`,
+      }),
+      "rpc_canonical_block_changed",
+      "/v1/market-data/ADA",
+    ],
+    [
+      "canonical block unavailable",
+      async () => {
+        throw new Error("block unavailable");
+      },
+      "rpc_canonical_block_unavailable",
+      "/v1/market-data/DOT",
+    ],
+  ] as const)
+    it(`${name} → pending, no delivery, no second payment; delivers once the block is canonical`, async () => {
+      const claude = fx.accounts.claude.address;
+      explorer.mode = "agree";
+      await providerWithBlock(getBlock);
+      const a = agentFor(fx.accounts.claude, `mcp-claude-${reason}.sqlite`);
+      const before = await chain(claude);
+      const err = (await a.payAndCall(resource).catch((e) => e)) as PaymentRefused;
+      expect(PaymentOutcomeSchema.parse(err.outcome)).toMatchObject({
+        status: "pending",
+        doNotSubmitAnotherPayment: true,
+      });
+      const [row] = a.journal.unresolved(claude);
+      expect(row).toMatchObject({ state: "rpc_verified", reason: "provider_settlement_evidence_pending" });
+      const { requestId, txHash } = row as { requestId: string; txHash: string };
+      expect(quote(requestId)?.status).toBe("issued");
+      const probe = await fetch(`${providerUrl}${resource}`, {
+        headers: { [PAYMENT_HEADERS.requestId]: requestId, [PAYMENT_HEADERS.txHash]: txHash },
+      });
+      expect(probe.status).toBe(402);
+      expect(((await probe.json()) as { explorer: { reason: string } }).explorer.reason).toBe(reason);
+
+      // the canonical block becomes readable/consistent: the ORIGINAL payment is delivered, nothing re-paid
+      await providerWithBlock((t, x) => t.getBlock(x));
+      const res = await a.payAndCall(resource);
+      expect(res.audit.requestId.toLowerCase()).toBe(requestId.toLowerCase());
+      expect(res.audit.transactionHash.toLowerCase()).toBe(txHash.toLowerCase());
+      const after = await chain(claude);
+      expect(after.receipts).toBe(before.receipts + 1);
+      expect(after.ownerSpent - before.ownerSpent).toBe(fx.price);
+    }, 120_000);
+});

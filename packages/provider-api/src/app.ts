@@ -252,26 +252,18 @@ export function buildProviderApp(o: ProviderOptions): FastifyInstance {
           .code(409)
           .send(pe("settlement_evidence_disagreement", { explorer: x }, requestId, txHash));
       }
-      // Verification spanned several reads: the receipt must still be in the same canonical block.
-      let still: Awaited<ReturnType<PublicClient["getTransactionReceipt"]>> | undefined;
-      try {
-        still = await o.publicClient.getTransactionReceipt({ hash: txHash });
-      } catch {
-        still = undefined;
-      }
-      if (still?.status !== "success" || still.blockHash.toLowerCase() !== v.blockHash?.toLowerCase()) {
-        record("pending", {
-          requestId,
-          txHash,
-          reason: "settlement_evidence_pending",
-          detail: "rpc_block_identity_changed",
-        });
+      // Verification spanned several reads: re-read the ORIGINAL transaction's receipt AND the canonical block
+      // at the verified height. Both must still identify the same transaction and block; anything missing or
+      // changed stays pending (the quote stays issued; nothing is delivered and nothing is paid again).
+      const recheck = await canonicalRecheck(o.publicClient, txHash, v);
+      if (recheck !== "same") {
+        record("pending", { requestId, txHash, reason: "settlement_evidence_pending", detail: recheck });
         return reply
           .code(402)
           .send(
             pe(
               "settlement_evidence_pending",
-              { explorer: { ...x, outcome: "pending", reason: "rpc_block_identity_changed" } },
+              { explorer: { ...x, outcome: "pending", reason: recheck } },
               requestId,
               txHash,
             ),
@@ -341,4 +333,46 @@ export function buildProviderApp(o: ProviderOptions): FastifyInstance {
   });
 
   return app;
+}
+
+/**
+ * Pre-delivery canonical recheck (H5). Returns "same" only if the original transaction's receipt is still
+ * successful in the verified block (same tx hash, number and hash) AND the RPC's canonical block at that
+ * height has that same hash. Read errors are reported as unavailable, never as success.
+ */
+async function canonicalRecheck(
+  c: PublicClient,
+  txHash: Hex,
+  v: { blockNumber?: bigint; blockHash?: Hex },
+): Promise<
+  | "same"
+  | "rpc_receipt_unavailable"
+  | "rpc_receipt_changed"
+  | "rpc_canonical_block_unavailable"
+  | "rpc_canonical_block_changed"
+> {
+  if (v.blockNumber === undefined || !v.blockHash) return "rpc_receipt_changed";
+  const want = v.blockHash.toLowerCase();
+  let rc: Awaited<ReturnType<PublicClient["getTransactionReceipt"]>>;
+  try {
+    rc = await c.getTransactionReceipt({ hash: txHash });
+  } catch {
+    return "rpc_receipt_unavailable";
+  }
+  if (
+    rc.status !== "success" ||
+    rc.transactionHash.toLowerCase() !== txHash.toLowerCase() ||
+    rc.blockNumber !== v.blockNumber ||
+    rc.blockHash.toLowerCase() !== want
+  )
+    return "rpc_receipt_changed";
+  let block: Awaited<ReturnType<PublicClient["getBlock"]>>;
+  try {
+    block = await c.getBlock({ blockNumber: v.blockNumber });
+  } catch {
+    return "rpc_canonical_block_unavailable";
+  }
+  if (block.number !== v.blockNumber || !block.hash || block.hash.toLowerCase() !== want)
+    return "rpc_canonical_block_changed";
+  return "same";
 }

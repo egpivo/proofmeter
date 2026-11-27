@@ -39,6 +39,15 @@ function rpcEvidence(): VerificationResult {
     txSender: rc.from,
     txTo: rc.to,
     logCount: rc.logs.length,
+    logs: rc.logs.map((l: Record<string, string | string[]>) => ({
+      address: (l.address as string).toLowerCase(),
+      logIndex: Number(l.logIndex),
+      topics: (l.topics as string[]).map((x) => x.toLowerCase()),
+      data: (l.data as string).toLowerCase(),
+      blockNumber: BigInt(l.blockNumber as string),
+      blockHash: (l.blockHash as string).toLowerCase(),
+      txHash: (l.transactionHash as string).toLowerCase(),
+    })),
     receipt: {
       owner: r.args.owner,
       session: r.args.session,
@@ -430,6 +439,34 @@ describe("H5 disagree: configuration, malformed evidence and mismatches fail clo
       expect(v.reason).toBe(reason);
       if (mismatches) expect(v.mismatches).toEqual(expect.arrayContaining(mismatches));
     });
+
+  it("raw evidence mismatch with UNCHANGED decoded fields still disagrees (address-topic padding)", async () => {
+    // Upper 12 bytes of the indexed `session` topic: an ABI decoder reads only the last 20 bytes, so the
+    // decoded session is identical. Only the raw comparison against the RPC log catches it.
+    const v = await verify((f) => {
+      const topics = receiptLog(f).topics as string[];
+      topics[1] = `0x${"ff".repeat(12)}${(topics[1] as string).slice(26)}`;
+    });
+    expect(v).toMatchObject({ outcome: "disagree", reason: "explorer_mismatch" });
+    expect(v.mismatches).toEqual(["logs.topics"]);
+  });
+
+  it("raw data mismatch with unchanged decoded fields still disagrees (address-word padding)", async () => {
+    const v = await verify((f) => {
+      const d = receiptLog(f).data as string;
+      receiptLog(f).data = `0x${"ab".repeat(12)}${d.slice(2 + 24)}`; // owner word: high bytes only
+    });
+    expect(v).toMatchObject({ outcome: "disagree" });
+    expect(v.mismatches).toEqual(["logs.data"]);
+  });
+
+  it("missing RPC raw logs are incomplete RPC evidence and fail closed", async () => {
+    const { logs: _drop, ...rest } = rpcEvidence();
+    expect(await verify(undefined, rest as VerificationResult)).toMatchObject({
+      outcome: "disagree",
+      reason: "rpc_evidence_incomplete",
+    });
+  });
 
   it("incomplete RPC evidence is a configuration error and fails closed", async () => {
     const { blockHash: _drop, ...rest } = rpcEvidence();

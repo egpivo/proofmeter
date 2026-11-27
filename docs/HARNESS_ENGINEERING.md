@@ -20,7 +20,7 @@ No Solidity changes are in scope. Every Owner transaction—including funding, t
 | H2 | Identity and signing boundary (§2): fresh pre-sign chain check, pinned vault, deployment identity, signer identity | Implemented, locally validated and independently reviewed; merged (#16) |
 | H3 | Durable payment journal: tx hash, nonce, quote binding persisted before broadcast | Implemented, locally validated (PR #14) |
 | H4 | No-double-pay reconciliation by tx hash, requestId, Receipt and nonce evidence | Implemented, locally validated (PR #14) |
-| H5 | Provider RPC-versus-explorer cross-verification gate (§5) | Implemented in a draft PR, under review (see the H5 note below); not yet exercised by a live payment |
+| H5 | Provider RPC-versus-explorer cross-verification gate (§5) | Implemented and locally validated (#20); historical M1 corroborated (read-only); no live H5-gated delivery yet |
 | H6 | Disagreement ledger and the RPC-timeout fault-injection demo (§7, §10) | Implemented on local Anvil (draft PR); the Aevum run of scenario 5 is prepared, not executed |
 | Compat M1/M2 | Component manifest and Impact engine | Implemented and merged (PR #15) |
 | Compat M3 | Execution-evidence Replay | Pending |
@@ -36,7 +36,7 @@ No Solidity changes are in scope. Every Owner transaction—including funding, t
   - **Recovery evidence:** an ambiguous broadcast that is recovered adds a `recoveries` row.
   - **Effect on decisions:** recording never changes a decision, and resolving a disagreement never authorizes a payment (`authorizesPayment: false`).
   - **Fault injection:** scenario 5 runs on local Anvil. The ack is dropped after the upstream accepts the payment, explorer indexing is delayed, and the Provider and Agent both restart. The original requestId and txHash are recovered, with one Receipt, one Transfer, one ownerSpent increment and one delivery, and no re-quote, re-sign or rebroadcast. The Aevum procedure is in DEMO_RUNBOOK B.5 (prepared, not executed).
-- **H5 (draft, under review).** Before `markDelivered`, the Provider cross-checks the RPC-verified payment against the pinned Blockscout explorer (`packages/shared/src/explorer.ts`, `settlement.ts`).
+- **H5 (#20, merged).** Before `markDelivered`, the Provider cross-checks the RPC-verified payment against the pinned Blockscout explorer (`packages/shared/src/explorer.ts`, `settlement.ts`).
   - **What it compares:** transaction hash, status, sender and destination; block number **and** block hash; log count and identity; every `Receipt` field, decoded with the local ABI, plus its emitter and log index; the `Transfer` log; and the explorer's token-transfer index.
   - **Outcomes:**
     - `agree` delivers, after an RPC recheck that the receipt is still in the same block.

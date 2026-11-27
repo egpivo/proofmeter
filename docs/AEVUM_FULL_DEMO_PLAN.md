@@ -135,15 +135,15 @@ OPS_DB=$L/ops-aevum.sqlite INDEXER_DB=$L/indexer-aevum.sqlite PROOFMETER_SUMMARY
 OPS_API_URL=http://127.0.0.1:8403 pnpm --filter @proofmeter/dashboard dev
 ```
 
-**Claude Code (real Claude):** register the MCP server once; use the absolute path, because `$HOME` is not expanded in MCP env:
+**Claude Code (real Claude):** register the MCP server once. Replace `<HOME>` and `<REPO>` with your absolute home and repository paths, because `$HOME` is not expanded in MCP env:
 ```zsh
 claude mcp add proofmeter-claude --scope user \
   -e PROOFMETER_RUNTIME=claude -e PROOFMETER_SESSION_ADDRESS=0xaFF4162a12273309944E3a9E018b9e3E1c269eCA \
-  -e PROOFMETER_SIGNER=keystore -e PROOFMETER_KEYSTORE_PATH=/Users/joseph/.foundry/keystores/pm-claude \
-  -e PROOFMETER_KEYSTORE_PASSWORD_FILE=/Users/joseph/.proofmeter/secrets/pm-claude.password \
+  -e PROOFMETER_SIGNER=keystore -e PROOFMETER_KEYSTORE_PATH=<HOME>/.foundry/keystores/pm-claude \
+  -e PROOFMETER_KEYSTORE_PASSWORD_FILE=<HOME>/.proofmeter/secrets/pm-claude.password \
   -e PROOFMETER_ENABLE_LIVE_SIGNING=44005 -e PROOFMETER_PROVIDER_URL=http://127.0.0.1:8402 \
-  -e MCP_DB=/Users/joseph/.proofmeter/live/mcp-claude-aevum.sqlite -e OPS_DB=/Users/joseph/.proofmeter/live/ops-aevum.sqlite \
-  -- node /Users/joseph/workspaces/github/spatprca/proofmeter/packages/mcp-server/dist/main.js
+  -e MCP_DB=<HOME>/.proofmeter/live/mcp-claude-aevum.sqlite -e OPS_DB=<HOME>/.proofmeter/live/ops-aevum.sqlite \
+  -- node <REPO>/packages/mcp-server/dist/main.js
 ```
 Then ask Claude: `pay_and_call {"resource":"/v1/market-data/ETH","maxAmountRaw":"10000"}`.
 
@@ -151,8 +151,8 @@ Then ask Claude: `pay_and_call {"resource":"/v1/market-data/ETH","maxAmountRaw":
 ```toml
 [mcp_servers.proofmeter-codex]
 command = "node"
-args = ["/Users/joseph/workspaces/github/spatprca/proofmeter/packages/mcp-server/dist/main.js"]
-env = { PROOFMETER_RUNTIME = "codex", PROOFMETER_SESSION_ADDRESS = "0xEbE5ce4C139262CC6743cF0ed686744d9EDAC33F", PROOFMETER_SIGNER = "keystore", PROOFMETER_KEYSTORE_PATH = "/Users/joseph/.foundry/keystores/pm-codex", PROOFMETER_KEYSTORE_PASSWORD_FILE = "/Users/joseph/.proofmeter/secrets/pm-codex.password", PROOFMETER_ENABLE_LIVE_SIGNING = "44005", PROOFMETER_PROVIDER_URL = "http://127.0.0.1:8402", MCP_DB = "/Users/joseph/.proofmeter/live/mcp-codex-aevum.sqlite", OPS_DB = "/Users/joseph/.proofmeter/live/ops-aevum.sqlite" }
+args = ["<REPO>/packages/mcp-server/dist/main.js"]
+env = { PROOFMETER_RUNTIME = "codex", PROOFMETER_SESSION_ADDRESS = "0xEbE5ce4C139262CC6743cF0ed686744d9EDAC33F", PROOFMETER_SIGNER = "keystore", PROOFMETER_KEYSTORE_PATH = "<HOME>/.foundry/keystores/pm-codex", PROOFMETER_KEYSTORE_PASSWORD_FILE = "<HOME>/.proofmeter/secrets/pm-codex.password", PROOFMETER_ENABLE_LIVE_SIGNING = "44005", PROOFMETER_PROVIDER_URL = "http://127.0.0.1:8402", MCP_DB = "<HOME>/.proofmeter/live/mcp-codex-aevum.sqlite", OPS_DB = "<HOME>/.proofmeter/live/ops-aevum.sqlite" }
 ```
 
 ## 6. Scenario 5 on Aevum (H6 lost acknowledgement): recovery uses `recover_payment`, never `pay_and_call`

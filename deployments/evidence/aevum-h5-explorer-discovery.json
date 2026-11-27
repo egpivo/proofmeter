@@ -1,0 +1,173 @@
+{
+  "schema": "proofmeter.h5-discovery/v1",
+  "observedAt": "2026-11-27T03:12Z (block \u22484,226,011)",
+  "readOnly": true,
+  "explorer": {
+    "base": "https://explorer-test.qday.info",
+    "software": "Blockscout v6.9.2-beta (api/v2)",
+    "indexing": {
+      "finished_indexing": true,
+      "indexed_blocks_ratio": "1.00"
+    },
+    "headLagBlocks": [
+      1,
+      1,
+      1
+    ],
+    "averageBlockTimeMs": 1010
+  },
+  "tx": "0xc50573fd08065ee8bbd98db41386af22a661c823fcc54b2b2f374d410ecc4ee9",
+  "explorerTx": {
+    "hash": "0xc50573fd08065ee8bbd98db41386af22a661c823fcc54b2b2f374d410ecc4ee9",
+    "status": "ok",
+    "result": "success",
+    "block_number": 4220308,
+    "from": "0xaFF4162a12273309944E3a9E018b9e3E1c269eCA",
+    "to": "0xc94a9A0CEDA9e43FFbc686b5212dB74791D847A0",
+    "nonce": 1,
+    "type": 0,
+    "gas_used": "155272",
+    "gas_price": "1000000000",
+    "position": 0,
+    "timestamp": "2026-11-27T01:36:27.000000Z",
+    "method": "0x2fb6f6bb",
+    "decoded_input": null,
+    "confirmations": 5679,
+    "transaction_types": [
+      "contract_call",
+      "token_transfer"
+    ]
+  },
+  "explorerLogs": [
+    {
+      "address": "0x456569838f1d43009A91ebA4263147Afd7233483",
+      "index": 0,
+      "topics": [
+        "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+        "0x000000000000000000000000c94a9a0ceda9e43ffbc686b5212db74791d847a0",
+        "0x000000000000000000000000f59842502bbcd4a20e28b7cb907fc5ec78934346",
+        null
+      ],
+      "data": "0x0000000000000000000000000000000000000000000000000000000000002710",
+      "decoded": "Transfer(address indexed from, address indexed to, uint256 amount)",
+      "block_number": 4220308,
+      "block_hash": "0xe2429070d59183fd974fe9fe7c3e0eadfdec4e35177a2710f235a31e4f56ede3"
+    },
+    {
+      "address": "0xc94a9A0CEDA9e43FFbc686b5212dB74791D847A0",
+      "index": 1,
+      "topics": [
+        "0x0932826bf861c2b83460864e89efc429ff4773a6e6c0c73b2a6e73a1cf6461ee",
+        "0x000000000000000000000000aff4162a12273309944e3a9e018b9e3e1c269eca",
+        "0x9bba7998f8e48b60d3c06e5558d153d5c87cfcf89cda67746621f45c6762a3c0",
+        "0x62c84e0409c0b4f70e1a88d354b6bbaff3aee3ceacec59591dbecbc23396a075"
+      ],
+      "data": "0x0000000000000000000000002c58afb04fd526618f06006c39ee5923b546c716000000000000000000000000f59842502bbcd4a20e28b7cb907fc5ec7893434600000000000000000000000000000000000000000000000000000000000027100000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000006b08de9b",
+      "decoded": null,
+      "block_number": 4220308,
+      "block_hash": "0xe2429070d59183fd974fe9fe7c3e0eadfdec4e35177a2710f235a31e4f56ede3"
+    }
+  ],
+  "explorerTokenTransfers": [
+    {
+      "from": "0xc94a9A0CEDA9e43FFbc686b5212dB74791D847A0",
+      "to": "0xf59842502bBcD4a20E28B7Cb907FC5ec78934346",
+      "token": null,
+      "symbol": "tUSD8",
+      "decimals": "6",
+      "value": "10000",
+      "log_index": 0,
+      "block_number": 4220308,
+      "block_hash": "0xe2429070d59183fd974fe9fe7c3e0eadfdec4e35177a2710f235a31e4f56ede3"
+    }
+  ],
+  "explorerBlock": {
+    "height": 4220308,
+    "hash": "0xe2429070d59183fd974fe9fe7c3e0eadfdec4e35177a2710f235a31e4f56ede3",
+    "parent_hash": "0xa89db1e7b9780c59c8aed06b72568e79a00194dc54c59a04b146be2025414030",
+    "timestamp": "2026-11-27T01:36:27.000000Z"
+  },
+  "rpcReceipt": {
+    "blockHash": "0xe2429070d59183fd974fe9fe7c3e0eadfdec4e35177a2710f235a31e4f56ede3",
+    "blockNumber": "0x406594",
+    "status": "0x1",
+    "from": "0xaff4162a12273309944e3a9e018b9e3e1c269eca",
+    "to": "0xc94a9a0ceda9e43ffbc686b5212db74791d847a0",
+    "gasUsed": "0x25e88",
+    "logs": [
+      {
+        "address": "0x456569838f1d43009a91eba4263147afd7233483",
+        "logIndex": "0x0",
+        "topics": [
+          "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+          "0x000000000000000000000000c94a9a0ceda9e43ffbc686b5212db74791d847a0",
+          "0x000000000000000000000000f59842502bbcd4a20e28b7cb907fc5ec78934346"
+        ],
+        "data": "0x0000000000000000000000000000000000000000000000000000000000002710"
+      },
+      {
+        "address": "0xc94a9a0ceda9e43ffbc686b5212db74791d847a0",
+        "logIndex": "0x1",
+        "topics": [
+          "0x0932826bf861c2b83460864e89efc429ff4773a6e6c0c73b2a6e73a1cf6461ee",
+          "0x000000000000000000000000aff4162a12273309944e3a9e018b9e3e1c269eca",
+          "0x9bba7998f8e48b60d3c06e5558d153d5c87cfcf89cda67746621f45c6762a3c0",
+          "0x62c84e0409c0b4f70e1a88d354b6bbaff3aee3ceacec59591dbecbc23396a075"
+        ],
+        "data": "0x0000000000000000000000002c58afb04fd526618f06006c39ee5923b546c716000000000000000000000000f59842502bbcd4a20e28b7cb907fc5ec7893434600000000000000000000000000000000000000000000000000000000000027100000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000006b08de9b"
+      }
+    ]
+  },
+  "comparison": {
+    "status": "match",
+    "from": "match",
+    "to": "match",
+    "blockNumber": "match",
+    "blockHash": "match (logs, token-transfers, blocks endpoint; absent from tx endpoint)",
+    "gasUsed": "match",
+    "timestamp": "match (2026-11-27T01:36:27Z = 0x6b08de9b)",
+    "receiptLogTopics": "match after dropping trailing null topic padding",
+    "receiptLogData": "byte-identical",
+    "transfer": "match (vault->payee 10000, tUSD8, 6 dp, log 0)",
+    "receiptDecoded": "unavailable: vault source not verified on explorer (decoded=null)",
+    "chainId": "only from frontend config NEXT_PUBLIC_NETWORK_ID=44005; api/eth-rpc eth_chainId returns null"
+  },
+  "errors": {
+    "unknownTx": "404 {\"message\":\"Not found\"}",
+    "malformedHash": "422 {\"message\":\"Invalid parameter(s)\"}",
+    "unsupportedRpcProxy": "400 Unknown module",
+    "latencyFirstHitSec": [
+      0.95,
+      1.24
+    ],
+    "latencyCachedSec": [
+      0.15,
+      0.25
+    ]
+  },
+  "h5ImplementationLiveCheck": {
+    "command": "pnpm --filter @proofmeter/integration-tests h5:m1-check",
+    "result": {
+      "readOnly": true,
+      "transaction": "0xc50573fd08065ee8bbd98db41386af22a661c823fcc54b2b2f374d410ecc4ee9",
+      "rpc": {
+        "status": "verified",
+        "blockNumber": "4220308",
+        "blockHash": "0xe2429070d59183fd974fe9fe7c3e0eadfdec4e35177a2710f235a31e4f56ede3",
+        "failed": []
+      },
+      "explorer": {
+        "origin": "https://explorer-test.qday.info",
+        "adapter": "blockscout-api-v2",
+        "checkedAt": "2026-11-27T05:06:50.238Z",
+        "outcome": "agree",
+        "reason": "explorer_agrees",
+        "mismatches": [],
+        "blockNumber": "4220308",
+        "blockHash": "0xe2429070d59183fd974fe9fe7c3e0eadfdec4e35177a2710f235a31e4f56ede3"
+      },
+      "note": "Read-only H5 check. The historical M1 audit remains RPC-only; this does not change it."
+    },
+    "scope": "Read-only re-check of the historical M1 transaction with the H5 implementation. M1's delivery and audit stay RPC-only; this check does not mark them H5-verified."
+  }
+}

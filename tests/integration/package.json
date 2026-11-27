@@ -9,7 +9,8 @@
     "demo:local": "node --experimental-strip-types scripts/local-demo.ts",
     "demo:velocity": "node --experimental-strip-types scripts/velocity-demo.ts",
     "preflight:aevum": "node --experimental-strip-types --no-warnings scripts/aevum-preflight.ts",
-    "purchase:claude": "node --experimental-strip-types --no-warnings scripts/claude-purchase.ts"
+    "purchase:claude": "node --experimental-strip-types --no-warnings scripts/claude-purchase.ts",
+    "h5:m1-check": "node --experimental-strip-types --no-warnings scripts/h5-m1-check.ts"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",

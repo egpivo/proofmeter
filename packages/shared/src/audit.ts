@@ -6,6 +6,34 @@ export const AUDIT_SCHEMA_VERSION = "proofmeter.audit/v1" as const;
 
 const CheckSchema = z.object({ id: z.string(), ok: z.boolean(), detail: z.string() });
 
+export const SETTLEMENT_EVIDENCE_SCHEMA = "proofmeter.settlement-evidence/v1" as const;
+
+export const SETTLEMENT_EVIDENCE_INTERPRETATION =
+  "Two read paths, the configured RPC and an explorer index, reported the same transaction, block, Receipt and Transfer. This is corroboration between two observers, not consensus or finality; both can be wrong together." as const;
+
+export const EXPLORER_CHAIN_IDENTITY_NOTE =
+  "Not independently verified: the explorer API exposes no chain id, and its page configuration is not chain evidence. Chain identity comes from the RPC (eth_chainId and the transaction chainId)." as const;
+
+export const SettlementEvidenceSchema = z.object({
+  schema: z.literal(SETTLEMENT_EVIDENCE_SCHEMA),
+  rpc: z.object({ blockNumber: z.string(), blockHash: z.string(), recheckedBeforeDelivery: z.boolean() }),
+  explorer: z.discriminatedUnion("status", [
+    z.object({
+      status: z.literal("agree"),
+      origin: z.string(),
+      adapter: z.string(),
+      checkedAt: z.string(),
+      comparedFields: z.array(z.string()),
+      chainIdentity: z.literal("not_independently_verified"),
+      chainIdentityNote: z.string(),
+    }),
+    /** Local/test deployments without an explorer. Never allowed on Aevum. */
+    z.object({ status: z.literal("not_configured") }),
+  ]),
+  interpretation: z.string(),
+});
+export type SettlementEvidence = z.infer<typeof SettlementEvidenceSchema>;
+
 export const AuditRecordSchema = z.object({
   schemaVersion: z.literal(AUDIT_SCHEMA_VERSION),
   network: z.object({ name: z.string(), chainId: z.number() }),
@@ -46,6 +74,11 @@ export const AuditRecordSchema = z.object({
     unverified: z.array(z.string()),
   }),
   limitations: z.array(z.string()),
+  /**
+   * H5 settlement-evidence provenance. Optional so historical (pre-H5, RPC-only) audits such as M1 stay
+   * valid and are never retroactively marked as explorer-verified.
+   */
+  settlementEvidence: SettlementEvidenceSchema.optional(),
 });
 export type AuditRecord = z.infer<typeof AuditRecordSchema>;
 
@@ -88,6 +121,7 @@ export function buildAudit(
   v: VerificationResult,
   extraChecks: Check[],
   delivery: DeliveryInfo,
+  settlementEvidence?: SettlementEvidence,
 ): AuditRecord {
   if (v.status !== "verified" || !v.receipt || !v.transfer || v.blockNumber === undefined) {
     throw new Error("cannot build an audit record from an unverified payment");
@@ -127,5 +161,6 @@ export function buildAudit(
       unverified: [...UNVERIFIED],
     },
     limitations: [...LIMITATIONS],
+    ...(settlementEvidence ? { settlementEvidence } : {}),
   });
 }

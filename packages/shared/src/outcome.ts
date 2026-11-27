@@ -107,6 +107,9 @@ export const PENDING_REASONS = new Set<string>([
   "payment_pending",
   "payment_not_confirmed",
   "provider_claim_pending",
+  /** H5: explorer evidence missing, lagging or temporarily unavailable; the payment stands. */
+  "settlement_evidence_pending",
+  "provider_settlement_evidence_pending",
   "unresolved_payment_exists",
   "reverted_awaiting_finality",
   "nonce_consumed_awaiting_finality",

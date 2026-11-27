@@ -441,6 +441,13 @@
           "semantic": "audit.limitations",
           "meaning": 1,
           "unit": "statements"
+        },
+        "settlementEvidence": {
+          "type": "object",
+          "optional": true,
+          "semantic": "audit.settlement_evidence",
+          "meaning": 1,
+          "unit": "provenance_record"
         }
       }
     },
@@ -2067,7 +2074,8 @@
             "deliveryMetadata.contentSha256",
             "deliveryMetadata.contentType",
             "evidence",
-            "limitations"
+            "limitations",
+            "settlementEvidence"
           ],
           "evidence": [
             {
@@ -2931,6 +2939,19 @@
               "semantic": "audit.limitations",
               "meaning": 1,
               "unit": "statements",
+              "verification": "asserted",
+              "evidence": [
+                {
+                  "file": "packages/mcp-server/src/agent.ts",
+                  "symbol": "const PROVIDER_ASSERTED",
+                  "role": "implementation"
+                }
+              ]
+            },
+            "settlementEvidence": {
+              "semantic": "audit.settlement_evidence",
+              "meaning": 1,
+              "unit": "provenance_record",
               "verification": "asserted",
               "evidence": [
                 {
@@ -3841,7 +3862,7 @@
               "evidence": [
                 {
                   "file": "apps/dashboard/src/App.tsx",
-                  "symbol": "o.indexer.checkpointBlock ?? \"\u2014\"",
+                  "symbol": "o.indexer.checkpointBlock ?? \"—\"",
                   "role": "implementation"
                 }
               ]

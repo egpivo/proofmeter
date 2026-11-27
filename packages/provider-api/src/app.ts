@@ -1,13 +1,21 @@
 import {
+  AEVUM_CHAIN_ID,
   type AuditRecord,
   buildAudit,
   buildOutcome,
   type Check,
+  crossVerifyWithExplorer,
+  EXPLORER_CHAIN_IDENTITY_NOTE,
+  EXPLORER_COMPARED_FIELDS,
   type NetworkConfig,
   newRequestId,
   PAY_FUNCTION,
   PAYMENT_HEADERS,
   type PaymentRequirement,
+  SETTLEMENT_EVIDENCE_INTERPRETATION,
+  SETTLEMENT_EVIDENCE_SCHEMA,
+  type SettlementEvidence,
+  type SettlementExplorer,
   safeMessage,
   serviceRegistryAbi,
   type TelemetrySink,
@@ -27,6 +35,11 @@ export interface ProviderOptions {
   telemetry?: TelemetrySink;
   minConfirmations?: number;
   logger?: boolean;
+  /**
+   * H5 explorer used to cross-verify settlement evidence before delivery. REQUIRED on Aevum (chain 44005):
+   * there is no RPC-only fallback. Optional on local chains, where the audit records `not_configured`.
+   */
+  explorer?: SettlementExplorer;
 }
 
 const SYMBOL = /^[A-Z]{1,10}$/;
@@ -36,7 +49,13 @@ const nowIso = () => new Date().toISOString();
 /** Provider error body: legacy `error` field plus the shared outcome envelope (Issue #13 §4). */
 function pe(code: string, extra: Record<string, unknown> = {}, requestId?: string, txHash?: string) {
   const state: TransactionState =
-    code === "payment_not_confirmed" || code === "verification_unavailable" ? "pending" : "rejected";
+    code === "payment_not_confirmed" ||
+    code === "verification_unavailable" ||
+    code === "settlement_evidence_pending"
+      ? "pending"
+      : code === "settlement_evidence_disagreement"
+        ? "reconciliation_required" // paid on chain (RPC-verified) but not corroborated: hold, never re-pay
+        : "rejected";
   return {
     error: code,
     ...buildOutcome({
@@ -56,6 +75,8 @@ export interface DeliveryResponse {
 }
 
 export function buildProviderApp(o: ProviderOptions): FastifyInstance {
+  if (o.cfg.chainId === AEVUM_CHAIN_ID && !o.explorer)
+    throw new Error("Aevum requires an explorer for H5 settlement cross-verification (no RPC-only fallback)");
   const app = Fastify({ logger: o.logger ?? false });
   const store = new QuoteStore(o.dbPath);
   app.addHook("onClose", async () => store.close());
@@ -211,6 +232,74 @@ export function buildProviderApp(o: ProviderOptions): FastifyInstance {
         );
     }
 
+    // ---- 3. H5: explorer cross-verification, then an RPC recheck of the canonical block, BEFORE delivery.
+    // Pending keeps the quote issued (same requestId/txHash, nothing settled); disagreement fails closed.
+    let settlementEvidence: SettlementEvidence;
+    if (o.explorer) {
+      const x = await crossVerifyWithExplorer(o.explorer, o.cfg, v);
+      if (x.outcome === "pending") {
+        record("pending", { requestId, txHash, reason: "settlement_evidence_pending", detail: x.reason });
+        return reply.code(402).send(pe("settlement_evidence_pending", { explorer: x }, requestId, txHash));
+      }
+      if (x.outcome !== "agree") {
+        record("failed", {
+          requestId,
+          txHash,
+          reason: "settlement_evidence_disagreement",
+          detail: [x.reason, ...x.mismatches].join(","),
+        });
+        return reply
+          .code(409)
+          .send(pe("settlement_evidence_disagreement", { explorer: x }, requestId, txHash));
+      }
+      // Verification spanned several reads: re-read the ORIGINAL transaction's receipt AND the canonical block
+      // at the verified height. Both must still identify the same transaction and block; anything missing or
+      // changed stays pending (the quote stays issued; nothing is delivered and nothing is paid again).
+      const recheck = await canonicalRecheck(o.publicClient, txHash, v);
+      if (recheck !== "same") {
+        record("pending", { requestId, txHash, reason: "settlement_evidence_pending", detail: recheck });
+        return reply
+          .code(402)
+          .send(
+            pe(
+              "settlement_evidence_pending",
+              { explorer: { ...x, outcome: "pending", reason: recheck } },
+              requestId,
+              txHash,
+            ),
+          );
+      }
+      settlementEvidence = {
+        schema: SETTLEMENT_EVIDENCE_SCHEMA,
+        rpc: {
+          blockNumber: String(v.blockNumber),
+          blockHash: String(v.blockHash),
+          recheckedBeforeDelivery: true,
+        },
+        explorer: {
+          status: "agree",
+          origin: x.origin,
+          adapter: x.adapter,
+          checkedAt: x.checkedAt,
+          comparedFields: [...EXPLORER_COMPARED_FIELDS],
+          chainIdentity: "not_independently_verified",
+          chainIdentityNote: EXPLORER_CHAIN_IDENTITY_NOTE,
+        },
+        interpretation: SETTLEMENT_EVIDENCE_INTERPRETATION,
+      };
+    } else {
+      settlementEvidence = {
+        schema: SETTLEMENT_EVIDENCE_SCHEMA,
+        rpc: {
+          blockNumber: String(v.blockNumber),
+          blockHash: String(v.blockHash),
+          recheckedBeforeDelivery: false,
+        },
+        explorer: { status: "not_configured" },
+        interpretation: "RPC-only verification: no explorer is configured for this (non-Aevum) deployment.",
+      };
+    }
+
     const data = { resource, ...marketDataFixture(symbol) };
     const deliveredAt = nowIso();
     const claim: Check = {
@@ -218,14 +307,20 @@ export function buildProviderApp(o: ProviderOptions): FastifyInstance {
       ok: true,
       detail: "requestId was issued for this resource and had not been settled by any other transaction",
     };
-    const audit = buildAudit(o.cfg, v, [claim], {
-      recordedBy: "provider-api",
-      resource,
-      quoteIssuedAt: quote.issuedAt,
-      deliveredAt,
-      contentSha256: sha256(toBytes(JSON.stringify(data))),
-      contentType: "application/json",
-    });
+    const audit = buildAudit(
+      o.cfg,
+      v,
+      [claim],
+      {
+        recordedBy: "provider-api",
+        resource,
+        quoteIssuedAt: quote.issuedAt,
+        deliveredAt,
+        contentSha256: sha256(toBytes(JSON.stringify(data))),
+        contentType: "application/json",
+      },
+      settlementEvidence,
+    );
     const response: DeliveryResponse = { data, audit };
     if (!store.markDelivered(requestId, txHash, deliveredAt, JSON.stringify(response))) {
       const again = store.get(requestId);
@@ -238,4 +333,46 @@ export function buildProviderApp(o: ProviderOptions): FastifyInstance {
   });
 
   return app;
+}
+
+/**
+ * Pre-delivery canonical recheck (H5). Returns "same" only if the original transaction's receipt is still
+ * successful in the verified block (same tx hash, number and hash) AND the RPC's canonical block at that
+ * height has that same hash. Read errors are reported as unavailable, never as success.
+ */
+async function canonicalRecheck(
+  c: PublicClient,
+  txHash: Hex,
+  v: { blockNumber?: bigint; blockHash?: Hex },
+): Promise<
+  | "same"
+  | "rpc_receipt_unavailable"
+  | "rpc_receipt_changed"
+  | "rpc_canonical_block_unavailable"
+  | "rpc_canonical_block_changed"
+> {
+  if (v.blockNumber === undefined || !v.blockHash) return "rpc_receipt_changed";
+  const want = v.blockHash.toLowerCase();
+  let rc: Awaited<ReturnType<PublicClient["getTransactionReceipt"]>>;
+  try {
+    rc = await c.getTransactionReceipt({ hash: txHash });
+  } catch {
+    return "rpc_receipt_unavailable";
+  }
+  if (
+    rc.status !== "success" ||
+    rc.transactionHash.toLowerCase() !== txHash.toLowerCase() ||
+    rc.blockNumber !== v.blockNumber ||
+    rc.blockHash.toLowerCase() !== want
+  )
+    return "rpc_receipt_changed";
+  let block: Awaited<ReturnType<PublicClient["getBlock"]>>;
+  try {
+    block = await c.getBlock({ blockNumber: v.blockNumber });
+  } catch {
+    return "rpc_canonical_block_unavailable";
+  }
+  if (block.number !== v.blockNumber || !block.hash || block.hash.toLowerCase() !== want)
+    return "rpc_canonical_block_changed";
+  return "same";
 }

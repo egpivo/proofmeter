@@ -1,6 +1,6 @@
 # Aevum Live Payment — Milestone 1
 
-**Status (2026-11-26): H2 merged (#16); next is a fresh read-only preflight, then explicit Owner approval.** Nothing in this document has been signed or broadcast. Sections 2–3 below record the **2026-11-24** preflight (block 3,960,920) and are superseded by a fresh preflight; do not reuse their state. The Owner setup transactions and the first Claude payment are a **plan**.
+**Status (2026-11-27): M1 limited live payment — PASS.** One Claude payment of 10,000 raw was signed by the keystore Session Signer and settled on Aevum in tx [`0xc50573fd…4ee9`](https://explorer-test.qday.info/tx/0xc50573fd08065ee8bbd98db41386af22a661c823fcc54b2b2f374d410ecc4ee9) (block 4,220,308). Verification was **RPC-only**: the Provider's on-chain verification, the Agent's independent verification and the script's receipt re-read all passed. There was no explorer corroboration: H5 and H6 are still pending and remain required for the full demo. Results are in §6. Sections 2–3 keep the **2026-11-24** preflight and the approved plan as the historical record.
 
 **Revised gate for this milestone.** Required before the first limited live purchase: H1, H3, H4 (implemented) and H2 (fresh pre-sign chain/vault/deployment/signer checks, merged in #16). H5 (RPC/explorer cross-verification) and H6 (disagreement ledger, timeout demo) are **not** prerequisites for this one purchase, but remain required for the full demo. The first purchase keeps the existing Provider on-chain RPC verification, the Agent's independent verification and the delivery-integrity checks; it has no explorer corroboration.
 
@@ -30,9 +30,9 @@ Scope after both gates pass: the approved Owner setup transactions and **one** C
 **Remaining exposure, stated plainly.** The MCP server runs as your OS user, so any process of that user, including an AI runtime with shell access, could in principle read the keystore and the password file. The signer stops the runtime from *getting* the key through MCP. It cannot stop a same-user process from reading files. Mitigations:
 1. Keep both files outside the repository. The signer enforces this for its working directory.
 2. Add Claude Code deny rules (below).
-3. The real bound is on-chain: this session key can spend at most its `sessionCap` (60,000 raw = 0.06 tUSD8) at 10,000 per payment, only on the demo service, and the Owner can revoke it at any time.
+3. The real bound is on-chain: this session key can spend at most its `sessionCap` (10,000 raw = 0.01 tUSD8 for M1's generation 2; 60,000 in the full-demo plan) at 10,000 per payment, only on the demo service, and the Owner can revoke it at any time.
 
-## 2. Read-only preflight (executed)
+## 2. Read-only preflight (2026-11-24, historical)
 
 Command: `pnpm --filter @proofmeter/integration-tests preflight:aevum`. It uses `eth_call`, `eth_getCode`, `eth_getBalance` and block reads only, with no wallet client and no key. All 11 checks passed:
 
@@ -64,7 +64,7 @@ Command: `pnpm --filter @proofmeter/integration-tests preflight:aevum`. It uses 
 
 **Blockers for a Claude payment today:** Claude is revoked, and owner-cap headroom is 0.
 
-## 3. Approved Owner transaction plan for the first purchase (approved plan; not executed)
+## 3. Approved Owner transaction plan for the first purchase (approved; executed 2026-11-27, see §6)
 
 **Approved order (2026-11-26):** 1. `revokeSession(CODEX)`, 2. `setOwnerCap(40000)`, 3. `createSession(CLAUDE, 10000, 10000, EXPIRY, [SVC])`. All amounts are raw units with 6 decimals. Approving the plan does not authorize execution. Each transaction is sent by the Owner only after a fresh read-only preflight confirms the state below is still current.
 
@@ -108,7 +108,7 @@ In total 28,932 + 29,805 + 67,626 = 126,363 gas, about 0.000126 tQDAY at 1 gwei 
 
 **Resulting bounds.** The Claude key can make exactly one 10,000 payment, by both its session cap and the owner cap, and only to the demo service. A second payment would revert `SessionCapExceeded` and `OwnerCapExceeded`.
 
-**Shared-headroom caveat.** Codex generation 1 is still active until 2026-11-30 08:15 UTC, with 10,000 of its own session cap left. After O3, a Codex payment could consume the single 10,000 of owner headroom before Claude pays. No Codex process is configured and nothing will run one. The approved plan therefore revokes Codex first (step 1).
+**Shared-headroom caveat (pre-M1).** Codex generation 1 was still active, with 10,000 of its own session cap left. A Codex payment could therefore have consumed the single 10,000 of Owner headroom before Claude paid. The plan revoked Codex first (step 1), and that was executed.
 
 ### Later: full-demo configuration (separate authorization, not M1)
 
@@ -117,23 +117,43 @@ For the nine-payment velocity scenario after M1:
 | Step | Call |
 |---|---|
 | Funding | The Owner will transfer 0.10 tUSD8 (100,000 raw) from the faucet wallet to `pm-owner` before full-demo preparation (outside this repo; not part of this milestone) |
-| Approve, deposit | `approve(V, ≥70000)`, then `deposit(≥70000)` → vault ≥ 90,000 headroom-funded |
-| Owner cap | `setOwnerCap(spent + 90000)`. That is 130,000 if M1's payment has happened (ownerSpent 40,000) |
+| Approve, deposit | Post-M1 the vault holds 10,000 and the Owner 50,000 (150,000 after the faucet transfer). Nine payments need a vault balance ≥ 90,000, so `approve(V, 80000)`, then `deposit(80000)` |
+| Owner cap | `setOwnerCap(130000)`: ownerSpent 40,000 after M1, plus 90,000 headroom |
 | Velocity | `setVelocity(30000, 120)`: **30,000 raw per 120 s**, the full-demo configuration |
 | Claude | Generation 2 will have spent its 10,000 cap. Revoke, then `createSession(CLAUDE, 10000, 60000, expiry, [SVC])` → generation 3 |
-| Codex | `revokeSession(CODEX)`, then `createSession(CODEX, 10000, 60000, expiry, [SVC])` → generation 2 |
+| Codex | Already revoked by M1 step 1, so only `createSession(CODEX, 10000, 60000, expiry, [SVC])` → generation 2 |
 
 Exact calldata will be produced from a fresh preflight at that time.
 
-## 4. First Claude purchase (prepared, not executed)
+## 4. First Claude purchase (executed 2026-11-27 via route (a), see §6)
 
 Path for the first purchase (H1–H4 + H2): MCP `pay_and_call` → Provider HTTP 402 → fresh H2 pre-sign check (chain 44005, pinned vault, runtime code, signer) → keystore SessionSigner (`pm-claude`) → `PolicyVault.pay` on Aevum → confirmation/reconciliation by original requestId and Receipt → Provider verifies Receipt/Transfer through the configured RPC (explorer cross-check is H5, after this purchase) → resource delivered → Agent independently verifies audit JSON. Any timeout with an ambiguous outcome remains pending; it never triggers a second payment.
 
 **One-time signer setup (Owner terminal, not through an AI runtime).** This writes the `pm-claude` keystore password into a private file outside the repository. Type it at the hidden prompt; it never appears in shell history.
 ```bash
 mkdir -p ~/.proofmeter/secrets && chmod 700 ~/.proofmeter/secrets
+```
+
+Then write the password with the prompt syntax for **your** shell. The bash form fails in zsh, the macOS default, with `read: -p: no coprocess`. It still writes an **empty** file in that case, so rerun with the right form:
+```zsh
+# zsh (macOS default)
+( umask 077; IFS= read -rs "?pm-claude keystore password: " P; echo; printf '%s\n' "$P" > ~/.proofmeter/secrets/pm-claude.password; unset P )
+```
+```bash
+# bash
 ( umask 077; IFS= read -rs -p "pm-claude keystore password: " P; echo; printf '%s\n' "$P" > ~/.proofmeter/secrets/pm-claude.password; unset P )
 ```
+
+**Owner-only file checks (Owner terminal).** Foundry creates keystores `0644` inside a `0755` folder, and the signer refuses any keystore or password file that the group or others can read. Before the first run:
+```bash
+chmod 700 ~/.foundry/keystores && chmod 600 ~/.foundry/keystores/pm-claude
+ls -l ~/.foundry/keystores/pm-claude ~/.proofmeter/secrets/pm-claude.password
+cast wallet address --keystore ~/.foundry/keystores/pm-claude --password-file ~/.proofmeter/secrets/pm-claude.password
+```
+- Both files must show `-rw-------`.
+- The last command must print `0xaFF4162a12273309944E3a9E018b9e3E1c269eCA`. A `Mac Mismatch` error means the file does not hold the keystore password; rewrite it.
+- Interactive zsh does not treat `#` as a comment unless `setopt interactivecomments` is on, so do not paste trailing comments.
+- These checks read the secrets with Foundry in the Owner's own terminal. An AI runtime must never run them.
 
 Add these deny rules to `~/.claude/settings.json` under `permissions.deny`:
 - `"Read(~/.foundry/keystores/**)"`
@@ -172,12 +192,12 @@ export PROOFMETER_KEYSTORE_PASSWORD_FILE=$HOME/.proofmeter/secrets/pm-claude.pas
 export PROOFMETER_ENABLE_LIVE_SIGNING=44005
 ```
 
-Then use **either** route:
-- (a) Drive the MCP server and capture evidence:
+Then use **either** route. They run the same MCP server and signer, but they are different clients:
+- (a) **Scripted MCP client** (`scripts/claude-purchase.ts`). It drives the server over stdio with a fixed `pay_and_call`, then re-reads the receipt and writes evidence. No language model is involved. **This is the route M1 used.**
   ```bash
   pnpm --filter @proofmeter/integration-tests purchase:claude -- --confirm-live-payment --expect-generation 2
   ```
-- (b) Register the same server in Claude Code with the same environment, **including `MCP_DB` set to the absolute path above** (write it out in full in the MCP server `env`; `$HOME` is not expanded there), and have Claude call `pay_and_call {"resource":"/v1/market-data/ETH","maxAmountRaw":"10000"}`.
+- (b) **Claude Code** as the MCP client: the model decides to call the tool. Not yet exercised live. Register the same server in Claude Code with the same environment, **including `MCP_DB` set to the absolute path above** (write it out in full in the MCP server `env`; `$HOME` is not expanded there), and have Claude call `pay_and_call {"resource":"/v1/market-data/ETH","maxAmountRaw":"10000"}`.
 
 Route (a) passes the MCP child **only an explicit environment allowlist**: `PATH`, `HOME`, the `PROOFMETER_*` signer, network and provider settings, `MCP_DB` and `OPS_DB`. Everything else in the parent shell is dropped, including cloud credentials, tokens, `NODE_OPTIONS` and API keys (`scripts/child-env.ts`). `MCP_DB` is on that allowlist, so the exported pinned path reaches the child unchanged; if it is unset the child would fall back to the relative default, which this runbook forbids.
 
@@ -218,3 +238,40 @@ Expected post-state after the payment:
 Not part of M1: approve, deposit, the velocity change, any other Codex action, and the full-demo configuration.
 
 **Recovery timing.** H4 treats a reverted payment as retryable only after its block is final. Aevum's `finalized` tag lagged latest by about 4,470 blocks (≈ 75 minutes) on 2026-11-25, so recovery from a reverted payment may take about 75 minutes. A pending or ambiguous payment is never retried with a new requestId in the meantime.
+
+## 6. M1 result (executed 2026-11-27): PASS
+
+Route (a), the scripted MCP client, was used. Claude Code (route b) has not made a live payment. The sanitized evidence is committed at [`deployments/evidence/aevum-m1-claude-payment.json`](../deployments/evidence/aevum-m1-claude-payment.json). It contains only public on-chain data and the demo fixture. The local evidence file, the live MCP journal and the session binding stay outside git.
+
+| Transaction | Hash | Block | Gas used |
+|---|---|---|---|
+| 1 `revokeSession(CODEX)` | `0x00cb29c7…dd50a` | 4,164,058 | 28,932 |
+| 2 `setOwnerCap(40000)` | `0xce4ca178…858b6` | 4,171,007 | 29,805 |
+| 3 `createSession(CLAUDE, 10000, 10000, 1797033600, [SVC])` | `0xa9f79258…6021e` | 4,171,061 | 62,826 (estimate 67,626) |
+| Claude `pay` (10,000 raw) | `0xc50573fd08065ee8bbd98db41386af22a661c823fcc54b2b2f374d410ecc4ee9` | 4,220,308 | 155,272 |
+
+Owner setup used 121,563 gas, about 0.000122 tQDAY. The payment cost Claude 0.000155 tQDAY. All transactions were type 0 at 1 gwei.
+
+**Verification (RPC only):**
+- **Agent:** `verified`, the content hash matches.
+- **Provider:** all 12 checks `ok`. These include `session_is_sender`, a matching vault→payee transfer, and `request_id_unclaimed`.
+- **Script re-read:** all 9 assertions `pass`: status, `to`, a single vault `Receipt`, the emitter, session, requestId, serviceId, amount 10,000 and generation 2.
+- **Explorer cross-check:** not performed (H5).
+
+| State | Before (block 4,173,700) | After (block 4,220,329) |
+|---|---|---|
+| `ownerSpent` / `ownerCap` | 30,000 / 40,000 | 40,000 / 40,000 (headroom 0) |
+| Vault / payee tUSD8 | 20,000 / 30,000 | 10,000 / 40,000 |
+| Claude gen 2 spent / cap | 0 / 10,000 | 10,000 / 10,000 |
+| Velocity accumulator | 0 | ≈ 9,958 (10,000, decaying, half-life 3,600 s) |
+| Simulated next `pay` | would succeed | reverts `SessionCapExceeded` |
+
+**Two attempts failed closed before signing,** and the chain confirmed nothing was signed:
+1. The keystore was `0644`: "keystore file must not be readable by group or others".
+2. The password file did not match the keystore: "keystore decryption failed". It had been written by the bash prompt under zsh.
+
+Both are covered in §4. The first failed run had already bound the Claude session to the pinned `MCP_DB`, as designed.
+
+**Preflight correction.** After M1 the preflight still reported Claude `canPayNow: true` while the simulated `pay` reverted. Readiness now mirrors the vault's checks 1–13 and lists every blocker. A new check, `readiness_matches_simulation`, fails if the readiness verdict and the simulation disagree. At block 4,222,922 it reports Claude `canPayNow: false` with blockers `SessionCapExceeded, OwnerCapExceeded`, matching the simulation.
+
+**Still open:** H5 (RPC/explorer cross-verification), H6 (disagreement ledger, timeout demo), a live route (b) Claude Code payment, and the full five-scenario demo. M1 does not complete scenario 1 of the full demo.

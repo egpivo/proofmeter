@@ -87,42 +87,42 @@ See [HARNESS_ENGINEERING.md](HARNESS_ENGINEERING.md).
 
 ## Part B: proposed Aevum Testnet configuration (not executed)
 
-### Current live state
-The existing deployment (vault `0xc94a9A0CEDA9e43FFbc686b5212dB74791D847A0`) after the smoke test:
+### Current live state (after M1, block 4,220,329)
+The existing deployment (vault `0xc94a9A0CEDA9e43FFbc686b5212dB74791D847A0`) after the M1 limited live payment ([AEVUM_LIVE_MILESTONE1 §6](AEVUM_LIVE_MILESTONE1.md)):
 
 | Item | Value |
 |---|---|
-| `ownerCap` / `ownerSpent` | 30,000 / 30,000 (exhausted) |
-| Vault balance | 20,000 |
-| Owner wallet | 50,000 tUSD8 |
+| `ownerCap` / `ownerSpent` | 40,000 / 40,000 (exhausted) |
+| Vault balance | 10,000 |
+| Owner wallet | 50,000 tUSD8 (150,000 after the planned 0.10 tUSD8 faucet transfer) |
 | Velocity | 100,000 / 3,600 s |
-| Claude | revoked |
-| Codex | active, 20,000 of 30,000 spent |
+| Claude | generation 2, active until 1797033600, 10,000 of 10,000 spent |
+| Codex | generation 1, revoked |
 
 ### Proposed configuration
 
 | Parameter | Proposed | Why |
 |---|---|---|
-| `setOwnerCap` | **120,000** (lifetime; it must be ≥ the 30,000 already spent) | Headroom 90,000 = the 9 scenario payments |
-| Vault balance needed | ≥ 90,000 → **deposit ≥ 70,000** | The Owner holds only 50,000, so they must first move ≥ 20,000 more tUSD8 to `pm-owner` from their own funding source |
+| `setOwnerCap` | **130,000** (lifetime; ownerSpent is 40,000) | Headroom 90,000 = the 9 scenario payments |
+| Vault balance needed | ≥ 90,000 → **deposit ≥ 80,000** | The vault holds 10,000. The Owner's 50,000 is not enough, so the planned 100,000 faucet transfer to `pm-owner` comes first |
 | `setVelocity` | **30,000 / 120 s** | Same dynamics as the Anvil scenario |
-| Claude | `createSession(claude, 10000, 60000, now+24h, [svc])` → generation 2 | Revoked sessions can be recreated |
-| Codex | `revokeSession(codex)` then `createSession(codex, 10000, 60000, now+24h, [svc])` → generation 2 | An active session cannot be recreated (`SessionStillActive`) |
+| Claude | `revokeSession(claude)`, then `createSession(claude, 10000, 60000, now+24h, [svc])` → generation 3 | Generation 2 is still active (unexpired), so it cannot be recreated without a revoke (`SessionStillActive`) |
+| Codex | `createSession(codex, 10000, 60000, now+24h, [svc])` → generation 2 | Already revoked in M1 |
 | Summary profile | `PROOFMETER_SUMMARY_PROFILE=demo`, `PROOFMETER_CLOCK=wall` | No time warps on a live chain |
 
 ### Owner actions needing separate, explicit approval
-Each one is run by the Owner from their own terminal with `--account pm-owner --legacy`. None will be run by an agent.
-1. Transfer additional tUSD8 to `pm-owner` (funding, outside this repo).
-2. `approve(vault, ≥70000)` on tUSD8.
-3. `deposit(≥70000)`.
-4. `setOwnerCap(120000)`.
+Each one is run by the Owner from their own terminal with `--account pm-owner --legacy`. None will be run by an agent. Exact calldata comes from a fresh preflight at that time.
+1. Transfer 0.10 tUSD8 (100,000 raw) from the faucet wallet to `pm-owner` (funding, outside this repo).
+2. `approve(vault, 80000)` on tUSD8.
+3. `deposit(80000)`.
+4. `setOwnerCap(130000)`.
 5. `setVelocity(30000, 120)`.
-6. `createSession` for Claude (generation 2).
-7. `revokeSession(codex)` then `createSession` for Codex (generation 2).
+6. `revokeSession(claude)`, then `createSession` for Claude (generation 3).
+7. `createSession` for Codex (generation 2).
 8. During the demo: revoking Claude, and the Codex renewal step of the scenario.
 
 ### MCP-driven Aevum payments
-Before any live signature, the required harness must freshly verify chain ID 44005 and the exact Owner-approved PolicyVault address; it must reconcile any ambiguous broadcast before retrying and require RPC/explorer agreement before delivery. These controls are tracked in [Issue #13](https://github.com/egpivo/proofmeter/issues/13). Reconciliation of ambiguous broadcasts (H3/H4) is implemented; the fresh pre-sign check (H2) is merged (#16); RPC/explorer agreement (H5) and the timeout demo (H6) come after the first limited live purchase and remain required for the full demo (see [HARNESS_ENGINEERING §1](HARNESS_ENGINEERING.md)). The keystore Agent Session Signer (`PROOFMETER_SIGNER=keystore`) signs only tier-0 `PolicyVault.pay`. On 44005 it signs only with `PROOFMETER_ENABLE_LIVE_SIGNING=44005`; live signing is off by default. The preflight, the exact Owner plan and the first Claude purchase procedure are in [AEVUM_LIVE_MILESTONE1.md](AEVUM_LIVE_MILESTONE1.md). Nothing there has been executed yet.
+Before any live signature, the required harness must freshly verify chain ID 44005 and the exact Owner-approved PolicyVault address; it must reconcile any ambiguous broadcast before retrying and require RPC/explorer agreement before delivery. These controls are tracked in [Issue #13](https://github.com/egpivo/proofmeter/issues/13). Reconciliation of ambiguous broadcasts (H3/H4) is implemented; the fresh pre-sign check (H2) is merged (#16); RPC/explorer agreement (H5) and the timeout demo (H6) are still pending after the first limited live purchase (M1, passed) and remain required for the full demo (see [HARNESS_ENGINEERING §1](HARNESS_ENGINEERING.md)). The keystore Agent Session Signer (`PROOFMETER_SIGNER=keystore`) signs only tier-0 `PolicyVault.pay`. On 44005 it signs only with `PROOFMETER_ENABLE_LIVE_SIGNING=44005`; live signing is off by default. The preflight, the Owner plan and the first Claude purchase are in [AEVUM_LIVE_MILESTONE1.md](AEVUM_LIVE_MILESTONE1.md). M1 (one limited payment through the scripted MCP client, route a) passed on 2026-11-27 with RPC-only verification. Claude Code (route b) has not paid live yet.
 
 ### Gas
 The fork-measured `pay()` costs 135k–205k gas, about 0.0002 tQDAY at 1 gwei. The session wallets hold about 0.0097 tQDAY each, which covers more than 40 payments each.

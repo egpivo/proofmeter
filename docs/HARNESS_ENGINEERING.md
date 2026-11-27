@@ -20,15 +20,17 @@ No Solidity changes are in scope. Every Owner transaction—including funding, t
 | H2 | Identity and signing boundary (§2): fresh pre-sign chain check, pinned vault, deployment identity, signer identity | Implemented, locally validated and independently reviewed; merged (#16) |
 | H3 | Durable payment journal: tx hash, nonce, quote binding persisted before broadcast | Implemented, locally validated (PR #14) |
 | H4 | No-double-pay reconciliation by tx hash, requestId, Receipt and nonce evidence | Implemented, locally validated (PR #14) |
-| H5 | Provider RPC-versus-explorer cross-verification gate (§5) | Pending; **after** the first limited live purchase |
-| H6 | Disagreement ledger and the RPC-timeout fault-injection demo (§7, §10) | Pending; **after** the first limited live purchase |
+| H5 | Provider RPC-versus-explorer cross-verification gate (§5) | Pending; next, after M1 |
+| H6 | Disagreement ledger and the RPC-timeout fault-injection demo (§7, §10) | Pending; next, after M1 |
 | Compat M1/M2 | Component manifest and Impact engine | Implemented and merged (PR #15) |
 | Compat M3 | Execution-evidence Replay | Pending |
 
-**Milestone order (revised 2026-11-25).** H2 → read-only Aevum preflight → Owner-approved setup → **first limited live Claude purchase** → H5/H6 → full five-scenario demo.
+**Milestone order (revised 2026-11-25).** H2 → read-only Aevum preflight → Owner-approved setup → **first limited live Claude purchase** (M1, passed 2026-11-27) → H5/H6 → full five-scenario demo.
 - H5/H6 are not prerequisites for that one limited purchase, but they remain required for the full demo and for closing #13.
 - The first purchase still keeps the existing Provider on-chain RPC verification, the Agent's independent verification and the delivery-integrity checks.
 - Without H5 the first purchase is verified through the configured RPC only; it has no explorer corroboration.
+- **M1 result (2026-11-27): PASS.** One 10,000-raw payment, tx `0xc50573fd…4ee9`, block 4,220,308. All Provider, Agent and script receipt checks passed, through RPC only. It was driven by the scripted MCP client (`scripts/claude-purchase.ts`), not by Claude Code. The harness controls exercised live were H1–H4 and H2. Two attempts failed closed before signing: the keystore file permissions, then a wrong password file. H5/H6 were not exercised. See [AEVUM_LIVE_MILESTONE1 §6](AEVUM_LIVE_MILESTONE1.md).
+- **Preflight readiness** now mirrors `PolicyVault.pay` checks 1–13 (`tests/integration/src/payment-readiness.ts`). It must agree with a simulated `pay` (`readiness_matches_simulation`). Before this fix, an exhausted session was reported as `canPayNow: true`.
 
 ### Baseline before the harness work
 

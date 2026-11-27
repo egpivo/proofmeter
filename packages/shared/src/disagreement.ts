@@ -29,9 +29,13 @@ export type EvidenceClass =
   | "unavailable_or_pending"
   /** The payment may or may not be on chain (lost acknowledgement, no receipt yet): reconcile, never re-pay. */
   | "ambiguous_broadcast"
+  /** A source answered with malformed data or is misconfigured: fail closed, but it is not an observation. */
+  | "malformed_evidence"
+  /** A component legitimately withheld delivery under its own gate (e.g. H5 explorer disagreement). */
+  | "withholding"
   /** Two sources confirmed different facts about the same payment. */
   | "disagreement"
-  /** A policy refusal (caps, revocation, velocity, wrong chain...): an ordinary denial, not a disagreement. */
+  /** A policy refusal (caps, revocation, velocity, wrong chain, unknown codes): an ordinary denial. */
   | "policy_denial";
 
 const AMBIGUOUS = new Set([
@@ -51,20 +55,53 @@ const UNAVAILABLE = new Set([
   "provider_settlement_evidence_pending",
   "provider_claim_pending",
   "session_busy",
+  "explorer_not_indexed",
+  "explorer_unavailable",
+  "explorer_incomplete",
+  "explorer_tx_unconfirmed",
+  "explorer_logs_incomplete",
+  "explorer_token_transfers_not_indexed",
+  "rpc_receipt_unavailable",
+  "rpc_receipt_changed",
+  "rpc_canonical_block_unavailable",
+  "rpc_canonical_block_changed",
 ]);
+const MALFORMED = new Set([
+  "explorer_malformed",
+  "explorer_invalid_request",
+  "explorer_redirect",
+  "explorer_oversize",
+  "rpc_evidence_incomplete",
+]);
+/** Confirmed conflicting observations. */
 const DISAGREEMENT = new Set([
-  "settlement_evidence_disagreement",
+  "explorer_mismatch",
+  "explorer_block_identity_mismatch",
   "audit_mismatch",
-  "provider_rejected_claim",
   "payment_verification_failed",
 ]);
+/** A Provider withholding delivery under its own (legitimate) gate. */
+const WITHHOLDING = new Set(["settlement_evidence_disagreement"]);
 
-/** Classifies a reason code. Unknown codes default to `policy_denial`, never to `disagreement`. */
+/**
+ * Classifies a reason code. `provider_rejected_claim:<code>` is classified by the Provider's code: the
+ * Provider saying the chain shows no valid payment is a disagreement; the Provider withholding under H5 is
+ * withholding; anything else is a denial. Unknown codes are never disagreements.
+ */
 export function classifyEvidence(reasonCode: string): EvidenceClass {
-  const base = reasonCode.split(":")[0] as string;
+  const [base, inner] = reasonCode.split(":") as [string, string | undefined];
+  if (base === "provider_rejected_claim") {
+    if (inner === "payment_verification_failed") return "disagreement";
+    if (inner && WITHHOLDING.has(inner)) return "withholding";
+    if (inner && (UNAVAILABLE.has(inner) || inner === "payment_not_confirmed"))
+      return "unavailable_or_pending";
+    return "policy_denial";
+  }
   if (DISAGREEMENT.has(base)) return "disagreement";
+  if (WITHHOLDING.has(base)) return "withholding";
+  if (MALFORMED.has(base)) return "malformed_evidence";
   if (AMBIGUOUS.has(base)) return "ambiguous_broadcast";
-  if (UNAVAILABLE.has(base) || base.startsWith("explorer_")) return "unavailable_or_pending";
+  if (UNAVAILABLE.has(base)) return "unavailable_or_pending";
   return "policy_denial";
 }
 
@@ -154,12 +191,32 @@ export interface DisagreementSink {
   recordRecovery?(r: RecoveryInput): void;
 }
 
-export function safeRecord(sink: DisagreementSink | undefined, d: DisagreementInput): string | undefined {
-  if (!sink) return undefined;
+export type RecordResult =
+  | { recorded: true; id: string }
+  | { recorded: false; skipped: EvidenceClass }
+  | { recorded: false; error: string };
+
+/**
+ * The ONLY way components record disagreements. It applies the classification at the recording site (only a
+ * `disagreement` is written) and never throws: a ledger write failure is reported through `onError` and the
+ * result, so it is observable, but the caller's payment or delivery decision is never changed by it.
+ */
+export function safeRecord(
+  sink: DisagreementSink | undefined,
+  d: DisagreementInput,
+  onError?: (message: string) => void,
+): RecordResult {
+  const cls = classifyEvidence(d.reasonCode);
+  if (cls !== "disagreement") return { recorded: false, skipped: cls };
+  if (!sink) return { recorded: false, error: "no_ledger" };
   try {
-    return sink.record(d);
-  } catch {
-    return undefined; // the decision (hold / no delivery) has already been made and stands
+    const id = sink.record(d);
+    if (!id) throw new Error("ledger returned no id");
+    return { recorded: true, id };
+  } catch (e) {
+    const message = `disagreement ledger write failed: ${e instanceof Error ? e.name : "error"}`;
+    onError?.(message);
+    return { recorded: false, error: message };
   }
 }
 

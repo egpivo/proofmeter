@@ -153,10 +153,12 @@ Procedure, when approved:
    - `broadcast_unknown` with the original requestId and txHash;
    - the transaction mined on Aevum;
    - no resend.
-5. **Second run:** stop the proxy, point `PROOFMETER_NETWORK_JSON` back at plain Aevum (or unset it), and run the purchase again. The Agent recovers the ORIGINAL requestId and txHash and the Provider runs H5. Expected:
-   - one Receipt, one Transfer and one ownerSpent increment;
-   - one delivery;
-   - a `recoveries` row in the Agent's ledger.
+5. **Restart and recover (recovery-only):** stop the proxy and point `PROOFMETER_NETWORK_JSON` back at plain Aevum (or unset it). Restart the MCP server.
+   - Startup reconciliation reads the chain only. It moves the row to `rpc_verified` but does **not** claim or deliver it, so the result cannot be consumed by a process nobody is reading.
+   - A `pay_and_call` for **another** resource is refused with `unresolved_payment_exists` (no quote, no signature).
+   - Call the MCP tool **`recover_payment {requestId, txHash}`** with the ORIGINAL ids from step 4. It never quotes, signs or broadcasts. It reconciles, claims through H5 and returns the resource and audit for those exact ids. Calling it again after delivery replays the stored result.
+   - Expected: one Receipt, one Transfer, one ownerSpent increment, one broadcast, one delivery, and a `recoveries` row in the Agent's ledger.
+   - This exact sequence runs on Anvil through the real stdio MCP server in `tests/integration/test/h6-mcp-restart.test.ts`.
 6. **Never:** a second quote, signature or broadcast. If the explorer lags, the result stays pending; re-run later. Never pay again.
 
 The proxy never runs Owner transactions or changes contract policy.

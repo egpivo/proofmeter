@@ -353,19 +353,20 @@ describe("Claude and Codex through the MCP agent", () => {
     expect(err).toBeInstanceOf(PaymentRefused); // wrong_chain (requirement says 31337) - never signs
   });
 
-  it("MCP server exposes exactly four tools and never leaks key material", async () => {
+  it("MCP server exposes exactly five tools and never leaks key material", async () => {
     const server = createMcpServer(claude);
     const [ct, st] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: "it", version: "0" });
     await Promise.all([server.connect(st), client.connect(ct)]);
     const tools = (await client.listTools()).tools.map((t) => t.name).sort();
-    expect(tools).toEqual(["get_budget", "get_receipts", "list_services", "pay_and_call"]);
+    expect(tools).toEqual(["get_budget", "get_receipts", "list_services", "pay_and_call", "recover_payment"]);
     const outputs: string[] = [];
     for (const [name, args] of [
       ["list_services", {}],
       ["get_budget", {}],
       ["get_receipts", {}],
       ["pay_and_call", { resource: "/v1/market-data/ETH" }],
+      ["recover_payment", { requestId: `0x${"ab".repeat(32)}`, txHash: `0x${"cd".repeat(32)}` }],
     ] as const) {
       const r = await client.callTool({ name, arguments: args });
       outputs.push(JSON.stringify(r));

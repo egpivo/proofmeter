@@ -107,7 +107,18 @@ export function buildProviderApp(o: ProviderOptions): FastifyInstance {
       ...(fields.detail ? { detail: fields.detail } : {}),
     });
 
-  app.get("/health", async () => ({ ok: true, chainId: o.cfg.chainId, vault: o.cfg.vault }));
+  // Ledger write failures are observable (here and on stderr) but never change a payment/delivery decision.
+  let ledgerWriteFailures = 0;
+  const ledgerError = (message: string) => {
+    ledgerWriteFailures++;
+    console.error(message);
+  };
+  app.get("/health", async () => ({
+    ok: true,
+    chainId: o.cfg.chainId,
+    vault: o.cfg.vault,
+    ...(o.disagreements ? { ledgerWriteFailures } : {}),
+  }));
 
   app.get<{ Params: { requestId: string } }>("/v1/audits/:requestId", async (req, reply) => {
     const q = store.get(req.params.requestId);
@@ -227,24 +238,29 @@ export function buildProviderApp(o: ProviderOptions): FastifyInstance {
     if (v.status !== "verified") {
       const failed = v.checks.filter((c) => !c.ok).map((c) => c.id);
       // The client claims this tx pays this quote; the chain says otherwise (a confirmed conflict).
-      safeRecord(o.disagreements, {
-        type: "agent_claim_vs_chain",
-        correlationId: requestId,
-        requestId,
-        txHash,
-        chainId: o.cfg.chainId,
-        vault: o.cfg.vault,
-        recordedBy: "provider-api",
-        sources: [
-          { role: "expected", kind: "agent", identity: v.txSender ?? "unknown-claimant" },
-          { role: "observed", kind: "rpc", identity: sourceIdentity(o.cfg.rpcUrl) },
-        ],
-        fields: v.checks
-          .filter((c) => !c.ok)
-          .map((c) => ({ field: c.id, expected: expectedFor(c.id, quote), observed: c.detail })),
-        reasonCode: "payment_verification_failed",
-        evidenceRefs: [`tx:${txHash}`, ...failed.map((f) => `check:${f}`)],
-      });
+      safeRecord(
+        o.disagreements,
+        {
+          type: "agent_claim_vs_chain",
+          correlationId: requestId,
+          requestId,
+          txHash,
+          chainId: o.cfg.chainId,
+          vault: o.cfg.vault,
+          recordedBy: "provider-api",
+          sources: [
+            // The claimant is an unauthenticated HTTP client: never attribute it to the transaction sender.
+            { role: "expected", kind: "agent", identity: "http-claimant:unauthenticated" },
+            { role: "observed", kind: "rpc", identity: sourceIdentity(o.cfg.rpcUrl) },
+          ],
+          fields: v.checks
+            .filter((c) => !c.ok)
+            .map((c) => ({ field: c.id, expected: expectedFor(c.id, quote), observed: c.detail })),
+          reasonCode: "payment_verification_failed",
+          evidenceRefs: [`tx:${txHash}`, ...failed.map((f) => `check:${f}`)],
+        },
+        ledgerError,
+      );
       record("blocked", {
         requestId,
         txHash,
@@ -269,10 +285,11 @@ export function buildProviderApp(o: ProviderOptions): FastifyInstance {
         return reply.code(402).send(pe("settlement_evidence_pending", { explorer: x }, requestId, txHash));
       }
       if (x.outcome !== "agree") {
-        // Only a CONFIRMED mismatch is a disagreement. Malformed or misconfigured explorer evidence fails
-        // closed too, but it is a broken source, not a conflicting observation, so it is not recorded.
-        if (x.reason === "explorer_mismatch" || x.reason === "explorer_block_identity_mismatch")
-          safeRecord(o.disagreements, {
+        // Only a CONFIRMED mismatch is a disagreement (safeRecord classifies x.reason). Malformed or
+        // misconfigured explorer evidence fails closed too, but it is a broken source, not an observation.
+        safeRecord(
+          o.disagreements,
+          {
             type: "rpc_vs_explorer",
             correlationId: requestId,
             requestId,
@@ -287,13 +304,15 @@ export function buildProviderApp(o: ProviderOptions): FastifyInstance {
             fields:
               x.fields ??
               x.mismatches.map((f) => ({ field: f, expected: "rpc", observed: "explorer differs" })),
-            reasonCode: "settlement_evidence_disagreement",
+            reasonCode: x.reason,
             evidenceRefs: [
               `tx:${txHash}`,
               `explorer:${x.origin}`,
               `block:${x.blockNumber ?? "?"}:${x.blockHash ?? "?"}`,
             ],
-          });
+          },
+          ledgerError,
+        );
         record("failed", {
           requestId,
           txHash,

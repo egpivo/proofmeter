@@ -199,7 +199,7 @@ describe("harness: RPC accepts the payment but the acknowledgement is lost", () 
     p2.audits.close();
   }, 60_000);
 
-  it("startup reconciliation alone settles the payment (no tool call, no new quote)", async () => {
+  it("startup reconciliation settles the chain state but never consumes the payment; recovery-only delivers it (no new quote)", async () => {
     const codex = fx.accounts.codex.address;
     const before = await chainState(codex);
     const p1 = agentFor(fx.accounts.codex, "codex", "mcp-codex.sqlite");
@@ -209,7 +209,14 @@ describe("harness: RPC accepts the payment but the acknowledgement is lost", () 
     p1.audits.close();
     const quotes = quoteRequests;
     const p2 = agentFor(fx.accounts.codex, "codex", "mcp-codex.sqlite");
-    expect(await p2.agent.reconcilePending()).toEqual([]);
+    // H6 P0: startup only reconciles from the chain; nobody would receive a delivery made here
+    expect(await p2.agent.reconcilePending()).toMatchObject([
+      { requestId: err.requestId, txHash: err.outcome.txHash, state: "rpc_verified" },
+    ]);
+    expect(providerRows().find((r) => r.request_id === err.requestId)?.status).toBe("issued");
+    const out = await p2.agent.recoverPayment(err.requestId as string, err.outcome.txHash as string);
+    expect(out.recovered).toBe(true);
+    expect(out.audit.requestId.toLowerCase()).toBe(err.requestId);
     expect(p2.agent.journal.get(err.requestId as string)?.state).toBe("delivered");
     expect(quoteRequests).toBe(quotes);
     const after = await chainState(codex);

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
   AEVUM_CHAIN_ID,
@@ -65,8 +65,6 @@ async function main() {
   const opsDb = process.env.OPS_DB ?? ".proofmeter/ops.sqlite";
   const ledgerDb =
     process.env.PROOFMETER_DISAGREEMENT_DB ?? join(dirname(mcpDb), `disagreements-${runtime}.sqlite`);
-  if (resolve(ledgerDb) === resolve(mcpDb))
-    throw new Error("PROOFMETER_DISAGREEMENT_DB must not be the MCP_DB journal");
   for (const p of [mcpDb, opsDb, ledgerDb]) mkdirSync(dirname(p), { recursive: true });
   // fail closed: a second journal for the same session would bypass the session payment lease
   bindSessionDatabase(
@@ -87,7 +85,8 @@ async function main() {
     providerUrl: process.env.PROOFMETER_PROVIDER_URL ?? "http://127.0.0.1:8402",
     audits: new AuditStore(mcpDb),
     telemetry: new TelemetryStore(opsDb),
-    disagreements: new DisagreementLedger(ledgerDb),
+    // a separate file: refused if it aliases the payment journal or the telemetry database
+    disagreements: new DisagreementLedger(ledgerDb, { mustNotAlias: [mcpDb, opsDb] }),
   });
   // Reconcile any payment left unresolved by a previous process (never signs or broadcasts).
   try {

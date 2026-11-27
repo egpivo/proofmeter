@@ -45,7 +45,7 @@ async function main() {
     dbPath,
     telemetry: new TelemetryStore(opsPath),
     logger: true,
-    disagreements: new DisagreementLedger(ledgerPath),
+    disagreements: new DisagreementLedger(ledgerPath, { mustNotAlias: [dbPath, opsPath] }),
     ...(cfg.explorerUrl ? { explorer: new BlockscoutExplorer({ origin: cfg.explorerUrl }) } : {}),
   });
   await app.listen({ port: Number(process.env.PORT ?? 8402), host: "127.0.0.1" });

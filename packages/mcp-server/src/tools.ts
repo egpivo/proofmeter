@@ -42,7 +42,7 @@ const fail = (e: unknown) => {
   return { isError: true, content: [{ type: "text" as const, text: JSON.stringify(body, null, 2) }] };
 };
 
-/** Registers exactly the four ProofMeter tools. Outputs never contain key material. */
+/** Registers exactly the five ProofMeter tools (recover_payment is recovery-only). Outputs never contain key material. */
 export function createMcpServer(agent: ProofMeterAgent): McpServer {
   const server = new McpServer({ name: "proofmeter", version: "0.3.0" });
 
@@ -107,6 +107,26 @@ export function createMcpServer(agent: ProofMeterAgent): McpServer {
     async ({ resource, maxAmountRaw }) => {
       try {
         return json(await agent.payAndCall(resource, maxAmountRaw ? BigInt(maxAmountRaw) : undefined));
+      } catch (e) {
+        return fail(e);
+      }
+    },
+  );
+
+  server.registerTool(
+    "recover_payment",
+    {
+      title: "Recover an earlier payment (recovery-only)",
+      description:
+        "Returns the resource and audit of an EARLIER payment identified by its original requestId and txHash (e.g. after a lost broadcast acknowledgement or a restart). Never quotes, signs or broadcasts; an unresolved or held payment is reported, never paid again.",
+      inputSchema: {
+        requestId: z.string().regex(/^0x[0-9a-fA-F]{64}$/),
+        txHash: z.string().regex(/^0x[0-9a-fA-F]{64}$/),
+      },
+    },
+    async ({ requestId, txHash }) => {
+      try {
+        return json(await agent.recoverPayment(requestId, txHash));
       } catch (e) {
         return fail(e);
       }

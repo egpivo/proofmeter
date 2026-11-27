@@ -12,6 +12,7 @@ export interface RpcProxy {
   dropSendAcks(n: number): void;
   /** eth_sendRawTransaction calls forwarded upstream, and how many acks were dropped. */
   stats(): { sendRawForwarded: number; acksDropped: number; methods: Record<string, number> };
+  // An upstream REJECTION (JSON-RPC error) is always passed through: only an accepted send is dropped.
   close(): Promise<void>;
 }
 
@@ -42,7 +43,16 @@ export async function startRpcProxy(upstream: string): Promise<RpcProxy> {
         });
         const text = await up.text();
         if (isSend) sendRawForwarded++;
-        if (isSend && drop > 0) {
+        // Drop ONLY a successful acceptance: HTTP 200 and a JSON-RPC result (a tx hash), never an error.
+        let accepted = false;
+        try {
+          const j = JSON.parse(text);
+          const arr = Array.isArray(j) ? j : [j];
+          accepted = up.ok && arr.some((x) => typeof x?.result === "string" && x.error === undefined);
+        } catch {
+          accepted = false;
+        }
+        if (isSend && accepted && drop > 0) {
           drop--;
           acksDropped++;
           req.socket.destroy(); // upstream accepted; the caller never hears back

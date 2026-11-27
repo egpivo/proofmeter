@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   DISAGREEMENT_SCHEMA_VERSION,
@@ -15,11 +17,36 @@ import {
  * Persistent, append-only H6 disagreement ledger (SQLite). It is a SEPARATE database from the payment
  * journal and the Provider's quote store. Records and resolutions are only ever inserted: UPDATE and DELETE
  * are refused by triggers, so history is never overwritten. Status is derived from the latest resolution.
+ *
+ * NOT tamper-proof: the triggers stop accidental or application-level rewrites, but anyone with write access
+ * to the file can drop the triggers or edit it with another SQLite client. Integrity against a local
+ * adversary would need signing or an external anchor, which is out of scope.
  */
+/** Tables that identify a payment journal, audit store, quote store or telemetry database. */
+const FOREIGN_TABLES = [
+  "payment_journal",
+  "payment_attempts",
+  "session_leases",
+  "audits",
+  "quotes",
+  "attempts",
+];
+
 export class DisagreementLedger implements DisagreementSink {
   readonly db: DatabaseSync;
-  constructor(path: string) {
+  constructor(path: string, opts: { mustNotAlias?: string[] } = {}) {
+    for (const other of opts.mustNotAlias ?? [])
+      if (sameFile(path, other)) throw new Error("disagreement ledger path aliases a payment/quote database");
     this.db = new DatabaseSync(path);
+    const foreign = this.db
+      .prepare(
+        `SELECT name FROM sqlite_master WHERE type='table' AND name IN (${FOREIGN_TABLES.map(() => "?").join(",")})`,
+      )
+      .all(...FOREIGN_TABLES) as { name: string }[];
+    if (foreign.length > 0) {
+      this.db.close();
+      throw new Error(`disagreement ledger path is an existing payment/quote database (${foreign[0]?.name})`);
+    }
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS ledger_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       INSERT OR IGNORE INTO ledger_meta (key, value) VALUES ('schema', '${DISAGREEMENT_SCHEMA_VERSION}');
@@ -206,4 +233,21 @@ export class DisagreementLedger implements DisagreementSink {
   close(): void {
     this.db.close();
   }
+}
+
+/** Same file after resolving symlinks (the parent directory when the file does not exist yet). */
+function sameFile(a: string, b: string): boolean {
+  const canon = (p: string) => {
+    const abs = resolve(p);
+    try {
+      return realpathSync(abs);
+    } catch {
+      try {
+        return resolve(realpathSync(dirname(abs)), abs.slice(dirname(abs).length + 1));
+      } catch {
+        return abs;
+      }
+    }
+  };
+  return canon(a) === canon(b);
 }

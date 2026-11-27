@@ -251,7 +251,7 @@ describe("H6 scenario 5: RPC accepts the payment, the acknowledgement is lost (l
 });
 
 describe("H6 disagreements: confirmed conflicts are recorded, decisions stay fail-closed", () => {
-  it("RPC vs explorer mismatch: Provider records rpc_vs_explorer, Agent records provider_vs_chain; resolution never pays", async () => {
+  it("RPC vs explorer mismatch: Provider records rpc_vs_explorer; the Agent does NOT record legitimate H5 withholding; resolution never pays", async () => {
     const codex = fx.accounts.codex.address;
     const before = await chain(codex);
     explorer.mode = "tamper_amount";
@@ -268,7 +268,7 @@ describe("H6 disagreements: confirmed conflicts are recorded, decisions stay fai
       txHash,
       chainId: fx.cfg.chainId,
       recordedBy: "provider-api",
-      reasonCode: "settlement_evidence_disagreement",
+      reasonCode: "explorer_mismatch",
       status: "unresolved",
     });
     expect(pd?.sources).toEqual([
@@ -279,12 +279,9 @@ describe("H6 disagreements: confirmed conflicts are recorded, decisions stay fai
     expect(amount).toEqual({ field: "receipt.amount", expected: "10000", observed: "10001" });
     expect(pd?.fields.map((f) => f.field)).toContain("logs.data");
 
-    const [ad] = a.ledger.list({ requestId });
-    expect(ad).toMatchObject({
-      type: "provider_vs_chain",
-      reasonCode: "provider_rejected_claim:settlement_evidence_disagreement",
-      recordedBy: "mcp-agent:codex",
-    });
+    // The Provider legitimately withheld under H5: that is withholding, not a Provider-vs-chain conflict.
+    expect(a.ledger.list({ requestId })).toEqual([]);
+    expect(row?.reason).toBe("provider_rejected_claim:settlement_evidence_disagreement");
 
     // resolving the disagreement appends history and authorizes nothing: the payment stays held
     const res = providerLedger.resolve(pd?.id as string, {
@@ -321,6 +318,12 @@ describe("H6 disagreements: confirmed conflicts are recorded, decisions stay fai
       reasonCode: "payment_verification_failed",
       txHash: paidElsewhere,
     });
+    // the claimant is an unauthenticated HTTP client, never attributed to the transaction's sender
+    expect(d?.sources[0]).toEqual({
+      role: "expected",
+      kind: "agent",
+      identity: "http-claimant:unauthenticated",
+    });
     expect(d?.fields.find((f) => f.field === "request_id")?.expected).toBe(
       requirement.requestId.toLowerCase(),
     );
@@ -343,8 +346,129 @@ describe("H6 disagreements: confirmed conflicts are recorded, decisions stay fai
     const err = (await a.agent.payAndCall("/v1/market-data/ADA").catch((e) => e)) as PaymentRefused;
     expect(PaymentOutcomeSchema.parse(err.outcome).status).toBe("reconciliation_required");
     expect(providerLedger.list().length).toBe(before); // a broken source is not a conflicting observation
-    expect(a.ledger.list()[0]?.type).toBe("provider_vs_chain"); // the Agent still sees the Provider refuse a valid payment
+    expect(a.ledger.list()).toEqual([]); // the Provider's withholding is not a Provider-vs-chain conflict
     explorer.mode = "agree";
     a.close();
   }, 60_000);
+});
+
+describe("H6: genuine provider_vs_chain, observable ledger failures, ack-drop semantics", () => {
+  it("a Provider claiming the chain shows no valid payment (the Agent verified it) is provider_vs_chain with concrete values", async () => {
+    explorer.mode = "agree";
+    const claude = fx.accounts.claude.address;
+    // a Provider that misreads the chain: every claim answer is rewritten to payment_verification_failed
+    const lying: typeof fetch = async (input, init) => {
+      const r = await countingFetch(input, init);
+      if (!new Headers(init?.headers).has(PAYMENT_HEADERS.requestId)) return r;
+      return new Response(
+        JSON.stringify({
+          error: "payment_verification_failed",
+          checks: [{ id: "amount", ok: false, detail: "receipt 1, expected 10000" }],
+        }),
+        { status: 402, headers: { "content-type": "application/json" } },
+      );
+    };
+    const audits = new AuditStore(join(dir, "mcp-liar.sqlite"));
+    const ledger = new DisagreementLedger(join(dir, "disagreements-liar.sqlite"));
+    const agent = new ProofMeterAgent({
+      cfg: fx.cfg,
+      publicClient: fx.publicClient,
+      signer: injectedAccountSigner(fx.accounts.claude),
+      runtime: "claude-liar",
+      providerUrl,
+      audits,
+      fetchImpl: lying,
+      claimRetries: 0,
+      disagreements: ledger,
+    });
+    const err = (await agent.payAndCall("/v1/market-data/XRP").catch((e) => e)) as PaymentRefused;
+    expect(PaymentOutcomeSchema.parse(err.outcome).status).toBe("reconciliation_required");
+    const [d] = ledger.list();
+    expect(d).toMatchObject({
+      type: "provider_vs_chain",
+      reasonCode: "provider_rejected_claim:payment_verification_failed",
+      recordedBy: "mcp-agent:claude-liar",
+    });
+    expect(d?.sources.map((x) => x.kind)).toEqual(["rpc", "provider"]);
+    expect(d?.fields).toEqual([
+      {
+        field: "provider.check.amount",
+        expected: "pass (the agent's own chain read verified this payment)",
+        observed: "receipt 1, expected 10000",
+      },
+    ]);
+    expect(agent.journal.unresolved(claude)[0]?.state).toBe("reconciliation_required");
+    audits.close();
+    ledger.close();
+  }, 60_000);
+
+  it("a ledger write failure is observable but never changes the decision", async () => {
+    await stopProvider();
+    const broken = {
+      record: (): string => {
+        throw new Error("disk full");
+      },
+    };
+    provider = buildProviderApp({
+      cfg: fx.cfg,
+      publicClient: fx.publicClient,
+      serviceId: fx.serviceId,
+      dbPath: providerDb(),
+      explorer,
+      disagreements: broken,
+    });
+    await provider.listen({ port: providerPort, host: "127.0.0.1" });
+    explorer.mode = "tamper_amount";
+    const health = async () =>
+      ((await (await fetch(`${providerUrl}/health`)).json()) as { ledgerWriteFailures: number })
+        .ledgerWriteFailures;
+    const h0 = await health();
+    // re-claim codex's held BTC payment: H5 still disagrees → 409, nothing delivered, the failure is counted
+    const db = new DatabaseSync(join(dir, "mcp-codex.sqlite"), { readOnly: true });
+    const held = db
+      .prepare(
+        "SELECT request_id, tx_hash, resource FROM payment_journal WHERE state = 'reconciliation_required'",
+      )
+      .get() as { request_id: string; tx_hash: string; resource: string };
+    db.close();
+    const before = await chain(fx.accounts.codex.address);
+    const claim = await fetch(`${providerUrl}${held.resource}`, {
+      headers: { [PAYMENT_HEADERS.requestId]: held.request_id, [PAYMENT_HEADERS.txHash]: held.tx_hash },
+    });
+    expect(claim.status).toBe(409);
+    expect(await health()).toBe(h0 + 1);
+    expect(quotes().find((q) => q.request_id === held.request_id)?.status).toBe("issued");
+    expect((await chain(fx.accounts.codex.address)).receipts.length).toBe(before.receipts.length);
+    explorer.mode = "agree";
+    await provider.close();
+    providerLedger = new DisagreementLedger(join(dir, "provider-disagreements.sqlite"));
+    provider = buildProviderApp({
+      cfg: fx.cfg,
+      publicClient: fx.publicClient,
+      serviceId: fx.serviceId,
+      dbPath: providerDb(),
+      explorer,
+      disagreements: providerLedger,
+    });
+    await provider.listen({ port: providerPort, host: "127.0.0.1" });
+  }, 60_000);
+
+  it("the proxy drops ONLY a successful acceptance: an upstream rejection reaches the caller", async () => {
+    proxy.dropSendAcks(1);
+    const before = proxy.stats();
+    const r = await fetch(proxy.url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "eth_sendRawTransaction",
+        params: ["0xdeadbeef"],
+      }),
+    });
+    const j = (await r.json()) as { error?: unknown };
+    expect(j.error).toBeDefined();
+    expect(proxy.stats().acksDropped).toBe(before.acksDropped);
+    proxy.dropSendAcks(0);
+  }, 30_000);
 });

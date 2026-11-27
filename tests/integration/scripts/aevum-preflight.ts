@@ -16,16 +16,12 @@ import {
   AEVUM_TESTNET,
   chainFor,
   DEMO_SERVICE_ID,
-  newRequestId,
   PaymentRequiredBodySchema,
   policyVaultAbi,
   serviceRegistryAbi,
-  ZERO_ATTESTATION,
 } from "@proofmeter/shared";
 import {
   type Address,
-  BaseError,
-  ContractFunctionRevertedError,
   createPublicClient,
   erc20Abi,
   formatEther,
@@ -35,6 +31,7 @@ import {
   keccak256,
   type PublicClient,
 } from "viem";
+import { readinessSnapshot } from "../src/readiness-snapshot.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(here, "../../..");
@@ -74,13 +71,15 @@ async function main() {
   const block = await client.getBlock({ blockTag: "latest" });
   check("chain_id", chainId === 44005, `eth_chainId = ${chainId}`);
   out.block = { number: block.number.toString(), timestamp: Number(block.timestamp) };
+  // Every read below, and the simulated pay(), is pinned to this one block.
+  const at = { blockNumber: block.number } as const;
 
   // 2. bytecode
   for (const [label, addr, file, name] of [
     ["ServiceRegistry", cfg.registry, "ServiceRegistry.sol", "ServiceRegistry"],
     ["PolicyVault", cfg.vault, "PolicyVault.sol", "PolicyVault"],
   ] as const) {
-    const onchain = (await client.getCode({ address: addr })) ?? "0x";
+    const onchain = (await client.getCode({ address: addr, ...at })) ?? "0x";
     const art = normalizedArtifact(file, name);
     const match =
       zeroImmutables(onchain, art.refs).toLowerCase() === zeroImmutables(art.code, art.refs).toLowerCase();
@@ -90,21 +89,21 @@ async function main() {
       `${onchain.length / 2 - 1} bytes, keccak ${keccak256(onchain).slice(0, 18)}…, matches local build (immutables masked): ${match}`,
     );
   }
-  const tokenCode = (await client.getCode({ address: cfg.token })) ?? "0x";
+  const tokenCode = (await client.getCode({ address: cfg.token, ...at })) ?? "0x";
   check("bytecode_token", tokenCode.length > 2, `tUSD8 has ${tokenCode.length / 2 - 1} bytes of code`);
 
   // 3. token
   const tok = { address: cfg.token, abi: erc20Abi } as const;
   const [decimals, symbol] = await Promise.all([
-    client.readContract({ ...tok, functionName: "decimals" }),
-    client.readContract({ ...tok, functionName: "symbol" }),
+    client.readContract({ ...tok, functionName: "decimals", ...at }),
+    client.readContract({ ...tok, functionName: "symbol", ...at }),
   ]);
   check("token_decimals", decimals === 6, `${symbol} decimals = ${decimals}`);
 
   // 4. vault configuration
   const v = { address: cfg.vault, abi: policyVaultAbi } as const;
   const r = <T>(functionName: string, args: unknown[] = []) =>
-    client.readContract({ ...v, functionName, args } as never) as Promise<T>;
+    client.readContract({ ...v, functionName, args, ...at } as never) as Promise<T>;
   const [owner, vToken, vRegistry, ownerCap, ownerSpent, baseVelocityCap, halfLife, acc, attestor, maxTier] =
     await Promise.all([
       r<Address>("owner"),
@@ -142,15 +141,15 @@ async function main() {
 
   // 5. balances (tUSD8 raw, 6 dp; native tQDAY)
   const bal = async (a: Address) =>
-    (await client.readContract({ ...tok, functionName: "balanceOf", args: [a] })).toString();
-  const nat = async (a: Address) => formatEther(await client.getBalance({ address: a }));
+    (await client.readContract({ ...tok, functionName: "balanceOf", args: [a], ...at })).toString();
+  const nat = async (a: Address) => formatEther(await client.getBalance({ address: a, ...at }));
   out.balances = {
     tUSD8: {
       vault: await bal(cfg.vault),
       owner: await bal(A.owner),
       payee: await bal(A.payee),
       ownerAllowanceToVault: (
-        await client.readContract({ ...tok, functionName: "allowance", args: [A.owner, cfg.vault] })
+        await client.readContract({ ...tok, functionName: "allowance", args: [A.owner, cfg.vault], ...at })
       ).toString(),
     },
     tQDAY: { owner: await nat(A.owner), claude: await nat(A.claude), codex: await nat(A.codex) },
@@ -162,6 +161,7 @@ async function main() {
     abi: serviceRegistryAbi,
     functionName: "getService",
     args: [DEMO_SERVICE_ID],
+    ...at,
   });
   check("service_active", svcActive, `demo service active = ${svcActive}`);
   check(
@@ -173,51 +173,35 @@ async function main() {
     `provider ${svcProvider}, payee ${svcPayee}, price ${svcPrice}, version ${svcVersion}`,
   );
 
-  // 7. sessions
+  // 7-8. sessions: readiness and a simulated pay() from the same block snapshot (src/readiness-snapshot.ts)
   const sessions: Record<string, unknown> = {};
   for (const name of ["claude", "codex"] as const) {
-    const s = await r<{
-      perTxCap: bigint;
-      sessionCap: bigint;
-      spent: bigint;
-      expiry: number;
-      generation: bigint;
-      revoked: boolean;
-    }>("getSession", [A[name]]);
-    const allowed = await r<boolean>("isServiceAllowed", [A[name], DEMO_SERVICE_ID]);
-    const now = Number(block.timestamp);
+    const snap = await readinessSnapshot(client, cfg, A[name], DEMO_SERVICE_ID, block.number);
+    const s = snap.input.session;
     sessions[name] = {
       address: A[name],
       perTxCap: s.perTxCap.toString(),
       sessionCap: s.sessionCap.toString(),
       spent: s.spent.toString(),
-      expiry: Number(s.expiry),
-      expiresInSec: Number(s.expiry) - now,
+      expiry: s.expiry,
+      expiresInSec: s.expiry - snap.input.now,
       generation: s.generation.toString(),
       revoked: s.revoked,
-      demoServiceAllowed: allowed,
-      canPayNow: s.generation > 0n && !s.revoked && now < Number(s.expiry) && allowed,
+      demoServiceAllowed: snap.input.serviceAllowed,
+      ...snap.readiness,
+      paySimulation: snap.simulation,
     };
+    if (name === "claude") {
+      out.claudePaySimulation = snap.simulation;
+      // Same block, same serviceId/price/version. An RPC or undecodable failure never counts as agreement.
+      check(
+        "readiness_matches_simulation",
+        snap.consistent,
+        `block ${snap.blockNumber}, service price ${snap.service.price} v${snap.service.version}: canPayNow=${snap.readiness.canPayNow} blockers=[${snap.readiness.blockers.join(",")}]; simulated pay() ${snap.simulation.result === "would succeed" ? "would succeed" : `${snap.simulation.result} ${snap.simulation.error}`}`,
+      );
+    }
   }
   out.sessions = sessions;
-
-  // 8. simulate Claude's first live payment (eth_call only)
-  const reqId = newRequestId();
-  try {
-    await client.simulateContract({
-      ...v,
-      functionName: "pay",
-      args: [DEMO_SERVICE_ID, reqId, 10_000n, 1, ZERO_ATTESTATION, "0x"],
-      account: A.claude,
-    });
-    out.claudePaySimulation = { result: "would succeed" };
-  } catch (e) {
-    const rev = e instanceof BaseError ? e.walk((x) => x instanceof ContractFunctionRevertedError) : null;
-    out.claudePaySimulation = {
-      result: "reverts",
-      error: rev instanceof ContractFunctionRevertedError ? rev.data?.errorName : "unknown",
-    };
-  }
 
   // 9. provider HTTP 402 leg, in-process, read-only client, temp databases
   const tmp = mkdtempSync(join(tmpdir(), "pm-preflight-"));
@@ -271,6 +255,8 @@ async function main() {
   const i = process.argv.indexOf("--json");
   if (i > 0 && process.argv[i + 1]) writeFileSync(process.argv[i + 1] as string, `${json}\n`);
   console.log(json);
+  // Any failed check is a failed preflight: nonzero exit, so scripts and humans cannot miss it.
+  if (!out.allChecksPassed) process.exitCode = 1;
 }
 
 main().catch((e) => {

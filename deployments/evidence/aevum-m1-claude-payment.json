@@ -1,0 +1,297 @@
+{
+  "schema": "proofmeter.m1-evidence/v1",
+  "milestone": "M1 limited live payment (Aevum testnet)",
+  "result": "PASS",
+  "sanitization": "Public on-chain data and the deterministic demo fixture only. No local paths, keystores, passwords, SQLite journals or session bindings. Copied verbatim from the local evidence file written by purchase:claude; that file and the live MCP journal stay outside git.",
+  "evidenceKinds": {
+    "onchainPublic": "transaction, transaction receipt, the PolicyVault Receipt event, the vault-to-payee tUSD8 Transfer, and the stateBefore/stateAfter reads. Anyone can re-check these against chain 44005.",
+    "offchainRecorded": "evidence.agentVerification, evidence.independentCheck, evidence.audit.verificationChecks, evidence.audit.deliveryMetadata and evidence.resource. These are this run's outputs, self-reported by the Agent, Provider and script, and not anchored on-chain. The resource is the deterministic demo fixture."
+  },
+  "sourceEvidenceSha256": "a67d9036a8bbe2fe1eaaad80418ec4954d222a4beed5cd8e21ef8abf41d8ed3d",
+  "route": "(a) scripted MCP client (tests/integration/scripts/claude-purchase.ts) driving the ProofMeter MCP server over stdio; not Claude Code (route b)",
+  "verification": "RPC only (Provider on-chain verification, Agent independent verification, script receipt re-read). Explorer cross-check (H5) and disagreement ledger (H6) not yet implemented.",
+  "h4TimeoutRecovery": "not exercised: a normal payment, with the broadcast acknowledged; no ambiguous outcome occurred",
+  "transaction": {
+    "hash": "0xc50573fd08065ee8bbd98db41386af22a661c823fcc54b2b2f374d410ecc4ee9",
+    "blockNumber": 4220308,
+    "blockHash": "0xe2429070d59183fd974fe9fe7c3e0eadfdec4e35177a2710f235a31e4f56ede3",
+    "from": "0xaFF4162a12273309944E3a9E018b9e3E1c269eCA",
+    "to": "0xc94a9A0CEDA9e43FFbc686b5212dB74791D847A0",
+    "type": "legacy (type 0)",
+    "nonce": 1,
+    "gasUsed": 155272,
+    "gasPriceWei": 1000000000,
+    "feeWei": "155272000000000"
+  },
+  "ownerSetup": [
+    {
+      "call": "revokeSession(CODEX)",
+      "tx": "0x00cb29c76aef6abd1a11bae138b3e941c1c84a6a31053981eba52906896dd50a",
+      "block": 4164058,
+      "gasUsed": 28932
+    },
+    {
+      "call": "setOwnerCap(40000)",
+      "tx": "0xce4ca17821cfe2099cb1ba8cd04ff666dc2e791add574ccc59d8955685b858b6",
+      "block": 4171007,
+      "gasUsed": 29805
+    },
+    {
+      "call": "createSession(CLAUDE, 10000, 10000, 1797033600, [SVC])",
+      "tx": "0xa9f79258921815ff7f9b24b494bb1488965b8b31b36517dcd0844de7d668021e",
+      "block": 4171061,
+      "gasUsed": 62826
+    }
+  ],
+  "stateBefore": {
+    "readAtBlock": 4173700,
+    "ownerCap": "40000",
+    "ownerSpent": "30000",
+    "ownerHeadroom": "10000",
+    "vaultTusd8": "20000",
+    "payeeTusd8": "30000",
+    "ownerTusd8": "50000",
+    "ownerAllowanceToVault": "0",
+    "accumulatorUD60x18": "0",
+    "claude": {
+      "generation": "2",
+      "revoked": false,
+      "perTxCap": "10000",
+      "sessionCap": "10000",
+      "spent": "0"
+    },
+    "codex": {
+      "generation": "1",
+      "revoked": true
+    },
+    "claudeTqday": "0.009794855",
+    "simulatedPay": "would succeed"
+  },
+  "stateAfter": {
+    "readAtBlock": 4220329,
+    "ownerCap": "40000",
+    "ownerSpent": "40000",
+    "ownerHeadroom": "0",
+    "vaultTusd8": "10000",
+    "payeeTusd8": "40000",
+    "ownerTusd8": "50000",
+    "ownerAllowanceToVault": "0",
+    "accumulatorUD60x18": "9957730593313198175891",
+    "claude": {
+      "generation": "2",
+      "revoked": false,
+      "perTxCap": "10000",
+      "sessionCap": "10000",
+      "spent": "10000"
+    },
+    "codex": {
+      "generation": "1",
+      "revoked": true
+    },
+    "claudeTqday": "0.009639583",
+    "simulatedPay": "reverts SessionCapExceeded"
+  },
+  "evidence": {
+    "network": "QDay Aevum Testnet",
+    "chainId": 44005,
+    "resourcePath": "/v1/market-data/ETH",
+    "transactionHash": "0xc50573fd08065ee8bbd98db41386af22a661c823fcc54b2b2f374d410ecc4ee9",
+    "explorer": "https://explorer-test.qday.info/tx/0xc50573fd08065ee8bbd98db41386af22a661c823fcc54b2b2f374d410ecc4ee9",
+    "agentVerification": {
+      "status": "verified",
+      "failedChecks": [],
+      "contentSha256Matches": true
+    },
+    "independentCheck": {
+      "verdict": "pass",
+      "blockNumber": "4220308",
+      "assertions": [
+        {
+          "id": "receipt_status_success",
+          "expected": "success",
+          "actual": "success",
+          "ok": true
+        },
+        {
+          "id": "tx_to_policy_vault",
+          "expected": "0xc94a9A0CEDA9e43FFbc686b5212dB74791D847A0",
+          "actual": "0xc94a9a0ceda9e43ffbc686b5212db74791d847a0",
+          "ok": true
+        },
+        {
+          "id": "single_vault_receipt_event",
+          "expected": 1,
+          "actual": 1,
+          "ok": true
+        },
+        {
+          "id": "event_emitter_policy_vault",
+          "expected": "0xc94a9A0CEDA9e43FFbc686b5212dB74791D847A0",
+          "actual": "0xc94a9a0ceda9e43ffbc686b5212db74791d847a0",
+          "ok": true
+        },
+        {
+          "id": "session",
+          "expected": "0xaFF4162a12273309944E3a9E018b9e3E1c269eCA",
+          "actual": "0xaFF4162a12273309944E3a9E018b9e3E1c269eCA",
+          "ok": true
+        },
+        {
+          "id": "request_id",
+          "expected": "0x62c84e0409c0b4f70e1a88d354b6bbaff3aee3ceacec59591dbecbc23396a075",
+          "actual": "0x62c84e0409c0b4f70e1a88d354b6bbaff3aee3ceacec59591dbecbc23396a075",
+          "ok": true
+        },
+        {
+          "id": "service_id",
+          "expected": "0x9bba7998f8e48b60d3c06e5558d153d5c87cfcf89cda67746621f45c6762a3c0",
+          "actual": "0x9bba7998f8e48b60d3c06e5558d153d5c87cfcf89cda67746621f45c6762a3c0",
+          "ok": true
+        },
+        {
+          "id": "amount_raw",
+          "expected": "10000",
+          "actual": "10000",
+          "ok": true
+        },
+        {
+          "id": "session_generation",
+          "expected": "2",
+          "actual": "2",
+          "ok": true
+        }
+      ]
+    },
+    "resource": {
+      "resource": "/v1/market-data/ETH",
+      "symbol": "ETH",
+      "price": "44529.55",
+      "currency": "USD",
+      "change24hPct": "1.09",
+      "asOf": "2026-01-01T00:00:00Z",
+      "source": "proofmeter deterministic demo fixture (not real market data)"
+    },
+    "audit": {
+      "schemaVersion": "proofmeter.audit/v1",
+      "network": {
+        "name": "QDay Aevum Testnet",
+        "chainId": 44005
+      },
+      "vault": "0xc94a9A0CEDA9e43FFbc686b5212dB74791D847A0",
+      "token": "0x456569838f1d43009A91ebA4263147Afd7233483",
+      "transactionHash": "0xc50573fd08065ee8bbd98db41386af22a661c823fcc54b2b2f374d410ecc4ee9",
+      "blockNumber": "4220308",
+      "owner": "0x2C58AfB04FD526618F06006C39EE5923b546C716",
+      "session": "0xaFF4162a12273309944E3a9E018b9e3E1c269eCA",
+      "serviceId": "0x9bba7998f8e48b60d3c06e5558d153d5c87cfcf89cda67746621f45c6762a3c0",
+      "requestId": "0x62c84e0409c0b4f70e1a88d354b6bbaff3aee3ceacec59591dbecbc23396a075",
+      "payee": "0xf59842502bBcD4a20E28B7Cb907FC5ec78934346",
+      "amountRaw": "10000",
+      "serviceVersion": 1,
+      "appliedTier": 0,
+      "dataWatermark": "0x0000000000000000000000000000000000000000000000000000000000000000",
+      "sessionGeneration": "2",
+      "timestamp": "1795743387",
+      "matchingTokenTransfer": {
+        "token": "0x456569838f1d43009a91eba4263147afd7233483",
+        "from": "0xc94a9A0CEDA9e43FFbc686b5212dB74791D847A0",
+        "to": "0xf59842502bBcD4a20E28B7Cb907FC5ec78934346",
+        "valueRaw": "10000",
+        "logIndex": 0
+      },
+      "verificationChecks": [
+        {
+          "id": "chain_id",
+          "ok": true,
+          "detail": "rpc chainId 44005, expected 44005"
+        },
+        {
+          "id": "tx_confirmed_success",
+          "ok": true,
+          "detail": "status success, 2 confirmation(s)"
+        },
+        {
+          "id": "tx_to_vault",
+          "ok": true,
+          "detail": "tx.to 0xc94a9a0ceda9e43ffbc686b5212db74791d847a0"
+        },
+        {
+          "id": "receipt_from_vault",
+          "ok": true,
+          "detail": "1 Receipt event(s) from the vault (1 with the Receipt signature in total)"
+        },
+        {
+          "id": "request_id",
+          "ok": true,
+          "detail": "receipt 0x62c84e0409c0b4f70e1a88d354b6bbaff3aee3ceacec59591dbecbc23396a075"
+        },
+        {
+          "id": "service_id",
+          "ok": true,
+          "detail": "receipt 0x9bba7998f8e48b60d3c06e5558d153d5c87cfcf89cda67746621f45c6762a3c0"
+        },
+        {
+          "id": "amount",
+          "ok": true,
+          "detail": "receipt 10000, expected 10000"
+        },
+        {
+          "id": "service_version",
+          "ok": true,
+          "detail": "receipt v1, expected v1"
+        },
+        {
+          "id": "session_is_sender",
+          "ok": true,
+          "detail": "session 0xaFF4162a12273309944E3a9E018b9e3E1c269eCA, tx.from 0xaff4162a12273309944e3a9e018b9e3e1c269eca"
+        },
+        {
+          "id": "payee",
+          "ok": true,
+          "detail": "receipt payee 0xf59842502bBcD4a20E28B7Cb907FC5ec78934346"
+        },
+        {
+          "id": "token_transfer",
+          "ok": true,
+          "detail": "1 matching token Transfer(vault -> payee, 10000) log(s)"
+        },
+        {
+          "id": "request_id_unclaimed",
+          "ok": true,
+          "detail": "requestId was issued for this resource and had not been settled by any other transaction"
+        }
+      ],
+      "deliveryMetadata": {
+        "recordedBy": "provider-api",
+        "resource": "/v1/market-data/ETH",
+        "quoteIssuedAt": "2026-11-27T01:36:25.681Z",
+        "deliveredAt": "2026-11-27T01:36:30.579Z",
+        "contentSha256": "0xbdfcc6ea6e791ef47af45de223f6f6d772c54e93878f386e8b88db15fe92783e",
+        "contentType": "application/json"
+      },
+      "evidence": {
+        "onchainProves": [
+          "A PolicyVault Receipt event was emitted by the configured vault in a successful transaction on this chain.",
+          "The vault transferred exactly amountRaw of the token from the vault to the payee in the same transaction.",
+          "At execution time the session key was valid, the service was allowlisted, and price/version matched the registry.",
+          "The payment passed the per-tx, session, owner and velocity caps and used a requestId never used before in this vault."
+        ],
+        "offchainRecorded": [
+          "Which resource the provider delivered for this requestId, and when (deliveryMetadata).",
+          "The SHA-256 of the delivered response body, as computed by the provider (deliveryMetadata.contentSha256).",
+          "When the provider issued the HTTP 402 quote (deliveryMetadata.quoteIssuedAt)."
+        ],
+        "unverified": [
+          "Correctness, freshness or quality of the delivered data. A payment Receipt proves payment and authorization, not API data correctness.",
+          "That the provider actually sent the body it hashed; the client should compare contentSha256 with what it received.",
+          "The identity of the runtime (e.g. Claude or Codex) behind a session key beyond control of that key."
+        ]
+      },
+      "limitations": [
+        "x402-style flow, not an official x402 facilitator integration.",
+        "Delivery metadata is self-reported by the provider and is not anchored on-chain.",
+        "Tier is reported as applied by the vault; attestation inputs are not re-verified here."
+      ]
+    }
+  }
+}

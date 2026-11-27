@@ -99,51 +99,42 @@ The existing deployment (vault `0xc94a9A0CEDA9e43FFbc686b5212dB74791D847A0`) aft
 | Claude | generation 2, active until 1797033600, 10,000 of 10,000 spent |
 | Codex | generation 1, revoked |
 
-### Proposed configuration
+### Proposed configuration: ten-payment budget (proposal, not authorization)
+The full plan, with a read-only preflight and a dry run on a local anvil fork, is in [AEVUM_FULL_DEMO_PLAN.md](AEVUM_FULL_DEMO_PLAN.md).
 
 | Parameter | Proposed | Why |
 |---|---|---|
-| `setOwnerCap` | **130,000** (lifetime; ownerSpent is 40,000); 140,000 if scenario 5 runs live | Headroom 90,000 = the 9 payments of scenarios 1–4; see the budget gap below |
-| Vault balance needed | ≥ 90,000 → **deposit ≥ 80,000** | The vault holds 10,000. The Owner's 50,000 is not enough, so the planned 100,000 faucet transfer to `pm-owner` comes first |
+| Faucet → `pm-owner` | **100,000** raw (0.10 tUSD8), sent separately from MetaMask | The Owner holds 50,000; the deposit needs 90,000 |
+| `approve` + `deposit` | **90,000** | Vault 10,000 → 100,000 = ten payments |
+| `setOwnerCap` | **140,000** (lifetime; ownerSpent is 40,000) | Headroom 100,000 = ten payments |
 | `setVelocity` | **30,000 / 120 s** | Same dynamics as the Anvil scenario |
-| Claude | `revokeSession(claude)`, then `createSession(claude, 10000, 60000, now+24h, [svc])` → generation 3 | Generation 2 is still active (unexpired), so it cannot be recreated without a revoke (`SessionStillActive`) |
-| Codex | `createSession(codex, 10000, 60000, now+24h, [svc])` → generation 2 | Already revoked in M1 |
+| Claude | `revokeSession(claude)`, then `createSession(claude, 10000, 60000, expiry, [svc])` → generation 3 | Generation 2 is still active (unexpired); it cannot be recreated without a revoke |
+| Codex | `createSession(codex, 10000, 60000, expiry, [svc])` → generation 2 | Already revoked in M1 |
 | Summary profile | `PROOFMETER_SUMMARY_PROFILE=demo`, `PROOFMETER_CLOCK=wall` | No time warps on a live chain |
 
-### Payment budget and the timeout scenario (gap)
-The nine payments cover scenarios 1–4 (velocity, shared budget, revoke and renew), counted from A.4:
-
-| # | Payer | Purpose |
+### The ten payments
+| # | Payer | Scenario |
 |---|---|---|
-| 1 | Claude | first payment |
-| 2–4 | Codex | baseline #1–#3 |
-| 5–7 | Codex | burst |
-| — | Claude | blocked by `VelocityCapExceeded`: simulated only, no transaction, no spend |
-| 8 | Claude | retry after decay |
-| 9 | Codex | after Claude is revoked and Codex renewed |
+| 1 | Claude | 1: first payment |
+| 2–4 | Codex | 2: baseline #1–#3 |
+| 5–7 | Codex | 3: burst |
+| — | Claude | 3: blocked by `VelocityCapExceeded` (simulation only: no transaction, no spend) |
+| 8 | Claude | 3: retry after decay |
+| 10 | Claude | 5: lost-acknowledgement recovery (H6), before Claude is revoked |
+| 9 | Codex | 4: after Claude is revoked and Codex renewed |
 
-**Scenario 5 (H6, RPC-timeout recovery) is not inside these nine.** Its pass condition is exactly one mined payment, so a live run needs a **tenth payment of 10,000**. If it is run live:
-- `setOwnerCap(140000)` instead of 130,000;
-- vault ≥ 100,000, so `approve` and `deposit(90000)` instead of 80,000. The Owner's 150,000 after the faucet transfer still covers it.
-- Run it on a session with remaining cap, for example Claude generation 3 before it is revoked: 2 of 6 payments used. Space it at least one half-life (120 s) after the last payment, so velocity does not block it.
+**Velocity timing:** use live readiness, not a clock. Before each payment, call `get_budget` (the MCP `meter`) or run the read-only preflight. Retry only when the simulated `pay` would succeed. The fork dry run cleared the retry with a narrow margin (accumulator 29,668 of 30,000), so the fixed delays are indicative only.
 
-The alternative is to show scenario 5 on local Anvil only and keep the nine-payment budget. This document does not decide between the two. The Owner chooses when approving the full-demo setup.
-
-### Owner actions needing separate, explicit approval
-Each one is run by the Owner from their own terminal with `--account pm-owner --legacy`. None will be run by an agent. Exact calldata comes from a fresh preflight at that time.
-1. Transfer 0.10 tUSD8 (100,000 raw) from the faucet wallet to `pm-owner` (funding, outside this repo).
-2. `approve(vault, 80000)` on tUSD8.
-3. `deposit(80000)`.
-4. `setOwnerCap(130000)`.
-5. `setVelocity(30000, 120)`.
-6. `revokeSession(claude)`, then `createSession` for Claude (generation 3).
-7. `createSession` for Codex (generation 2).
-8. During the demo: revoking Claude, and the Codex renewal step of the scenario.
+### Owner transactions: 7 setup + 3 during the demo, plus the separate faucet transfer
+Each one needs its own explicit approval and is run by the Owner from their own terminal (`--account pm-owner --legacy`). The faucet transfer goes through MetaMask. None is run by an agent. Exact calldata comes from a fresh preflight at that time.
+- **F1 (separate funding):** faucet → `pm-owner`, 100,000 raw tUSD8.
+- **Setup (7):** O1 `approve(vault, 90000)`, O2 `deposit(90000)`, O3 `setOwnerCap(140000)`, O4 `setVelocity(30000, 120)`, O5 `revokeSession(claude)`, O6 `createSession(claude, …)` → generation 3, O7 `createSession(codex, …)` → generation 2.
+- **During the demo (3):** O8 `revokeSession(claude)` (scenario 4), O9 `revokeSession(codex)` and O10 `createSession(codex, 10000, 10000, …)` → generation 3 (renewal).
 
 ### B.5 Scenario 5 on Aevum: lost acknowledgement (prepared, NOT executed)
 H6 is implemented and passes on local Anvil (`tests/integration/test/h6-fault-injection.test.ts`). Running it on Aevum needs:
 - separate explicit Owner approval of that one payment;
-- the tenth-payment budget decision above.
+- the ten-payment budget above (payment 10).
 
 Procedure, when approved:
 1. **Preflight:** read-only preflight; Claude must have a remaining session cap and Owner headroom of at least 10,000.

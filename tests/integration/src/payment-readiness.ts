@@ -1,9 +1,24 @@
 /**
- * Read-only payment readiness for the Aevum preflight. Mirrors the checks PolicyVault.pay runs before any
- * effect (contracts/src/PolicyVault.sol `_authorize`, checks 1-13), in the same order and with the same error
- * names, so a report can be compared with a simulated pay(). Tier 0 only (the deployment has no attestor).
- * The requestId replay check (12) is not modelled: the preflight always uses a fresh requestId.
- * This is reporting only; the vault remains the sole authority.
+ * Read-only payment READINESS REPORT for the Aevum preflight. This is a reporting approximation of the
+ * pre-effect checks in PolicyVault.pay (`_authorize`), valid under the documented M1 assumptions: tier 0 only
+ * (no attestor), a standard 6-decimal ERC-20, and the price and version taken from the registry read. It is
+ * NOT a complete implementation of checks 1-13, and the vault remains the sole authority. The preflight
+ * always compares it with a simulated pay() at the same block (`readiness_matches_simulation`).
+ *
+ * Modelled here, in contract order and with the contract's error names: InvalidSession, SessionRevoked,
+ * SessionExpired, ServiceUnavailable, ServiceNotAllowed, PerTxCapExceeded, SessionCapExceeded,
+ * OwnerCapExceeded, VelocityNotConfigured, VelocityCapExceeded (tier-0 cap), InsufficientVaultBalance.
+ *
+ * Not modelled, and handled elsewhere:
+ * - PriceMismatch / ServiceVersionMismatch: the inputs come from the registry read, so they agree by construction.
+ *   The preflight's `service_terms` check pins price 10,000 and version 1.
+ * - InvalidPayee (payee == vault): the preflight's `service_terms` check pins the payee address.
+ * - Attestation and tier resolution (tiers > 0, signatures, watermarks): out of scope. The `tier0_only` check
+ *   requires attestor = 0x0.
+ * - DuplicateRequestId (check 12): the simulation uses a fresh requestId; replay is covered by the H3/H4 journal.
+ * - The exact-delta token transfer (step 14) and token behaviour: only the simulated pay() exercises them.
+ * - Velocity decay arithmetic: `currentAccumulator()` is read already decayed at the snapshot block, and the
+ *   simulation runs at that same block, so no decay is recomputed here.
  */
 export interface ReadinessInput {
   /** Block timestamp the state was read at. */

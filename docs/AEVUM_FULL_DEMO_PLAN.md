@@ -97,75 +97,99 @@ Run a fresh read-only preflight after each step. In zsh, don't paste the trailin
 
 - **End state (fork):** `ownerSpent` 140,000 = `ownerCap`, vault 0. A further payment reverts `SessionCapExceeded`.
 - **Spend per session:** Claude generation 3 spends 3 × 10,000 (P1, P8, P10); Codex generation 2 spends 6 × 10,000 (P2–P7); Codex generation 3 spends 1 × 10,000 (P9).
-- **Retry margin:** the P8 retry window after the block is narrow (accumulator 29,668 of 30,000). Wait at least 60 s, or until the dashboard gauge clears, before retrying.
+- **Velocity timing uses live readiness, not the clock.** The delays above are only what the fork replay used. Before each live payment, read the MCP `get_budget` meter or run the read-only preflight, and pay only when the simulated `pay` would succeed. The fork's P8 retry cleared with a narrow margin (accumulator 29,668 of 30,000).
+- **Owner transactions:** 7 setup (O1–O7) + 3 during the demo (O8–O10), plus the separate faucet transfer F1. Each one needs its own explicit approval.
 
 ## 5. Operating procedure and paths (no journal reset, no binding deletion)
 | Component | Path (absolute) | Note |
 |---|---|---|
-| Provider quotes | `$HOME/.proofmeter/live/provider-aevum.sqlite` (`PROVIDER_DB`) | persistent: the same file across every restart |
-| Provider ledger | `$HOME/.proofmeter/live/provider-disagreements-aevum.sqlite` (`DISAGREEMENT_DB`) | refused if it aliases `PROVIDER_DB` or `OPS_DB` |
-| Shared telemetry | `$HOME/.proofmeter/live/ops-aevum.sqlite` (`OPS_DB`) | Provider, both MCP servers and the indexer |
-| Indexer | `$HOME/.proofmeter/live/indexer-aevum.sqlite` (`INDEXER_DB`) | |
-| Claude MCP journal | `$HOME/.proofmeter/live/mcp-claude-aevum.sqlite` (`MCP_DB`) | **existing and pinned**; bound to Claude by `~/.proofmeter/sessions/0xaff4….json`. Never reset or move it |
+| **M1 Provider DB (existing)** | `<REPO>/.proofmeter/provider.sqlite` (plus `-wal`/`-shm`, gitignored) | **Verified read-only:** it holds exactly one quote, the M1 request `0x62c84e04…a075`, `delivered`, tx `0xc50573fd…4ee9`. Keep it unchanged as the M1 record: never delete, move or reuse it for the demo |
+| Provider quotes (demo) | `<HOME>/.proofmeter/live/provider-aevum.sqlite` (`PROVIDER_DB`) | new; the same file across every demo restart |
+| Provider ledger | `<HOME>/.proofmeter/live/provider-disagreements-aevum.sqlite` (`DISAGREEMENT_DB`) | refused if it aliases `PROVIDER_DB` or `OPS_DB` |
+| Shared telemetry | `<HOME>/.proofmeter/live/ops-aevum.sqlite` (`OPS_DB`) | Provider, both MCP servers and the indexer |
+| Indexer | `<HOME>/.proofmeter/live/indexer-aevum.sqlite` (`INDEXER_DB`) | |
+| Claude MCP journal | `<HOME>/.proofmeter/live/mcp-claude-aevum.sqlite` (`MCP_DB`) | **existing and pinned**; bound to Claude by `~/.proofmeter/sessions/0xaff4….json` |
 | Claude ledger | default `disagreements-claude.sqlite` next to `MCP_DB` | |
-| Codex MCP journal | `$HOME/.proofmeter/live/mcp-codex-aevum.sqlite` | new; the first Codex run binds it permanently. A separate file from Claude's |
+| Codex MCP journal | `<HOME>/.proofmeter/live/mcp-codex-aevum.sqlite` | new; the first Codex run binds it permanently |
 | Codex ledger | default `disagreements-codex.sqlite` next to `MCP_DB` | |
 
-**Owner-only setup for Codex** (not done yet):
-- `pm-codex` is currently `-rw-r--r--` and will be refused by the signer.
+**Preservation rules:**
+- Never delete, reset, move or rename any journal, ledger, Provider DB or `~/.proofmeter/sessions/*.json`.
+- A failed or aborted run leaves every file in place; the next run reconciles from it.
+- Recovery of an earlier payment uses `recover_payment` only.
+
+### 5.1 Owner-only Codex key preparation (not done yet)
+Current state, from a listing of names and modes only (no contents read):
+- `~/.foundry/keystores/pm-codex` is `-rw-r--r--`, so the signer will refuse it. `pm-owner`, `pm-payee` and `pm-provider` are also `0644`.
 - `~/.proofmeter/secrets/pm-codex.password` does not exist.
 
-In the Owner terminal:
+In the Owner's own terminal (never through an AI runtime):
 ```zsh
+chmod 700 ~/.foundry/keystores
 chmod 600 ~/.foundry/keystores/pm-codex ~/.foundry/keystores/pm-owner ~/.foundry/keystores/pm-payee ~/.foundry/keystores/pm-provider
-( umask 077; IFS= read -rs "?pm-codex keystore password: " P; echo; printf '%s\n' "$P" > ~/.proofmeter/secrets/pm-codex.password; unset P )
-cast wallet address --keystore ~/.foundry/keystores/pm-codex --password-file ~/.proofmeter/secrets/pm-codex.password   # must print 0xEbE5ce4C139262CC6743cF0ed686744d9EDAC33F
+( umask 077; IFS= read -rs "?pm-codex keystore password: " P; echo; printf '%s\n' "$P" > ~/.proofmeter/secrets/pm-codex.password; unset P )   # zsh
+ls -l ~/.foundry/keystores/pm-codex ~/.proofmeter/secrets/pm-codex.password
+cast wallet address --keystore ~/.foundry/keystores/pm-codex --password-file ~/.proofmeter/secrets/pm-codex.password
 ```
-Keep the Claude Code deny rules for `~/.foundry/keystores/**` and `~/.proofmeter/secrets/**`. No agent reads these files.
+- Both files must be `-rw-------`.
+- The last line must print `0xEbE5ce4C139262CC6743cF0ed686744d9EDAC33F`. `Mac Mismatch` means a wrong password; rewrite the file.
+- In bash, use `read -rs -p "…" P` instead.
+- Don't paste trailing `#` comments into an interactive zsh.
+- Keep the Claude Code deny rules for `~/.foundry/keystores/**` and `~/.proofmeter/secrets/**`.
 
-**Processes (all from the repository root, after `pnpm build`, with `umask 077`):**
+### 5.2 Live signing only during an approved run
+- **No permanent registration:** never register a live-signing MCP server at user scope, and don't add it to `~/.codex/config.toml`. Each approved run uses a **per-run** config file under `<HOME>/.proofmeter/live/run/`, mode `0600`. It contains only paths and addresses, never a key or password. It is the only place `PROOFMETER_ENABLE_LIVE_SIGNING=44005` appears.
+- **Signing stays off by default:** without that variable, the server refuses to sign on 44005.
+- **Create the run files only after approval**, right before the run, and remove them in the shutdown step.
+
 ```zsh
-export L=$HOME/.proofmeter/live
-# Provider (read-only; H5 explorer is mandatory on Aevum)
+umask 077; export L=$HOME/.proofmeter/live; mkdir -p $L/run && chmod 700 $L/run
+# Provider (read-only, never signs; H5 explorer mandatory on Aevum) and indexer/dashboard
 PROVIDER_DB=$L/provider-aevum.sqlite OPS_DB=$L/ops-aevum.sqlite DISAGREEMENT_DB=$L/provider-disagreements-aevum.sqlite \
   node packages/provider-api/dist/server.js
-# Indexer + dashboard
 OPS_DB=$L/ops-aevum.sqlite INDEXER_DB=$L/indexer-aevum.sqlite PROOFMETER_SUMMARY_PROFILE=demo PROOFMETER_CLOCK=wall \
   PORT=8403 node packages/ops-indexer/dist/main.js
 OPS_API_URL=http://127.0.0.1:8403 pnpm --filter @proofmeter/dashboard dev
 ```
 
-**Claude Code (real Claude):** register the MCP server once. Replace `<HOME>` and `<REPO>` with your absolute home and repository paths, because `$HOME` is not expanded in MCP env:
-```zsh
-claude mcp add proofmeter-claude --scope user \
-  -e PROOFMETER_RUNTIME=claude -e PROOFMETER_SESSION_ADDRESS=0xaFF4162a12273309944E3a9E018b9e3E1c269eCA \
-  -e PROOFMETER_SIGNER=keystore -e PROOFMETER_KEYSTORE_PATH=<HOME>/.foundry/keystores/pm-claude \
-  -e PROOFMETER_KEYSTORE_PASSWORD_FILE=<HOME>/.proofmeter/secrets/pm-claude.password \
-  -e PROOFMETER_ENABLE_LIVE_SIGNING=44005 -e PROOFMETER_PROVIDER_URL=http://127.0.0.1:8402 \
-  -e MCP_DB=<HOME>/.proofmeter/live/mcp-claude-aevum.sqlite -e OPS_DB=<HOME>/.proofmeter/live/ops-aevum.sqlite \
-  -- node <REPO>/packages/mcp-server/dist/main.js
+**Claude Code (real Claude), for this session only.** Write `$L/run/claude-mcp.json`:
+```json
+{ "mcpServers": { "proofmeter-claude": {
+  "command": "node", "args": ["<REPO>/packages/mcp-server/dist/main.js"],
+  "env": { "PROOFMETER_RUNTIME": "claude", "PROOFMETER_SESSION_ADDRESS": "0xaFF4162a12273309944E3a9E018b9e3E1c269eCA",
+    "PROOFMETER_SIGNER": "keystore", "PROOFMETER_KEYSTORE_PATH": "<HOME>/.foundry/keystores/pm-claude",
+    "PROOFMETER_KEYSTORE_PASSWORD_FILE": "<HOME>/.proofmeter/secrets/pm-claude.password",
+    "PROOFMETER_ENABLE_LIVE_SIGNING": "44005", "PROOFMETER_PROVIDER_URL": "http://127.0.0.1:8402",
+    "MCP_DB": "<HOME>/.proofmeter/live/mcp-claude-aevum.sqlite", "OPS_DB": "<HOME>/.proofmeter/live/ops-aevum.sqlite" } } } }
 ```
-Then ask Claude: `pay_and_call {"resource":"/v1/market-data/ETH","maxAmountRaw":"10000"}`.
+Start Claude Code with `claude --mcp-config $L/run/claude-mcp.json --strict-mcp-config`. Nothing is written to user or project MCP settings; when the session exits, the server is gone. Then ask: `pay_and_call {"resource":"/v1/market-data/ETH","maxAmountRaw":"10000"}`.
 
-**Codex CLI (real Codex), in `~/.codex/config.toml`:**
-```toml
-[mcp_servers.proofmeter-codex]
-command = "node"
-args = ["<REPO>/packages/mcp-server/dist/main.js"]
-env = { PROOFMETER_RUNTIME = "codex", PROOFMETER_SESSION_ADDRESS = "0xEbE5ce4C139262CC6743cF0ed686744d9EDAC33F", PROOFMETER_SIGNER = "keystore", PROOFMETER_KEYSTORE_PATH = "<HOME>/.foundry/keystores/pm-codex", PROOFMETER_KEYSTORE_PASSWORD_FILE = "<HOME>/.proofmeter/secrets/pm-codex.password", PROOFMETER_ENABLE_LIVE_SIGNING = "44005", PROOFMETER_PROVIDER_URL = "http://127.0.0.1:8402", MCP_DB = "<HOME>/.proofmeter/live/mcp-codex-aevum.sqlite", OPS_DB = "<HOME>/.proofmeter/live/ops-aevum.sqlite" }
+**Codex CLI (real Codex), for this session only.** Pass the server as per-invocation `-c` overrides instead of editing `~/.codex/config.toml` (check the exact `-c` syntax with `codex --help` first):
+```zsh
+codex -c 'mcp_servers.proofmeter-codex.command="node"' \
+  -c 'mcp_servers.proofmeter-codex.args=["<REPO>/packages/mcp-server/dist/main.js"]' \
+  -c 'mcp_servers.proofmeter-codex.env={PROOFMETER_RUNTIME="codex",PROOFMETER_SESSION_ADDRESS="0xEbE5ce4C139262CC6743cF0ed686744d9EDAC33F",PROOFMETER_SIGNER="keystore",PROOFMETER_KEYSTORE_PATH="<HOME>/.foundry/keystores/pm-codex",PROOFMETER_KEYSTORE_PASSWORD_FILE="<HOME>/.proofmeter/secrets/pm-codex.password",PROOFMETER_ENABLE_LIVE_SIGNING="44005",PROOFMETER_PROVIDER_URL="http://127.0.0.1:8402",MCP_DB="<HOME>/.proofmeter/live/mcp-codex-aevum.sqlite",OPS_DB="<HOME>/.proofmeter/live/ops-aevum.sqlite"}'
 ```
+
+### 5.3 Shutdown and signing-disable (after every run, approved or aborted)
+1. Exit the Claude Code and Codex sessions. Their MCP child processes end with them.
+2. Confirm there are no live MCP servers left: `pgrep -fl 'mcp-server/dist/main.js'` prints nothing. `claude mcp list` and `~/.codex/config.toml` show no `proofmeter` entry.
+3. Stop the Provider, indexer, dashboard and any fault proxy (Ctrl-C). Record the proxy's final stats line first.
+4. Remove the per-run files: `rm $L/run/claude-mcp.json $L/run/*.json`. They hold paths only; this does **not** touch journals, ledgers, DBs or bindings.
+5. In every terminal used: `unset PROOFMETER_ENABLE_LIVE_SIGNING PROOFMETER_SIGNER PROOFMETER_KEYSTORE_PATH PROOFMETER_KEYSTORE_PASSWORD_FILE`.
+6. Run a final read-only preflight. Record ownerSpent, the sessions, and any unresolved journal rows (`reconcilePending` output on the next start).
 
 ## 6. Scenario 5 on Aevum (H6 lost acknowledgement): recovery uses `recover_payment`, never `pay_and_call`
 1. **Proxy:** run `node --experimental-strip-types tests/integration/scripts/ack-drop-proxy.ts https://rpc-test.qday.info 1` in the Owner terminal and note `proxyUrl`.
    - The proxy drops one acknowledgement, and only after the upstream returned a JSON-RPC `result` for `eth_sendRawTransaction`. Rejections pass through.
    - The MCP broadcast is a single non-batch `eth_sendRawTransaction` on a dedicated transport with `retryCount: 0`.
 2. **Network file:** write `$L/aevum-via-proxy.json`, the Aevum NetworkConfig with `rpcUrl` = `proxyUrl`.
-3. **Second MCP server in Claude Code:** register `proofmeter-claude-faultproxy` with the same env as `proofmeter-claude`, the same pinned `MCP_DB`, plus `PROOFMETER_NETWORK_JSON=$L/aevum-via-proxy.json`. The Provider keeps the direct RPC.
+3. **Fault-injection config:** write `$L/run/claude-mcp-faultproxy.json`, the same as `claude-mcp.json` but with the server named `proofmeter-claude-faultproxy` and `PROOFMETER_NETWORK_JSON=$L/aevum-via-proxy.json` added. Start Claude Code with `claude --mcp-config $L/run/claude-mcp-faultproxy.json --strict-mcp-config`. The Provider keeps the direct RPC.
 4. **Payment:** ask Claude to call `pay_and_call` on **`proofmeter-claude-faultproxy`**, once. Expected:
    - `pending` / `broadcast_unknown` with a `requestId` and `txHash`. **Record both.**
    - On stop (Ctrl-C), the proxy's stderr shows `{"sendRawForwarded":1,"acksDropped":1,…}`. That is the capture of upstream acceptance and the counters.
    - `cast receipt <txHash> --rpc-url https://rpc-test.qday.info` shows the transaction mined.
-5. **Remove the fault server:** stop the proxy and run `claude mcp remove proofmeter-claude-faultproxy`. Restart Claude Code. Startup reconciliation only reconciles: the row becomes `rpc_verified` and the quote stays issued.
+5. **Remove the fault server:** exit Claude Code, stop the proxy (record its stats line), and delete `claude-mcp-faultproxy.json`. Start Claude Code again with `--mcp-config $L/run/claude-mcp.json --strict-mcp-config`. Startup reconciliation only reconciles: the row becomes `rpc_verified` and the quote stays issued.
 6. **Recover:** ask Claude to call **`recover_payment {"requestId":"<original>","txHash":"<original>"}`** on `proofmeter-claude`.
    - Expected: the same ids, H5 `agree`, delivered, and a `recoveries` row in `disagreements-claude.sqlite`.
    - **Never** use `pay_and_call` for this step. A `pay_and_call` for another resource is refused with `unresolved_payment_exists` until recovery.
@@ -175,3 +199,26 @@ The same sequence runs on local Anvil through the real stdio MCP server (`tests/
 
 ## 7. Known hygiene item (no action taken)
 `~/.proofmeter/sessions` holds 11 test-only bindings, plus the live Claude binding. Their journals are missing `$TMPDIR/proofmeter-ks-*` files. They were written by the keystore-signer end-to-end test, which uses the default session registry. They are harmless to the live Claude binding, and they were not deleted (per instruction). A follow-up should point that test at a temporary registry, as `h6-mcp-restart.test.ts` already does.
+
+## 8. F1 refresh (read-only, block 4,245,806)
+State is unchanged since block 4,244,961, and the full preflight still passes (block 4,245,814).
+
+| Field | Value |
+|---|---|
+| Chain | 44005 (QDay Aevum Testnet) |
+| From | Faucet `0x3dCe28873Fe151475D01522BA242C0859800d8aE` (MetaMask only), nonce 5, 24.92 tQDAY |
+| To (token contract) | tUSD8 `0x456569838f1d43009A91ebA4263147Afd7233483` (symbol `tUSD8`, 6 decimals, 1,496 bytes of code) |
+| Method | `transfer(address,uint256)` |
+| Recipient | Owner `0x2C58AfB04FD526618F06006C39EE5923b546C716` |
+| Amount | 100,000 raw = **0.1 tUSD8** |
+| Value | 0 tQDAY |
+| Calldata | `0xa9059cbb0000000000000000000000002c58afb04fd526618f06006c39ee5923b546c71600000000000000000000000000000000000000000000000000000000000186a0` |
+| Simulation | `eth_call` from the faucet returns `true` |
+| Gas | estimate 45,491 (fork run used 45,271); legacy, 1 gwei → about 0.000045 tQDAY |
+| Expected after | faucet 4,800,000 raw; Owner 150,000 raw; Vault 10,000 (unchanged); no vault, cap or session change |
+
+## 9. Privacy audit (read-only; nothing rewritten)
+- **Local paths:** commit `e5295c2` on `docs/full-demo-plan` contains local absolute paths (`/Users/<name>/…`). `34380b6` replaced them with `<HOME>`/`<REPO>`. No other ref contains such paths, and `main` contains none. A squash merge keeps `e5295c2` out of `main`. Removing it from the branch would need a force-push, and is done only with approval.
+- **Commit metadata:** author and committer emails are the repository owner's configured git identity on every commit. That is a deliberate git setting, not file content.
+- **Email-like strings in content:** only test fixtures (`p@x.test`, `secret@rpc.example`).
+- **Evidence files:** contain public on-chain data and the demo fixture only. No keystores, passwords, journals or session bindings are tracked.

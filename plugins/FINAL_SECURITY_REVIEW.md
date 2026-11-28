@@ -1,5 +1,7 @@
 # Final plugin security review (`plugin-hardening`)
 
+**Superseded for merge.** This note recorded the 2026-11-28 packaging gate. Owner CONDITIONAL APPROVE requires the later one-session-one-journal fix on this branch (`970c756` and follow-ups): canonical `~/.proofmeter/sessions` only, plugin fail-closed until journal migration, no second binding under `plugin-data`. Do not treat the merge recommendation below as current.
+
 Date: 2026-11-28. Scope: Claude Code and ChatGPT Desktop Codex plugins as packaged. No merge, push, marketplace publish, live signing, payments, keystore reads, or permission changes.
 
 ## Verdict

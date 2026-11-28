@@ -18,6 +18,7 @@ export const CHILD_ENV_ALLOWLIST = [
   "MCP_DB",
   "PROOFMETER_DISAGREEMENT_DB",
   "OPS_DB",
+  "PROOFMETER_SESSION_REGISTRY_DIR",
 ] as const;
 
 export function childEnv(src: NodeJS.ProcessEnv): Record<string, string> {

@@ -409,6 +409,14 @@ export class ProofMeterAgent {
 
   // ------------------------------------------------------------------ pay_and_call
   async payAndCall(resourcePath: string, maxAmountRaw?: bigint): Promise<PayResult> {
+    if (this.o.signer.kind === "readonly") {
+      throw new PaymentRefused(
+        "signing_not_allowed",
+        "preflight",
+        "ordinary plugin cannot quote or pay",
+        { transactionState: "not_signed" },
+      );
+    }
     return this.withSession(() => this.payAndCallExclusive(resourcePath, maxAmountRaw));
   }
 

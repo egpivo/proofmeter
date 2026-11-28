@@ -1,0 +1,38 @@
+{
+  "name": "proofmeter-claude",
+  "version": "0.3.0",
+  "description": "Local stdio ProofMeter MCP for Claude Code. Session keys and journals stay on this machine. Installation does not enable live signing.",
+  "author": {
+    "name": "egpivo",
+    "url": "https://github.com/egpivo/proofmeter"
+  },
+  "userConfig": {
+    "session_address": {
+      "type": "string",
+      "title": "Claude session address",
+      "description": "Public address of the Owner-created Claude session (0x…). Not a private key. Optional in /plugin manage; Claude --plugin-dir does not apply --settings pluginConfigs, so the launcher reads $HOME/.proofmeter/plugin-sessions/claude.json instead.",
+      "required": false
+    },
+    "mcp_db": {
+      "type": "string",
+      "title": "Claude journal path (MCP_DB)",
+      "description": "Absolute path to this session's SQLite journal. Leave empty to use ~/.proofmeter/mcp-claude.sqlite after the launcher chdirs to $HOME. Must match the existing session binding. Uninstall does not delete this file."
+    },
+    "ops_db": {
+      "type": "string",
+      "title": "Shared telemetry path (OPS_DB)",
+      "description": "Absolute path to the shared ops SQLite file. Leave empty for ~/.proofmeter/ops.sqlite."
+    },
+    "provider_url": {
+      "type": "string",
+      "title": "Provider URL",
+      "description": "Local Provider API base URL.",
+      "default": "http://127.0.0.1:8402"
+    },
+    "network_json": {
+      "type": "string",
+      "title": "NetworkConfig JSON path",
+      "description": "Optional absolute path to NetworkConfig JSON. Empty uses the server default (Aevum Testnet read-only)."
+    }
+  }
+}

@@ -12,11 +12,14 @@
     "typecheck": "pnpm -r typecheck",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
-    "test": "pnpm -r --workspace-concurrency=1 test"
+    "test": "pnpm -r --workspace-concurrency=1 test",
+    "pack:plugins": "node plugins/pack.mjs",
+    "test:plugins": "vitest run --config plugins/vitest.config.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.6",
     "@types/node": "22.20.5",
+    "esbuild": "0.28.2",
     "typescript": "7.0.2",
     "vitest": "5.1.0"
   }

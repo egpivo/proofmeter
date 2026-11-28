@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -16,7 +16,7 @@ import { ProofMeterAgent } from "./agent.js";
 import { AuditStore } from "./audit-store.js";
 import { keystoreSessionSigner } from "./keystore-signer.js";
 import { bindSessionDatabase } from "./session-binding.js";
-import { anvilUnlockedSigner, type SessionSigner } from "./signer.js";
+import { anvilUnlockedSigner, readOnlyPluginSigner, type SessionSigner } from "./signer.js";
 import { AEVUM_POLICY_VAULT_EXPECTATION, createLiveSigningBoundary } from "./signing-boundary.js";
 
 /** Never usable as a session signer: the Aevum Owner and the mainnet-linked funding faucet. */
@@ -38,6 +38,7 @@ const FORBIDDEN_SIGNERS: Address[] = [
  *                               (default: disagreements-<runtime>.sqlite next to MCP_DB).
  * Signing (PROOFMETER_SIGNER):
  *   anvil-unlocked (default)    anvil dev accounts via eth_sendTransaction, chain 31337 only
+ *   readonly                    plugin ordinary mode: no sign or broadcast on any chain
  *   keystore                    one Agent Session Key from an encrypted V3 keystore:
  *     PROOFMETER_KEYSTORE_PATH          absolute path, outside the repository, mode 600
  *     PROOFMETER_KEYSTORE_PASSWORD_FILE absolute path, outside the repository, mode 600
@@ -65,12 +66,24 @@ async function main() {
   const opsDb = process.env.OPS_DB ?? ".proofmeter/ops.sqlite";
   const ledgerDb =
     process.env.PROOFMETER_DISAGREEMENT_DB ?? join(dirname(mcpDb), `disagreements-${runtime}.sqlite`);
-  for (const p of [mcpDb, opsDb, ledgerDb]) mkdirSync(dirname(p), { recursive: true });
+  const pluginReadonly = process.env.PROOFMETER_SIGNER === "readonly";
+  for (const p of [mcpDb, opsDb, ledgerDb]) {
+    const d = dirname(p);
+    if (!existsSync(d)) {
+      if (pluginReadonly) {
+        throw new Error(
+          `proofmeter plugin: directory ${d} must already exist (plugin will not create ~/.proofmeter paths)`,
+        );
+      }
+      mkdirSync(d, { recursive: true });
+    }
+  }
   // fail closed: a second journal for the same session would bypass the session payment lease
   bindSessionDatabase(
     process.env.PROOFMETER_SESSION_REGISTRY_DIR ?? join(homedir(), ".proofmeter", "sessions"),
     addr,
     mcpDb,
+    { createIfMissing: !pluginReadonly },
   );
   const publicClient = createPublicClient({
     chain: chainFor(cfg),
@@ -104,6 +117,7 @@ async function main() {
 
 async function buildSigner(cfg: NetworkConfig, client: PublicClient, addr: Address): Promise<SessionSigner> {
   const mode = process.env.PROOFMETER_SIGNER ?? "anvil-unlocked";
+  if (mode === "readonly") return readOnlyPluginSigner(addr);
   if (mode === "anvil-unlocked") return anvilUnlockedSigner(addr);
   if (mode !== "keystore") throw new Error(`unknown PROOFMETER_SIGNER ${mode}`);
   const keystorePath = process.env.PROOFMETER_KEYSTORE_PATH;

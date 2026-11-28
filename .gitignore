@@ -13,6 +13,13 @@ dist/
 .DS_Store
 .idea/
 .vscode/
+# Packed plugin stdio server (pnpm pack:plugins); keep installable after checkout.
+!plugins/claude-code/server/
+!plugins/claude-code/server/**
+!plugins/codex/server/
+!plugins/codex/server/**
+!plugins/shared/dist/
+!plugins/shared/dist/**
 # Workspace
 *.tsbuildinfo
 coverage/

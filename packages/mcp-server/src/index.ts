@@ -22,6 +22,7 @@ export {
   anvilUnlockedSigner,
   injectedAccountSigner,
   LiveSigningDisabledError,
+  readOnlyPluginSigner,
   type SessionSigner,
 } from "./signer.js";
 export {

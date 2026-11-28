@@ -1,0 +1,318 @@
+/**
+ * Plugin-only environment isolation. Not used by Owner per-run MCP (`--mcp-config`).
+ * Ordinary plugin launches are read-only: PROOFMETER_SIGNER=readonly (no sign on any chain).
+ * Does not mkdir ~/.proofmeter and does not create session bindings.
+ * SQLite files default under Owner-precreated ~/.proofmeter/plugin-data/<runtime>/ (mode 0700).
+ * The canonical session registry is ~/.proofmeter/sessions (read-only for the plugin).
+ */
+import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
+import { homedir as osHomedir } from "node:os";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+
+export const MIN_NODE = { major: 22, minor: 13, patch: 0 };
+
+const SIGNING_KEYS = [
+  "PROOFMETER_ENABLE_LIVE_SIGNING",
+  "PROOFMETER_SIGNER",
+  "PROOFMETER_KEYSTORE_PATH",
+  "PROOFMETER_KEYSTORE_PASSWORD_FILE",
+  "PROOFMETER_MAX_PAYMENT_RAW",
+  "PROOFMETER_MAX_FEE_WEI",
+];
+
+const PLACEHOLDER = /\$\{/;
+const ADDR = /^0x[a-fA-F0-9]{40}$/;
+const SIDECARS = ["-wal", "-shm", "-journal"];
+
+export function nodeMeetsMinimum(version = process.versions.node) {
+  const [a, b, c] = version.split(".").map((n) => Number.parseInt(n, 10));
+  if (a > MIN_NODE.major) return true;
+  if (a < MIN_NODE.major) return false;
+  if (b > MIN_NODE.minor) return true;
+  if (b < MIN_NODE.minor) return false;
+  return (c || 0) >= MIN_NODE.patch;
+}
+
+function stripPlaceholders(env, keys) {
+  for (const key of keys) {
+    const v = env[key];
+    if (v === undefined || v === "" || PLACEHOLDER.test(v)) delete env[key];
+  }
+}
+
+function pluginRoots(env) {
+  const roots = [];
+  for (const k of ["CLAUDE_PLUGIN_ROOT", "PLUGIN_ROOT"]) {
+    if (env[k] && isAbsolute(env[k]) && !PLACEHOLDER.test(env[k])) roots.push(env[k]);
+  }
+  return roots;
+}
+
+export function pluginDataDir(home, runtime) {
+  return join(home, ".proofmeter", "plugin-data", runtime);
+}
+
+export function canonicalSessionRegistry(home) {
+  return join(home, ".proofmeter", "sessions");
+}
+
+function insideReal(rootReal, candidate) {
+  const rel = relative(rootReal, candidate);
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
+function ownerUid() {
+  return typeof process.getuid === "function" ? process.getuid() : undefined;
+}
+
+function assertOwnerUid(st, path) {
+  const uid = ownerUid();
+  if (uid !== undefined && st.uid !== uid) {
+    throw new Error(`proofmeter plugin: ${path} must be owned by the plugin process uid ${uid}`);
+  }
+}
+
+/** Fail closed if any path component under `stopAt` (typically $HOME) is a symlink. */
+export function assertNoSymlinkAncestors(path, stopAt) {
+  const stop = resolve(stopAt);
+  let cur = resolve(path);
+  for (;;) {
+    let st;
+    try {
+      st = lstatSync(cur);
+    } catch {
+      const parent = dirname(cur);
+      if (parent === cur || cur === stop) break;
+      cur = parent;
+      continue;
+    }
+    if (st.isSymbolicLink()) {
+      throw new Error(`proofmeter plugin: path must not include a symlink (${cur})`);
+    }
+    if (cur === stop) break;
+    const parent = dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+}
+
+function requireExistingDir(dir, label, { mode700 = false, home } = {}) {
+  assertNoSymlinkAncestors(dir, home ?? dirname(dir));
+  let st;
+  try {
+    st = lstatSync(dir);
+  } catch {
+    throw new Error(
+      `proofmeter plugin: ${label} ${dir} does not exist. Owner must mkdir -m 700 ${dir} before starting the plugin.`,
+    );
+  }
+  if (st.isSymbolicLink()) {
+    throw new Error(`proofmeter plugin: ${label} must not be a symlink (${dir})`);
+  }
+  if (!st.isDirectory()) {
+    throw new Error(`proofmeter plugin: ${label} must be a directory (${dir})`);
+  }
+  if (mode700 && (st.mode & 0o777) !== 0o700) {
+    throw new Error(`proofmeter plugin: ${label} must be mode 0700 (${dir})`);
+  }
+  assertOwnerUid(st, dir);
+  return realpathSync(dir);
+}
+
+function assertSqliteLeaf(label, path) {
+  if (!existsSync(path)) return;
+  const st = lstatSync(path);
+  if (st.isSymbolicLink()) {
+    throw new Error(`proofmeter plugin: ${label} must not be a symlink (${path})`);
+  }
+  if (st.isFile() && st.nlink > 1) {
+    throw new Error(`proofmeter plugin: ${label} must not be a hardlink (${path})`);
+  }
+  assertOwnerUid(st, path);
+}
+
+function assertSqliteSidecars(label, path) {
+  assertSqliteLeaf(label, path);
+  for (const suffix of SIDECARS) {
+    assertSqliteLeaf(`${label}${suffix}`, `${path}${suffix}`);
+  }
+}
+
+/**
+ * Journals and ledger must be absolute, inside the Owner-precreated plugin-data directory,
+ * not under PLUGIN_ROOT, and must not be symlinks or hardlink escapes (including WAL/SHM).
+ */
+export function assertPluginStorePath(label, path, dataRootReal, env, home) {
+  if (!path) throw new Error(`proofmeter plugin: ${label} is missing`);
+  if (!isAbsolute(path) || PLACEHOLDER.test(path)) {
+    throw new Error(
+      `proofmeter plugin: ${label} must be an absolute path inside ${dataRootReal} (Owner-precreated plugin-data)`,
+    );
+  }
+  const resolved = resolve(path);
+  assertNoSymlinkAncestors(dirname(resolved), home ?? dirname(resolved));
+  for (const root of pluginRoots(env)) {
+    const rel = relative(resolve(root), resolved);
+    if (rel === "" || (!rel.startsWith("..") && !isAbsolute(rel))) {
+      throw new Error(`proofmeter plugin: ${label} must not be inside the plugin directory ${root}`);
+    }
+  }
+  const parent = dirname(resolved);
+  let parentSt;
+  try {
+    parentSt = lstatSync(parent);
+  } catch {
+    throw new Error(
+      `proofmeter plugin: ${label} parent directory ${parent} does not exist (plugin will not create it)`,
+    );
+  }
+  if (parentSt.isSymbolicLink()) {
+    throw new Error(`proofmeter plugin: ${label} parent must not be a symlink (${parent})`);
+  }
+  if (!parentSt.isDirectory()) {
+    throw new Error(`proofmeter plugin: ${label} parent must be a directory (${parent})`);
+  }
+  const parentReal = realpathSync(parent);
+  if (!insideReal(dataRootReal, parentReal)) {
+    throw new Error(`proofmeter plugin: ${label} must stay inside ${dataRootReal}`);
+  }
+  const candidate = join(parentReal, basename(resolved));
+  if (!insideReal(dataRootReal, candidate)) {
+    throw new Error(`proofmeter plugin: ${label} must stay inside ${dataRootReal}`);
+  }
+  assertSqliteSidecars(label, candidate);
+  assertSqliteSidecars(label, resolved);
+  return candidate;
+}
+
+export function readSessionFile(file, expectedRuntime) {
+  let raw;
+  try {
+    raw = readFileSync(file, "utf8");
+  } catch {
+    throw new Error(
+      `proofmeter plugin: session file not readable at ${file}. Write {"runtime":"${expectedRuntime}","sessionAddress":"0x…"} with the Owner-created public address only.`,
+    );
+  }
+  let j;
+  try {
+    j = JSON.parse(raw);
+  } catch {
+    throw new Error("proofmeter plugin: session file is not JSON");
+  }
+  if (j.runtime !== undefined && j.runtime !== expectedRuntime) {
+    throw new Error(`proofmeter plugin: session file runtime ${j.runtime} does not match ${expectedRuntime}`);
+  }
+  const addr = j.sessionAddress ?? j.session_address;
+  if (typeof addr !== "string" || !ADDR.test(addr)) {
+    throw new Error(
+      "proofmeter plugin: session file must contain public sessionAddress (0x + 40 hex), no secrets",
+    );
+  }
+  for (const k of Object.keys(j)) {
+    if (/key|password|secret|private/i.test(k)) {
+      throw new Error("proofmeter plugin: session file must not contain secret fields");
+    }
+  }
+  const mcpDb = typeof (j.mcpDb ?? j.mcp_db) === "string" ? (j.mcpDb ?? j.mcp_db) : undefined;
+  const opsDb = typeof (j.opsDb ?? j.ops_db) === "string" ? (j.opsDb ?? j.ops_db) : undefined;
+  return { addr, mcpDb, opsDb };
+}
+
+/**
+ * Mutates `env` in place. Returns the public session address.
+ * Does not read keystore or password files. Does not create ~/.proofmeter or session bindings.
+ */
+export function isolatePluginEnv(env, { runtime, home = osHomedir() }) {
+  if (runtime !== "claude" && runtime !== "codex") {
+    throw new Error("proofmeter plugin: runtime must be claude or codex");
+  }
+  env.PROOFMETER_RUNTIME = runtime;
+
+  for (const key of SIGNING_KEYS) delete env[key];
+
+  const keep = [
+    "PROOFMETER_SESSION_ADDRESS",
+    "PROOFMETER_PLUGIN_SESSION_FILE",
+    "PROOFMETER_PROVIDER_URL",
+    "PROOFMETER_NETWORK_JSON",
+    "MCP_DB",
+    "OPS_DB",
+    "PROOFMETER_DISAGREEMENT_DB",
+    "PROOFMETER_SESSION_REGISTRY_DIR",
+  ];
+  stripPlaceholders(env, keep);
+
+  const dataDir = pluginDataDir(home, runtime);
+  const dataRootReal = requireExistingDir(dataDir, "plugin-data directory", { mode700: true, home });
+
+  const registryLogical = canonicalSessionRegistry(home);
+  if (env.PROOFMETER_SESSION_REGISTRY_DIR) {
+    const given = env.PROOFMETER_SESSION_REGISTRY_DIR;
+    const same = (() => {
+      try {
+        if (existsSync(given) && existsSync(registryLogical)) {
+          return realpathSync(given) === realpathSync(registryLogical);
+        }
+      } catch {
+        /* compare resolved paths */
+      }
+      return resolve(given) === resolve(registryLogical);
+    })();
+    if (!same) {
+      throw new Error(
+        `proofmeter plugin: PROOFMETER_SESSION_REGISTRY_DIR must be the canonical registry ${registryLogical} (one session → one binding). The plugin will not use a second registry.`,
+      );
+    }
+  }
+  env.PROOFMETER_SESSION_REGISTRY_DIR = requireExistingDir(registryLogical, "canonical session registry", {
+    mode700: false,
+    home,
+  });
+
+  let addr = env.PROOFMETER_SESSION_ADDRESS;
+  if (addr && !ADDR.test(addr)) {
+    throw new Error("proofmeter plugin: PROOFMETER_SESSION_ADDRESS must be a public 0x address");
+  }
+  let fromFile;
+  if (!addr) {
+    const fromPluginData = env.PROOFMETER_PLUGIN_SESSION_FILE;
+    const fallback = join(home, ".proofmeter", "plugin-sessions", `${runtime}.json`);
+    const file = fromPluginData && isAbsolute(fromPluginData) ? fromPluginData : fallback;
+    fromFile = readSessionFile(file, runtime);
+    addr = fromFile.addr;
+  }
+  env.PROOFMETER_SESSION_ADDRESS = addr;
+  if (!env.MCP_DB && fromFile?.mcpDb) env.MCP_DB = fromFile.mcpDb;
+  if (!env.OPS_DB && fromFile?.opsDb) env.OPS_DB = fromFile.opsDb;
+
+  env.MCP_DB = assertPluginStorePath(
+    "MCP_DB",
+    env.MCP_DB ?? join(dataDir, `mcp-${runtime}.sqlite`),
+    dataRootReal,
+    env,
+    home,
+  );
+  env.OPS_DB = assertPluginStorePath(
+    "OPS_DB",
+    env.OPS_DB ?? join(dataDir, `ops-${runtime}.sqlite`),
+    dataRootReal,
+    env,
+    home,
+  );
+  env.PROOFMETER_DISAGREEMENT_DB = assertPluginStorePath(
+    "PROOFMETER_DISAGREEMENT_DB",
+    env.PROOFMETER_DISAGREEMENT_DB ?? join(dataDir, `disagreements-${runtime}.sqlite`),
+    dataRootReal,
+    env,
+    home,
+  );
+
+  if (env.PROOFMETER_NETWORK_JSON && !isAbsolute(env.PROOFMETER_NETWORK_JSON)) {
+    throw new Error("proofmeter plugin: PROOFMETER_NETWORK_JSON must be an absolute path");
+  }
+
+  for (const key of SIGNING_KEYS) delete env[key];
+  env.PROOFMETER_SIGNER = "readonly";
+  return addr;
+}

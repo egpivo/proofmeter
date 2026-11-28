@@ -40,6 +40,8 @@ Any failure refuses with a machine-readable `reason` (for example `SessionRevoke
 - **Live signing is off by default.** On chain 44005 only the keystore signer can sign, and only with `PROOFMETER_ENABLE_LIVE_SIGNING=44005`. There is no private-key or password environment variable, CLI flag or tool input. See [docs/AEVUM_LIVE_MILESTONE1.md](../../docs/AEVUM_LIVE_MILESTONE1.md).
 - Tool outputs and errors are single-line, structured and key-free; a test asserts that the key never appears in tool output.
 
+Local Claude Code / Codex Desktop **plugins** that launch this same stdio server (no remote MCP) are documented in [plugins/README.md](../../plugins/README.md).
+
 ## Use with Claude Code / Codex (local anvil)
 ```bash
 pnpm build && pnpm --filter @proofmeter/integration-tests demo:local   # in another terminal

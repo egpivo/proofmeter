@@ -397,6 +397,7 @@ describe("keystore signer end to end on anvil", () => {
             cwd: resolve(HERE, ".."),
             env: {
               PATH: process.env.PATH ?? "",
+              HOME: d,
               PROOFMETER_NETWORK_JSON: net,
               PROOFMETER_PROVIDER_URL: providerUrl,
               PROOFMETER_SESSION_ADDRESS: ks.address,
@@ -404,6 +405,7 @@ describe("keystore signer end to end on anvil", () => {
               PROOFMETER_KEYSTORE_PATH: ks.keystorePath,
               PROOFMETER_KEYSTORE_PASSWORD_FILE: ks.passwordFile,
               PROOFMETER_EVIDENCE_DIR: evidenceDir,
+              PROOFMETER_SESSION_REGISTRY_DIR: join(d, "sessions"),
               MCP_DB: join(d, "mcp-stdio.sqlite"),
               OPS_DB: join(d, "ops-stdio.sqlite"),
             },

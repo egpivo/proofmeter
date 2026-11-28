@@ -1,12 +1,13 @@
 import { AEVUM_CHAIN_ID } from "@proofmeter/shared";
 import type { Account, Address, JsonRpcAccount } from "viem";
+import { toAccount } from "viem/accounts";
 
 /**
  * A session signer can sign PolicyVault.pay for exactly one session key. It never exposes key
  * material: callers only ever see `address`. Each runtime (Claude, Codex) gets its own signer.
  */
 export interface SessionSigner {
-  readonly kind: "injected-account" | "anvil-unlocked" | "keystore";
+  readonly kind: "injected-account" | "anvil-unlocked" | "keystore" | "readonly";
   readonly address: Address;
   /** viem account used for signing; may be a JSON-RPC account (no local key). */
   readonly account: Account | JsonRpcAccount;
@@ -51,6 +52,29 @@ export function anvilUnlockedSigner(address: Address): SessionSigner {
     assertChainAllowed(chainId: number) {
       if (chainId !== 31337)
         throw new Error(`anvil-unlocked signer only works on chain 31337, not ${chainId}`);
+    },
+  };
+}
+
+/**
+ * Plugin ordinary mode: identify a session for reads (`get_budget`) but never sign or broadcast
+ * on any chain. Used only when PROOFMETER_SIGNER=readonly (set by the plugin launcher).
+ */
+export function readOnlyPluginSigner(address: Address): SessionSigner {
+  const deny = async (): Promise<never> => {
+    throw new Error("plugin read-only signer cannot sign or broadcast");
+  };
+  return {
+    kind: "readonly",
+    address,
+    account: toAccount({
+      address,
+      signMessage: deny,
+      signTypedData: deny,
+      signTransaction: deny,
+    }),
+    assertChainAllowed() {
+      throw new Error("plugin read-only mode cannot sign on any chain");
     },
   };
 }

@@ -28,6 +28,7 @@ packages/testkit        anvil + fresh local deployment for tests
 packages/evidence-cli   future work (placeholder)
 apps/dashboard          React + Vite Owner Dashboard
 tests/integration       end-to-end tests on local anvil
+plugins/                local Claude Code + Codex Desktop plugins (existing stdio MCP; not a public marketplace)
 deployments/            verified deployment records
 ```
 
@@ -46,7 +47,7 @@ PROOFMETER_NETWORK_JSON=$PWD/.proofmeter/local-network.json \
   PROOFMETER_SESSION_LABELS="$(cat .proofmeter/local-labels.json)" node packages/ops-indexer/dist/main.js
 OPS_API_URL=http://127.0.0.1:8403 pnpm --filter @proofmeter/dashboard dev
 ```
-See [packages/mcp-server/README.md](packages/mcp-server/README.md) to register the Claude and Codex MCP servers.
+See [packages/mcp-server/README.md](packages/mcp-server/README.md) for the MCP tools, and [plugins/README.md](plugins/README.md) to load them as local Claude Code / Codex Desktop plugins without writing user-level MCP config.
 
 ## Build & test
 Requires Foundry ≥ 1.5.0.

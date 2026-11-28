@@ -1,0 +1,19 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "proofmeter-codex",
+  "version": "0.3.0",
+  "description": "Desktop-only local stdio ProofMeter MCP for Codex. Session keys and journals stay on this Mac. Installation does not enable live signing.",
+  "author": {
+    "name": "egpivo",
+    "url": "https://github.com/egpivo/proofmeter"
+  },
+  "homepage": "https://github.com/egpivo/proofmeter",
+  "repository": "https://github.com/egpivo/proofmeter",
+  "license": "MIT",
+  "keywords": ["proofmeter", "mcp", "stdio", "desktop-only"],
+  "extensions": {
+    "com.openai": {
+      "requires_local_executor": true
+    }
+  }
+}

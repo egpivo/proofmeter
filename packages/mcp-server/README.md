@@ -40,7 +40,7 @@ Any failure refuses with a machine-readable `reason` (for example `SessionRevoke
 - **Live signing is off by default.** On chain 44005 only the keystore signer can sign, and only with `PROOFMETER_ENABLE_LIVE_SIGNING=44005`. There is no private-key or password environment variable, CLI flag or tool input. See [docs/AEVUM_LIVE_MILESTONE1.md](../../docs/AEVUM_LIVE_MILESTONE1.md).
 - Tool outputs and errors are single-line, structured and key-free; a test asserts that the key never appears in tool output.
 
-Local Claude Code / Codex Desktop **plugins** that launch this same stdio server (no remote MCP) are documented in [plugins/README.md](../../plugins/README.md).
+Local Claude Code / Codex Desktop **plugins** that launch this same stdio server (no remote MCP) are documented in [plugins/README.md](../../plugins/README.md). Ordinary plugins set `PROOFMETER_CAPABILITY=plugin_readonly` and `PROOFMETER_SIGNER=readonly`; they register only `list_services`, `get_budget`, and `get_receipts`. `get_receipts` opens an existing `MCP_DB` with `DatabaseSync(path, { readOnly: true })` so committed WAL frames remain visible (`immutable=1` is not used; WAL state is observed with `PRAGMA wal_checkpoint(NOOP)`). `PROOFMETER_SIGNER=readonly` without `plugin_readonly` fails closed before mkdir, bind, WAL, or lease.
 
 ## Use with Claude Code / Codex (local anvil)
 ```bash

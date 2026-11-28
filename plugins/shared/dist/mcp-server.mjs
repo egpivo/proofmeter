@@ -64815,6 +64815,22 @@ function parseProofmeterCapability(raw) {
   if (raw === "plugin_readonly" || raw === "owner_live") return raw;
   throw new Error(`unknown PROOFMETER_CAPABILITY ${raw} (expected plugin_readonly or owner_live)`);
 }
+function assertSignerCapabilityConsistency(signer, capabilityRaw) {
+  const capability = parseProofmeterCapability(capabilityRaw);
+  const mode = signer ?? "anvil-unlocked";
+  if (mode === "readonly" && capability !== "plugin_readonly") {
+    const got = capabilityRaw === void 0 || capabilityRaw === "" ? "unset" : capabilityRaw;
+    throw new Error(
+      `PROOFMETER_SIGNER=readonly requires PROOFMETER_CAPABILITY=plugin_readonly (got ${got}). Refusing to start before any journal, WAL or lease access. Owner Live MCP uses PROOFMETER_SIGNER=keystore or anvil-unlocked with owner_live.`
+    );
+  }
+  if (capability === "plugin_readonly" && mode !== "readonly") {
+    throw new Error(
+      `PROOFMETER_CAPABILITY=plugin_readonly requires PROOFMETER_SIGNER=readonly (got ${mode})`
+    );
+  }
+  return capability;
+}
 
 // packages/mcp-server/src/keystore-signer.ts
 init_dist();
@@ -65253,6 +65269,11 @@ async function main() {
   const runtime = process.env.PROOFMETER_RUNTIME ?? "unknown";
   const addr2 = process.env.PROOFMETER_SESSION_ADDRESS;
   if (!addr2 || !isAddress(addr2)) throw new Error("PROOFMETER_SESSION_ADDRESS must be a public address");
+  const capability = assertSignerCapabilityConsistency(
+    process.env.PROOFMETER_SIGNER,
+    process.env.PROOFMETER_CAPABILITY
+  );
+  const pluginReadonly = capability === "plugin_readonly";
   const cfgPath = process.env.PROOFMETER_NETWORK_JSON;
   const cfg = cfgPath ? (() => {
     const j = JSON.parse(readFileSync3(cfgPath, "utf8"));
@@ -65261,11 +65282,6 @@ async function main() {
   const mcpDb = process.env.MCP_DB ?? `.proofmeter/mcp-${runtime}.sqlite`;
   const opsDb = process.env.OPS_DB ?? ".proofmeter/ops.sqlite";
   const ledgerDb = process.env.PROOFMETER_DISAGREEMENT_DB ?? join2(dirname3(mcpDb), `disagreements-${runtime}.sqlite`);
-  const capability = parseProofmeterCapability(process.env.PROOFMETER_CAPABILITY);
-  const pluginReadonly = capability === "plugin_readonly";
-  if (pluginReadonly && process.env.PROOFMETER_SIGNER !== "readonly") {
-    throw new Error("plugin_readonly requires PROOFMETER_SIGNER=readonly");
-  }
   if (!pluginReadonly) {
     for (const p of [mcpDb, opsDb, ledgerDb]) {
       const d = dirname3(p);

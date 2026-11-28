@@ -1,5 +1,5 @@
 import { mkdtempSync, rmSync } from "node:fs";
-import type { AddressInfo } from "node:net";
+import { type AddressInfo, createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -65,6 +65,7 @@ async function startProvider() {
   await provider.listen({ port: providerPort, host: "127.0.0.1" });
   providerPort = (provider.server.address() as AddressInfo).port;
   providerUrl = `http://127.0.0.1:${providerPort}`;
+  await waitForPort(providerPort, "open");
 }
 
 beforeAll(async () => {
@@ -107,6 +108,21 @@ async function chain(session: Address) {
   ]);
   return { receipts: receipts.length, ownerSpent, nonce };
 }
+async function waitForPort(port: number, want: "open" | "closed"): Promise<void> {
+  for (let i = 0; i < 100; i++) {
+    const open = await new Promise<boolean>((res) => {
+      const s = createConnection({ host: "127.0.0.1", port }, () => {
+        s.end();
+        res(true);
+      });
+      s.once("error", () => res(false));
+    });
+    if (want === "open" ? open : !open) return;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  throw new Error(`provider port ${port} did not become ${want}`);
+}
+
 function quote(requestId: string) {
   const db = new DatabaseSync(providerDb(), { readOnly: true });
   try {
@@ -233,6 +249,7 @@ describe("H5: disagreement and block identity changes fail closed", () => {
       explorer,
     });
     await provider.listen({ port: providerPort, host: "127.0.0.1" });
+    await waitForPort(providerPort, "open");
     const a = agentFor(fx.accounts.claude, "mcp-claude-2.sqlite");
     const err = (await a.payAndCall("/v1/market-data/SOL").catch((e) => e)) as PaymentRefused;
     expect(PaymentOutcomeSchema.parse(err.outcome).status).toBe("pending");
@@ -249,6 +266,7 @@ describe("H5: pre-delivery canonical block recheck", () => {
     getBlock: (t: PublicClient, a: { blockNumber: bigint }) => Promise<unknown>,
   ) {
     await provider.close();
+    await waitForPort(providerPort, "closed");
     const c = new Proxy(fx.publicClient, {
       get(t, k, r) {
         if (k === "getBlock") return (a: { blockNumber: bigint }) => getBlock(t, a);
@@ -263,6 +281,7 @@ describe("H5: pre-delivery canonical block recheck", () => {
       explorer,
     });
     await provider.listen({ port: providerPort, host: "127.0.0.1" });
+    await waitForPort(providerPort, "open");
   }
 
   for (const [name, getBlock, reason, resource] of [

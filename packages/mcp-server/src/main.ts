@@ -14,6 +14,7 @@ import { DisagreementLedger, TelemetryStore } from "@proofmeter/shared/node";
 import { type Address, createPublicClient, http, isAddress, isAddressEqual, type PublicClient } from "viem";
 import { ProofMeterAgent } from "./agent.js";
 import { AuditStore } from "./audit-store.js";
+import { parseProofmeterCapability } from "./capability.js";
 import { keystoreSessionSigner } from "./keystore-signer.js";
 import { bindSessionDatabase } from "./session-binding.js";
 import { anvilUnlockedSigner, readOnlyPluginSigner, type SessionSigner } from "./signer.js";
@@ -31,6 +32,8 @@ const FORBIDDEN_SIGNERS: Address[] = [
  *   PROOFMETER_SESSION_ADDRESS  public address of this runtime's session key
  *   PROOFMETER_NETWORK_JSON     NetworkConfig JSON path (defaults to Aevum Testnet, read-only)
  *   PROOFMETER_PROVIDER_URL     Provider API base URL (default http://127.0.0.1:8402)
+ *   PROOFMETER_CAPABILITY       plugin_readonly | owner_live (execution policy; not inferred from
+ *                               RUNTIME or SIGNER). Unset = owner_live. Unknown values fail closed.
  *   MCP_DB / OPS_DB             SQLite paths. Every process of one session key MUST use the same MCP_DB:
  *                               the payment journal and session lease live there. Enforced at startup via
  *                               PROOFMETER_SESSION_REGISTRY_DIR (default ~/.proofmeter/sessions).
@@ -66,16 +69,24 @@ async function main() {
   const opsDb = process.env.OPS_DB ?? ".proofmeter/ops.sqlite";
   const ledgerDb =
     process.env.PROOFMETER_DISAGREEMENT_DB ?? join(dirname(mcpDb), `disagreements-${runtime}.sqlite`);
-  const pluginReadonly = process.env.PROOFMETER_SIGNER === "readonly";
-  for (const p of [mcpDb, opsDb, ledgerDb]) {
-    const d = dirname(p);
-    if (!existsSync(d)) {
-      if (pluginReadonly) {
+  const capability = parseProofmeterCapability(process.env.PROOFMETER_CAPABILITY);
+  const pluginReadonly = capability === "plugin_readonly";
+  if (pluginReadonly && process.env.PROOFMETER_SIGNER !== "readonly") {
+    throw new Error("plugin_readonly requires PROOFMETER_SIGNER=readonly");
+  }
+  if (!pluginReadonly) {
+    for (const p of [mcpDb, opsDb, ledgerDb]) {
+      const d = dirname(p);
+      if (!existsSync(d)) mkdirSync(d, { recursive: true });
+    }
+  } else {
+    for (const p of [mcpDb]) {
+      const d = dirname(p);
+      if (!existsSync(d)) {
         throw new Error(
           `proofmeter plugin: directory ${d} must already exist (plugin will not create ~/.proofmeter paths)`,
         );
       }
-      mkdirSync(d, { recursive: true });
     }
   }
   // fail closed: a second journal for the same session would bypass the session payment lease
@@ -90,26 +101,38 @@ async function main() {
     transport: http(cfg.rpcUrl),
   }) as PublicClient;
   const signer = await buildSigner(cfg, publicClient, addr as Address);
-  const agent = new ProofMeterAgent({
-    cfg,
-    publicClient,
-    signer,
-    runtime,
-    providerUrl: process.env.PROOFMETER_PROVIDER_URL ?? "http://127.0.0.1:8402",
-    audits: new AuditStore(mcpDb),
-    telemetry: new TelemetryStore(opsDb),
-    // a separate file: refused if it aliases the payment journal or the telemetry database
-    disagreements: new DisagreementLedger(ledgerDb, { mustNotAlias: [mcpDb, opsDb] }),
-  });
-  // Reconcile any payment left unresolved by a previous process (never signs or broadcasts).
-  try {
-    const open = await agent.reconcilePending();
-    if (open.length > 0)
-      console.error(`${open.length} payment(s) still unresolved; new payments are held until reconciled`);
-  } catch (e) {
-    console.error(
-      `startup reconciliation unavailable: ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`,
-    );
+  const agent = pluginReadonly
+    ? new ProofMeterAgent({
+        cfg,
+        publicClient,
+        signer,
+        runtime,
+        providerUrl: process.env.PROOFMETER_PROVIDER_URL ?? "http://127.0.0.1:8402",
+        capability: "plugin_readonly",
+        mcpDbPath: mcpDb,
+      })
+    : new ProofMeterAgent({
+        cfg,
+        publicClient,
+        signer,
+        runtime,
+        providerUrl: process.env.PROOFMETER_PROVIDER_URL ?? "http://127.0.0.1:8402",
+        capability: "owner_live",
+        audits: new AuditStore(mcpDb),
+        telemetry: new TelemetryStore(opsDb),
+        disagreements: new DisagreementLedger(ledgerDb, { mustNotAlias: [mcpDb, opsDb] }),
+      });
+  if (!pluginReadonly) {
+    // Reconcile any payment left unresolved by a previous process (never signs or broadcasts).
+    try {
+      const open = await agent.reconcilePending();
+      if (open.length > 0)
+        console.error(`${open.length} payment(s) still unresolved; new payments are held until reconciled`);
+    } catch (e) {
+      console.error(
+        `startup reconciliation unavailable: ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`,
+      );
+    }
   }
   const { createMcpServer } = await import("./tools.js");
   await createMcpServer(agent).connect(new StdioServerTransport());

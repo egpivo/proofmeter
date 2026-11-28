@@ -1,5 +1,6 @@
 export { type AgentOptions, PaymentRefused, type PayResult, ProofMeterAgent } from "./agent.js";
 export { AuditStore } from "./audit-store.js";
+export { type ProofmeterCapability, parseProofmeterCapability } from "./capability.js";
 export { DEFAULT_FINALITY, type FinalityPolicy, finalHead, isFinalCanonical } from "./finality.js";
 export {
   type AttemptRow,

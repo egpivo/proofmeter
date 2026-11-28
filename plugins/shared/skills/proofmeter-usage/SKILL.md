@@ -11,8 +11,8 @@ You are using the **existing local stdio MCP server** packaged with this plugin.
 
 - Claude Code loads `proofmeter-claude`. Codex Desktop loads `proofmeter-codex`.
 - Each runtime uses its Owner-created session address and the **single** journal bound in `$HOME/.proofmeter/sessions`. Do not create a second binding.
-- The Owner creates sessions **outside** this plugin (`createSession` on PolicyVault). Installation does not create keys or enable live signing. The plugin launcher **removes** inherited live-signing and keystore environment variables and **forces** `PROOFMETER_SIGNER=readonly`.
-- **Ordinary plugin (this process):** `get_budget` is supported. Payment **signing and broadcasting are disabled** on every chain (including Anvil 31337 and Aevum 44005). Do not call `pay_and_call` expecting a payment.
+- The Owner creates sessions **outside** this plugin (`createSession` on PolicyVault). Installation does not create keys or enable live signing. The plugin launcher **removes** inherited live-signing and keystore environment variables and **forces** `PROOFMETER_CAPABILITY=plugin_readonly` and `PROOFMETER_SIGNER=readonly`.
+- **Ordinary plugin (this process):** `list_services`, `get_budget`, and `get_receipts` are supported. Payment **signing, leasing, reconciliation, and broadcasting are disabled**. Do not call `pay_and_call` (it is not registered).
 - **Live payments** stay on the separate Owner-approved per-run MCP configuration (`--mcp-config`), not this plugin launcher.
 
 ## Before any purchase
@@ -24,7 +24,7 @@ You are using the **existing local stdio MCP server** packaged with this plugin.
 
 ## Purchase (not this plugin)
 
-The ordinary plugin **cannot** complete a purchase. `pay_and_call` remains listed, but it is refused in preflight: no Provider quote and no payment journal row.
+The ordinary plugin **cannot** complete a purchase. `pay_and_call` and `recover_payment` are **not registered** on this plugin server.
 
 If the user asked for a live or local-demo payment, stop and tell them to use the Owner-approved per-run MCP config. Do not try to “enable” signing from this plugin, inherited env, or this skill.
 
@@ -47,9 +47,9 @@ When that **separate** per-run path is in use (not this launcher):
 |---|---|
 | `get_budget` | Shared Owner budget + this runtime's session limits + `meter` |
 | `list_services` | Active registry services |
-| `pay_and_call` | Listed; ordinary plugin refuses in preflight (no quote) |
+| `pay_and_call` | Not registered on the ordinary plugin (Owner Live MCP only) |
 | `get_receipts` | This session's re-verified audits |
-| `recover_payment` | Recovery-only delivery of an earlier payment |
+| `recover_payment` | Not registered on the ordinary plugin (Owner Live MCP only) |
 
 ## Hard rules
 

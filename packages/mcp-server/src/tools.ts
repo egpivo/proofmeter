@@ -42,9 +42,14 @@ const fail = (e: unknown) => {
   return { isError: true, content: [{ type: "text" as const, text: JSON.stringify(body, null, 2) }] };
 };
 
-/** Registers exactly the five ProofMeter tools (recover_payment is recovery-only). Outputs never contain key material. */
+/**
+ * Registers ProofMeter tools. `plugin_readonly` exposes only list_services, get_budget and
+ * get_receipts. Owner Live MCP registers all five, including pay_and_call and recover_payment.
+ * Outputs never contain key material.
+ */
 export function createMcpServer(agent: ProofMeterAgent): McpServer {
   const server = new McpServer({ name: "proofmeter", version: "0.3.0" });
+  const pluginReadonly = agent.capability === "plugin_readonly";
 
   server.registerTool(
     "list_services",
@@ -86,52 +91,54 @@ export function createMcpServer(agent: ProofMeterAgent): McpServer {
     },
   );
 
-  server.registerTool(
-    "pay_and_call",
-    {
-      title: "Pay and call a paid resource",
-      description:
-        "Requests a resource, validates the HTTP 402 payment requirement, checks session/allowlist/budget, simulates and submits PolicyVault.pay with this runtime's session key, then claims the resource and returns it with a verified audit JSON. Fails closed on any mismatch.",
-      inputSchema: {
-        resource: z
-          .string()
-          .regex(/^\/(?!\/)[A-Za-z0-9/_-]{1,200}$/)
-          .describe("Provider path, e.g. /v1/market-data/ETH"),
-        maxAmountRaw: z
-          .string()
-          .regex(/^[0-9]+$/)
-          .optional()
-          .describe("Refuse to pay more than this many raw token units"),
+  if (!pluginReadonly)
+    server.registerTool(
+      "pay_and_call",
+      {
+        title: "Pay and call a paid resource",
+        description:
+          "Requests a resource, validates the HTTP 402 payment requirement, checks session/allowlist/budget, simulates and submits PolicyVault.pay with this runtime's session key, then claims the resource and returns it with a verified audit JSON. Fails closed on any mismatch.",
+        inputSchema: {
+          resource: z
+            .string()
+            .regex(/^\/(?!\/)[A-Za-z0-9/_-]{1,200}$/)
+            .describe("Provider path, e.g. /v1/market-data/ETH"),
+          maxAmountRaw: z
+            .string()
+            .regex(/^[0-9]+$/)
+            .optional()
+            .describe("Refuse to pay more than this many raw token units"),
+        },
       },
-    },
-    async ({ resource, maxAmountRaw }) => {
-      try {
-        return json(await agent.payAndCall(resource, maxAmountRaw ? BigInt(maxAmountRaw) : undefined));
-      } catch (e) {
-        return fail(e);
-      }
-    },
-  );
+      async ({ resource, maxAmountRaw }) => {
+        try {
+          return json(await agent.payAndCall(resource, maxAmountRaw ? BigInt(maxAmountRaw) : undefined));
+        } catch (e) {
+          return fail(e);
+        }
+      },
+    );
 
-  server.registerTool(
-    "recover_payment",
-    {
-      title: "Recover an earlier payment (recovery-only)",
-      description:
-        "Returns the resource and audit of an EARLIER payment identified by its original requestId and txHash (e.g. after a lost broadcast acknowledgement or a restart). Never quotes, signs or broadcasts; an unresolved or held payment is reported, never paid again.",
-      inputSchema: {
-        requestId: z.string().regex(/^0x[0-9a-fA-F]{64}$/),
-        txHash: z.string().regex(/^0x[0-9a-fA-F]{64}$/),
+  if (!pluginReadonly)
+    server.registerTool(
+      "recover_payment",
+      {
+        title: "Recover an earlier payment (recovery-only)",
+        description:
+          "Returns the resource and audit of an EARLIER payment identified by its original requestId and txHash (e.g. after a lost broadcast acknowledgement or a restart). Never quotes, signs or broadcasts; an unresolved or held payment is reported, never paid again.",
+        inputSchema: {
+          requestId: z.string().regex(/^0x[0-9a-fA-F]{64}$/),
+          txHash: z.string().regex(/^0x[0-9a-fA-F]{64}$/),
+        },
       },
-    },
-    async ({ requestId, txHash }) => {
-      try {
-        return json(await agent.recoverPayment(requestId, txHash));
-      } catch (e) {
-        return fail(e);
-      }
-    },
-  );
+      async ({ requestId, txHash }) => {
+        try {
+          return json(await agent.recoverPayment(requestId, txHash));
+        } catch (e) {
+          return fail(e);
+        }
+      },
+    );
 
   server.registerTool(
     "get_receipts",

@@ -1,6 +1,7 @@
 /**
  * Plugin-only environment isolation. Not used by Owner per-run MCP (`--mcp-config`).
- * Ordinary plugin launches are read-only: PROOFMETER_SIGNER=readonly (no sign on any chain).
+ * Ordinary plugin launches are read-only: PROOFMETER_CAPABILITY=plugin_readonly and
+ * PROOFMETER_SIGNER=readonly (no sign, lease, reconcile, or SQLite writes).
  * Does not mkdir ~/.proofmeter and does not create session bindings.
  * SQLite files default under Owner-precreated ~/.proofmeter/plugin-data/<runtime>/ (mode 0700).
  * The canonical session registry is ~/.proofmeter/sessions (read-only for the plugin).
@@ -314,5 +315,6 @@ export function isolatePluginEnv(env, { runtime, home = osHomedir() }) {
 
   for (const key of SIGNING_KEYS) delete env[key];
   env.PROOFMETER_SIGNER = "readonly";
+  env.PROOFMETER_CAPABILITY = "plugin_readonly";
   return addr;
 }

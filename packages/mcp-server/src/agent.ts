@@ -49,7 +49,8 @@ import {
   toBytes,
   WaitForTransactionReceiptTimeoutError,
 } from "viem";
-import type { AuditStore } from "./audit-store.js";
+import { AuditStore } from "./audit-store.js";
+import type { ProofmeterCapability } from "./capability.js";
 import { DEFAULT_FINALITY, type FinalityPolicy, finalHead, isFinalCanonical } from "./finality.js";
 import { type JournalRow, LeaseLostError, PaymentJournal, UnresolvedExistsError } from "./journal.js";
 import type { SessionSigner } from "./signer.js";
@@ -63,7 +64,15 @@ export interface AgentOptions {
   runtime: string;
   /** Base URL of the Provider API, e.g. http://127.0.0.1:8402 */
   providerUrl: string;
-  audits: AuditStore;
+  /**
+   * Execution policy. `plugin_readonly` never opens a writable journal, never takes the session
+   * lease, and never reconciles. Defaults to `owner_live`.
+   */
+  capability?: ProofmeterCapability;
+  /** Canonical MCP_DB path; opened read-only on demand for get_receipts in plugin_readonly. */
+  mcpDbPath?: string;
+  /** Required for owner_live. Omitted in plugin_readonly (lazy read-only open for receipts). */
+  audits?: AuditStore;
   telemetry?: TelemetrySink;
   fetchImpl?: typeof fetch;
   /** Retries of the provider claim while the payment is not yet confirmed. */
@@ -233,7 +242,8 @@ const fmt = (raw: bigint, decimals: number) => {
 };
 
 export class ProofMeterAgent {
-  readonly journal: PaymentJournal;
+  readonly capability: ProofmeterCapability;
+  private readonly journalImpl: PaymentJournal | undefined;
   /** In-process queue; cross-process admission is the session lease in the journal database. */
   private lock: Promise<unknown> = Promise.resolve();
   /** Lease owner identity of this agent instance (not the session key). */
@@ -241,7 +251,29 @@ export class ProofMeterAgent {
   private leaseLost = false;
 
   constructor(private readonly o: AgentOptions) {
-    this.journal = o.journal ?? new PaymentJournal(o.audits.db);
+    this.capability = o.capability ?? "owner_live";
+    if (this.capability === "plugin_readonly") {
+      if (!o.mcpDbPath) throw new Error("plugin_readonly requires mcpDbPath");
+      this.journalImpl = undefined;
+    } else {
+      if (!o.audits) throw new Error("owner_live requires an AuditStore");
+      this.journalImpl = o.journal ?? new PaymentJournal(o.audits.db);
+    }
+  }
+
+  private requireAudits(): AuditStore {
+    if (!this.o.audits) throw new Error("owner_live requires an AuditStore");
+    return this.o.audits;
+  }
+
+  /** Owner-live payment journal. Unavailable in plugin_readonly (never opened). */
+  get journal(): PaymentJournal {
+    if (!this.journalImpl) {
+      throw new PaymentRefused("plugin_readonly", "preflight", "plugin has no payment journal", {
+        transactionState: "not_signed",
+      });
+    }
+    return this.journalImpl;
   }
 
   private get finality(): FinalityPolicy {
@@ -255,10 +287,19 @@ export class ProofMeterAgent {
    * A process killed while holding it blocks the session only until the lease expires.
    */
   private withSession<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.capability === "plugin_readonly" || !this.journalImpl) {
+      throw new PaymentRefused(
+        "plugin_readonly",
+        "preflight",
+        "plugin cannot acquire a session payment lease",
+        { transactionState: "not_signed" },
+      );
+    }
+    const journal = this.journalImpl;
     const run = this.lock.then(async () => {
       const ttl = this.o.leaseTtlMs ?? 30_000;
       const deadline = Date.now() + (this.o.leaseWaitMs ?? 20_000);
-      while (!this.journal.acquireLease(this.address, this.owner, ttl)) {
+      while (!journal.acquireLease(this.address, this.owner, ttl)) {
         if (Date.now() >= deadline)
           throw new PaymentRefused(
             "session_busy",
@@ -271,7 +312,7 @@ export class ProofMeterAgent {
       const hb = setInterval(
         () => {
           try {
-            if (!this.journal.renewLease(this.address, this.owner, ttl)) this.leaseLost = true;
+            if (!journal.renewLease(this.address, this.owner, ttl)) this.leaseLost = true;
           } catch {
             this.leaseLost = true;
           }
@@ -284,7 +325,7 @@ export class ProofMeterAgent {
       } finally {
         clearInterval(hb);
         try {
-          this.journal.releaseLease(this.address, this.owner);
+          journal.releaseLease(this.address, this.owner);
         } catch {
           // an unreleased lease simply expires
         }
@@ -409,13 +450,15 @@ export class ProofMeterAgent {
 
   // ------------------------------------------------------------------ pay_and_call
   async payAndCall(resourcePath: string, maxAmountRaw?: bigint): Promise<PayResult> {
+    if (this.capability === "plugin_readonly") {
+      throw new PaymentRefused("plugin_readonly", "preflight", "ordinary plugin cannot quote or pay", {
+        transactionState: "not_signed",
+      });
+    }
     if (this.o.signer.kind === "readonly") {
-      throw new PaymentRefused(
-        "signing_not_allowed",
-        "preflight",
-        "ordinary plugin cannot quote or pay",
-        { transactionState: "not_signed" },
-      );
+      throw new PaymentRefused("signing_not_allowed", "preflight", "ordinary plugin cannot quote or pay", {
+        transactionState: "not_signed",
+      });
     }
     return this.withSession(() => this.payAndCallExclusive(resourcePath, maxAmountRaw));
   }
@@ -505,6 +548,11 @@ export class ProofMeterAgent {
   async reconcilePending(): Promise<
     Array<{ requestId: string; state: TransactionState; txHash: string | null }>
   > {
+    if (this.capability === "plugin_readonly") {
+      throw new PaymentRefused("plugin_readonly", "preflight", "plugin cannot run startup reconciliation", {
+        transactionState: "not_signed",
+      });
+    }
     return this.withSession(async () => {
       await this.resumeUnresolved(undefined).catch(() => undefined);
       return this.journal
@@ -814,6 +862,11 @@ export class ProofMeterAgent {
    * stored audit. Anything else is refused with the payment still standing.
    */
   async recoverPayment(requestId: string, txHash: string): Promise<PayResult> {
+    if (this.capability === "plugin_readonly") {
+      throw new PaymentRefused("plugin_readonly", "preflight", "plugin cannot recover payments", {
+        transactionState: "not_signed",
+      });
+    }
     return this.withSession(async () => {
       const row = this.journal.get(requestId);
       const ids = { requestId, txHash };
@@ -853,7 +906,7 @@ export class ProofMeterAgent {
 
   /** Delivered earlier (e.g. before a crash): re-fetch via the Provider's idempotent replay; never pays. */
   private async replayDelivered(row: JournalRow): Promise<PayResult> {
-    const stored = this.o.audits.get(row.requestId);
+    const stored = this.requireAudits().get(row.requestId);
     const txHash = row.txHash as Hex;
     const target = resolveProviderResource(row.providerUrl, row.resource);
     const ids = { requestId: row.requestId, txHash, transactionState: "delivered" as const };
@@ -1478,6 +1531,7 @@ export class ProofMeterAgent {
     const delivered = this.journal.tx(() => {
       if (!this.journal.transition(row.requestId, ["rpc_verified"], "delivered", { reason: null }))
         return false;
+      if (!this.o.audits) throw new Error("owner_live requires an AuditStore");
       this.o.audits.put(audit);
       return true;
     });
@@ -1579,27 +1633,35 @@ export class ProofMeterAgent {
   // ------------------------------------------------------------------ get_receipts
   async getReceipts(limit = 20) {
     const { cfg, publicClient } = this.o;
-    const audits = this.o.audits.listForSession(this.address, limit);
-    const out: Array<{ verification: string; failedChecks: string[]; audit: AuditRecord }> = [];
-    for (const a of audits) {
-      const v = await verifyPayment(
-        publicClient,
-        cfg,
-        {
-          requestId: a.requestId as Hex,
-          serviceId: a.serviceId as Hex,
-          amountRaw: BigInt(a.amountRaw),
-          serviceVersion: a.serviceVersion,
-          payee: a.payee as Address,
-        },
-        a.transactionHash as Hex,
-      );
-      out.push({
-        verification: v.status,
-        failedChecks: v.checks.filter((c) => !c.ok).map((c) => c.id),
-        audit: a,
-      });
+    const store =
+      this.capability === "plugin_readonly"
+        ? AuditStore.openReadOnly(this.o.mcpDbPath as string)
+        : (this.o.audits as AuditStore);
+    try {
+      const audits = store.listForSession(this.address, limit);
+      const out: Array<{ verification: string; failedChecks: string[]; audit: AuditRecord }> = [];
+      for (const a of audits) {
+        const v = await verifyPayment(
+          publicClient,
+          cfg,
+          {
+            requestId: a.requestId as Hex,
+            serviceId: a.serviceId as Hex,
+            amountRaw: BigInt(a.amountRaw),
+            serviceVersion: a.serviceVersion,
+            payee: a.payee as Address,
+          },
+          a.transactionHash as Hex,
+        );
+        out.push({
+          verification: v.status,
+          failedChecks: v.checks.filter((c) => !c.ok).map((c) => c.id),
+          audit: a,
+        });
+      }
+      return { session: this.address, count: out.length, receipts: out };
+    } finally {
+      if (this.capability === "plugin_readonly") store.close();
     }
-    return { session: this.address, count: out.length, receipts: out };
   }
 }

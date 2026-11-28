@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, realpathSync, type Stats, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 
 export type BindSessionOptions = {
@@ -27,8 +27,7 @@ export function bindSessionDatabase(
 
   const existing = readExistingBinding(file);
   if (existing.kind === "ok") {
-    if (existing.journal !== canonical)
-      throw mismatchError(session, existing.journal, canonical, file);
+    if (existing.journal !== canonical) throw mismatchError(session, existing.journal, canonical, file);
     return canonical;
   }
   if (existing.kind === "unreadable") {
@@ -58,12 +57,7 @@ export function bindSessionDatabase(
   }
   const raced = readExistingBinding(file);
   if (raced.kind === "ok" && raced.journal === canonical) return canonical;
-  throw mismatchError(
-    session,
-    raced.kind === "ok" ? raced.journal : "(unreadable binding)",
-    canonical,
-    file,
-  );
+  throw mismatchError(session, raced.kind === "ok" ? raced.journal : "(unreadable binding)", canonical, file);
 }
 
 function canonicalJournalPath(dbPath: string): string {
@@ -71,8 +65,10 @@ function canonicalJournalPath(dbPath: string): string {
   return join(realpathSync(dirname(abs)), basename(abs));
 }
 
-function readExistingBinding(file: string): { kind: "missing" } | { kind: "ok"; journal: string } | { kind: "unreadable" } {
-  let st;
+function readExistingBinding(
+  file: string,
+): { kind: "missing" } | { kind: "ok"; journal: string } | { kind: "unreadable" } {
+  let st: Stats;
   try {
     st = lstatSync(file);
   } catch (e) {

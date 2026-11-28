@@ -6,7 +6,6 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
-  readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -150,7 +149,9 @@ describe("packaged plugin stdio MCP", () => {
         PROOFMETER_NETWORK_JSON: join(dir, "network.json"),
       },
       async (call, tools) => {
-        expect(tools).toContain("get_budget");
+        expect(tools).toEqual(["get_budget", "get_receipts", "list_services"]);
+        expect(tools).not.toContain("pay_and_call");
+        expect(tools).not.toContain("recover_payment");
         const r = await call("get_budget");
         expect(r.isError).toBe(false);
         expect(r.body.session).toMatchObject({ address: fx.accounts.claude.address });
@@ -195,10 +196,9 @@ describe("packaged plugin stdio MCP", () => {
       async (call) => {
         const budget = await call("get_budget");
         expect(budget.isError).toBe(false);
-        const pay = await call("pay_and_call", { resource: "/v1/market-data/ETH" });
-        expect(pay.isError || pay.body.blocked || pay.body.status === "blocked").toBeTruthy();
-        const blob = JSON.stringify(pay.body);
-        expect(blob).not.toMatch(/transactionState":"signed"|broadcast/);
+        const listed = (await call("list_services")).body;
+        expect(listed).toBeDefined();
+        await expect(call("pay_and_call", { resource: "/v1/market-data/ETH" })).rejects.toThrow();
       },
     );
     expect(readFileSync(ks, "utf8")).toBe("FIXTURE_NOT_A_KEYSTORE");
@@ -218,9 +218,7 @@ describe("packaged plugin stdio MCP", () => {
         PROOFMETER_NETWORK_JSON: join(dir, "aevum-shaped.json"),
       },
       async (call) => {
-        const pay = await call("pay_and_call", { resource: "/v1/market-data/ETH" });
-        expect(pay.isError || pay.body.blocked).toBeTruthy();
-        expect(JSON.stringify(pay.body)).not.toMatch(/"transactionState":"signed"/);
+        await expect(call("pay_and_call", { resource: "/v1/market-data/ETH" })).rejects.toThrow();
       },
     );
   });
@@ -261,7 +259,7 @@ describe("packaged plugin stdio MCP", () => {
       },
     );
     chmodSync(join(home, ".proofmeter"), 0o700);
-    expect(existsSync(join(data, "mcp-codex.sqlite"))).toBe(true);
+    expect(existsSync(join(data, "mcp-codex.sqlite"))).toBe(false);
     expect(existsSync(join(home, ".proofmeter", "ops.sqlite"))).toBe(false);
     expect(existsSync(join(home, ".proofmeter", "live"))).toBe(false);
     expect(existsSync(join(home, ".proofmeter", "plugin-data", "claude"))).toBe(false);
@@ -298,7 +296,11 @@ describe("packaged plugin stdio MCP", () => {
     const data = pluginData(home, "codex");
     const sessions = join(home, ".proofmeter", "sessions");
     mkdirSync(join(home, ".proofmeter", "live"), { recursive: true });
-    writeBinding(sessions, fx.accounts.codex.address, join(home, ".proofmeter", "live", "mcp-codex-aevum.sqlite"));
+    writeBinding(
+      sessions,
+      fx.accounts.codex.address,
+      join(home, ".proofmeter", "live", "mcp-codex-aevum.sqlite"),
+    );
     const r = spawnSync(process.execPath, [join(ROOT, "plugins/codex/server/launch.mjs"), "codex"], {
       encoding: "utf8",
       env: {
@@ -369,7 +371,8 @@ describe("plugin read-only on Anvil with unlocked accounts", () => {
         telemetry,
       });
       provider.addHook("onRequest", async (req) => {
-        if (req.headers[PAYMENT_HEADERS.requestId] === undefined && req.url.startsWith("/v1/")) quoteRequests++;
+        if (req.headers[PAYMENT_HEADERS.requestId] === undefined && req.url.startsWith("/v1/"))
+          quoteRequests++;
       });
       await provider.listen({ port: 0, host: "127.0.0.1" });
       const providerUrl = `http://127.0.0.1:${(provider.server.address() as AddressInfo).port}`;
@@ -395,10 +398,12 @@ describe("plugin read-only on Anvil with unlocked accounts", () => {
           const budget = await call("get_budget");
           expect(budget.isError).toBe(false);
           expect(budget.body.session).toMatchObject({ address: ANVIL_CLAUDE });
-          const pay = await call("pay_and_call", { resource: "/v1/market-data/ETH" });
-          expect(pay.isError || pay.body.blocked).toBeTruthy();
-          expect(JSON.stringify(pay.body)).toMatch(/signing_not_allowed/);
-          expect(JSON.stringify(pay.body)).toMatch(/cannot quote or pay/);
+          const listed = (await call("list_services")).body as { services?: unknown[] };
+          expect(listed.services).toBeDefined();
+          await expect(call("pay_and_call", { resource: "/v1/market-data/ETH" })).rejects.toThrow();
+          await expect(
+            call("recover_payment", { requestId: `0x${"ab".repeat(32)}`, txHash: `0x${"cd".repeat(32)}` }),
+          ).rejects.toThrow();
         },
       );
       expect(quoteRequests).toBe(0);

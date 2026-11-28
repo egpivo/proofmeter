@@ -1,0 +1,724 @@
+{
+  "schema": "proofmeter.full-demo-evidence/v1",
+  "network": {
+    "name": "QDay Aevum Testnet",
+    "chainId": 44005,
+    "vault": "0xc94a9A0CEDA9e43FFbc686b5212dB74791D847A0"
+  },
+  "sanitization": "Public on-chain data, the deterministic demo fixture, and local journal/ledger facts (states, counts). No local paths, keys, passwords, journals or bindings.",
+  "finalState": {
+    "readAtBlock": 4302190,
+    "ownerCap": 140000,
+    "ownerSpent": 140000,
+    "ownerRemaining": 0,
+    "vaultTusd8": 0,
+    "payeeTusd8": 140000,
+    "ownerTusd8": 60000,
+    "claude": {
+      "generation": 3,
+      "spent": 30000,
+      "sessionCap": 60000,
+      "revoked": true
+    },
+    "codex": {
+      "generation": 3,
+      "spent": 10000,
+      "sessionCap": 10000,
+      "revoked": false
+    },
+    "velocity": {
+      "capRaw": 30000,
+      "halfLifeSec": 120
+    },
+    "furtherPayments": "blocked (session cap, owner cap, vault balance all exhausted)"
+  },
+  "payments": [
+    {
+      "label": "M1",
+      "payer": "claude",
+      "scenario": "M1 limited live payment",
+      "tx": "0xc50573fd08065ee8bbd98db41386af22a661c823fcc54b2b2f374d410ecc4ee9",
+      "block": 4220308,
+      "blockTimestamp": 1795743387,
+      "gasUsed": 155272,
+      "senderNonce": 1,
+      "receiptStatus": "0x1",
+      "requestId": "0x62c84e0409c0b4f70e1a88d354b6bbaff3aee3ceacec59591dbecbc23396a075",
+      "tokenTransfers": 1,
+      "vaultReceipts": 1,
+      "postHocH5": "agree",
+      "deliveredSettlementEvidence": null,
+      "deliveryNote": "RPC-only delivery (pre-H5 Provider); the post-hoc explorer check above is corroboration, not H5-gated delivery"
+    },
+    {
+      "label": "P1",
+      "payer": "claude",
+      "scenario": "1 first Claude purchase",
+      "tx": "0xb3319295bec0995af3d5a01e4e835a856560a085204d4106183abd3bf6fe5300",
+      "block": 4258803,
+      "blockTimestamp": 1795782380,
+      "gasUsed": 157343,
+      "senderNonce": 2,
+      "receiptStatus": "0x1",
+      "requestId": "0xa961fa9eacc92912dad95b88deac1bfbcd1503a7b63071431e73933e0c3f9e8c",
+      "tokenTransfers": 1,
+      "vaultReceipts": 1,
+      "postHocH5": "agree",
+      "deliveredSettlementEvidence": null,
+      "deliveryNote": "RPC-only delivery (pre-H5 Provider); the post-hoc explorer check above is corroboration, not H5-gated delivery"
+    },
+    {
+      "label": "P2",
+      "payer": "codex",
+      "scenario": "2 shared budget, baseline 1",
+      "tx": "0x1d860077853f39d8012abccfe03d03de6e2b1f5ab847be418b192d51e8825228",
+      "block": 4261631,
+      "blockTimestamp": 1795785243,
+      "gasUsed": 157357,
+      "senderNonce": 2,
+      "receiptStatus": "0x1",
+      "requestId": "0x841c0ce403309e7af8fc9bee81af2c791cacb5569216e51846a1373d99964821",
+      "tokenTransfers": 1,
+      "vaultReceipts": 1,
+      "postHocH5": "agree",
+      "deliveredSettlementEvidence": {
+        "explorer": "agree",
+        "fieldsCompared": 33,
+        "rpcRecheckedBeforeDelivery": true,
+        "chainIdentity": "not_independently_verified"
+      }
+    },
+    {
+      "label": "P3",
+      "payer": "codex",
+      "scenario": "2 baseline 2",
+      "tx": "0xa0b9277c31e3f63612dacc2d6ad84ea99bfdf38fec6eaa07af351a9becefac19",
+      "block": 4263142,
+      "blockTimestamp": 1795786773,
+      "gasUsed": 138172,
+      "senderNonce": 3,
+      "receiptStatus": "0x1",
+      "requestId": "0xcc6de4bd8f84750bfe261d9ec1c63230a0c8025f108cf05f1355ff31aef90be6",
+      "tokenTransfers": 1,
+      "vaultReceipts": 1,
+      "postHocH5": "agree",
+      "deliveredSettlementEvidence": {
+        "explorer": "agree",
+        "fieldsCompared": 33,
+        "rpcRecheckedBeforeDelivery": true,
+        "chainIdentity": "not_independently_verified"
+      }
+    },
+    {
+      "label": "P4",
+      "payer": "codex",
+      "scenario": "2 baseline 3",
+      "tx": "0x39ba9bdfc270d63a9ef59687cad435f1c5639448b6cf0a445d4d7ff683d5a6c9",
+      "block": 4263304,
+      "blockTimestamp": 1795786937,
+      "gasUsed": 140229,
+      "senderNonce": 4,
+      "receiptStatus": "0x1",
+      "requestId": "0xbc8140f2ef440b03ea6e8d1f0568d66bc48f36cd6092e629166283eb75bc8f5c",
+      "tokenTransfers": 1,
+      "vaultReceipts": 1,
+      "postHocH5": "agree",
+      "deliveredSettlementEvidence": {
+        "explorer": "agree",
+        "fieldsCompared": 33,
+        "rpcRecheckedBeforeDelivery": true,
+        "chainIdentity": "not_independently_verified"
+      }
+    },
+    {
+      "label": "P5",
+      "payer": "codex",
+      "scenario": "3 burst 1",
+      "tx": "0xb2ae2f2d590fd8a6e3c0634a3ec49aa23ad10bffd26e17a324e88148befcc093",
+      "block": 4297409,
+      "blockTimestamp": 1795821498,
+      "gasUsed": 137247,
+      "senderNonce": 5,
+      "receiptStatus": "0x1",
+      "requestId": "0xfdb7c69899e223b7441b165b6a7d866784f764996033ed4f9e93a8cbdb8820de",
+      "tokenTransfers": 1,
+      "vaultReceipts": 1,
+      "postHocH5": "agree",
+      "deliveredSettlementEvidence": {
+        "explorer": "agree",
+        "fieldsCompared": 33,
+        "rpcRecheckedBeforeDelivery": true,
+        "chainIdentity": "not_independently_verified"
+      }
+    },
+    {
+      "label": "P6",
+      "payer": "codex",
+      "scenario": "3 burst 2",
+      "tx": "0xcb8df41be2af850075eda05f6aed818a47a0f462eecf13ae85f8dc8e5f728db0",
+      "block": 4297426,
+      "blockTimestamp": 1795821516,
+      "gasUsed": 140033,
+      "senderNonce": 6,
+      "receiptStatus": "0x1",
+      "requestId": "0xd9366cdf9b0f71aaa5b8bccc04c3fd955970dc43e59f4c8379ee308d8df1b0f7",
+      "tokenTransfers": 1,
+      "vaultReceipts": 1,
+      "postHocH5": "agree",
+      "deliveredSettlementEvidence": {
+        "explorer": "agree",
+        "fieldsCompared": 33,
+        "rpcRecheckedBeforeDelivery": true,
+        "chainIdentity": "not_independently_verified"
+      }
+    },
+    {
+      "label": "P7",
+      "payer": "codex",
+      "scenario": "3 burst 3",
+      "tx": "0x4afff6f850a164122858e6bb69675fe25211bca89a3f68d6c0a812f682c3e49d",
+      "block": 4297440,
+      "blockTimestamp": 1795821530,
+      "gasUsed": 140215,
+      "senderNonce": 7,
+      "receiptStatus": "0x1",
+      "requestId": "0xb5c2d0412651546256ef840556eecb76690d3452520c35bb5df153649318428a",
+      "tokenTransfers": 1,
+      "vaultReceipts": 1,
+      "postHocH5": "agree",
+      "deliveredSettlementEvidence": {
+        "explorer": "agree",
+        "fieldsCompared": 33,
+        "rpcRecheckedBeforeDelivery": true,
+        "chainIdentity": "not_independently_verified"
+      }
+    },
+    {
+      "label": "P8",
+      "payer": "claude",
+      "scenario": "3 Claude payment after decay",
+      "tx": "0x3853d516f4cd274f8fea7517aa887babe5a198582ee93f415e83c264292d7121",
+      "block": 4297619,
+      "blockTimestamp": 1795821712,
+      "gasUsed": 139865,
+      "senderNonce": 3,
+      "receiptStatus": "0x1",
+      "requestId": "0xcf6fd6fcd3633f7fe47b39e74a780f2d0486e880793a963757a3ee218525c40e",
+      "tokenTransfers": 1,
+      "vaultReceipts": 1,
+      "postHocH5": "agree",
+      "deliveredSettlementEvidence": {
+        "explorer": "agree",
+        "fieldsCompared": 33,
+        "rpcRecheckedBeforeDelivery": true,
+        "chainIdentity": "not_independently_verified"
+      }
+    },
+    {
+      "label": "P10",
+      "payer": "claude",
+      "scenario": "5 lost-acknowledgement recovery",
+      "tx": "0x68ee409278d840c904edfc20f0c50a2a16b3ca5b1d997ee1b87563353787007d",
+      "block": 4300703,
+      "blockTimestamp": 1795824842,
+      "gasUsed": 140047,
+      "senderNonce": 4,
+      "receiptStatus": "0x1",
+      "requestId": "0x99f4014b696c75cbf5728336c5ffa41b933373a6381b482d96134c487f789feb",
+      "tokenTransfers": 1,
+      "vaultReceipts": 1,
+      "postHocH5": "agree",
+      "deliveredSettlementEvidence": {
+        "explorer": "agree",
+        "fieldsCompared": 33,
+        "rpcRecheckedBeforeDelivery": true,
+        "chainIdentity": "not_independently_verified"
+      },
+      "journalPath": [
+        "quoted",
+        "validated",
+        "simulated",
+        "signed",
+        "broadcast_unknown",
+        "confirmed",
+        "rpc_verified",
+        "delivered"
+      ]
+    },
+    {
+      "label": "P9",
+      "payer": "codex",
+      "scenario": "4 Codex pays after Claude revoked",
+      "tx": "0xa4c3b3f451adc9d6f3b2617a0cf6176d1ac54ddb4386f612dd8dec09f91d8be4",
+      "block": 4302150,
+      "blockTimestamp": 1795826307,
+      "gasUsed": 152361,
+      "senderNonce": 8,
+      "receiptStatus": "0x1",
+      "requestId": "0xc8dc52c301b8925d1e0c5c0ca581149b8cc02593e55f7dac8587b1ce58c06001",
+      "tokenTransfers": 1,
+      "vaultReceipts": 1,
+      "postHocH5": "agree",
+      "deliveredSettlementEvidence": {
+        "explorer": "agree",
+        "fieldsCompared": 33,
+        "rpcRecheckedBeforeDelivery": true,
+        "chainIdentity": "not_independently_verified"
+      }
+    }
+  ],
+  "ownerTransactionsDuringDemo": [
+    {
+      "label": "O8",
+      "call": "revokeSession(CLAUDE)",
+      "tx": "0x9319c7b2ae585ed69cd6c0c8f9092194ca1eb335315181e03f1ab665750930f6",
+      "block": 4301270,
+      "blockTimestamp": 1795825416,
+      "gasUsed": 28932,
+      "receiptStatus": "0x1",
+      "events": 1
+    },
+    {
+      "label": "O9",
+      "call": "revokeSession(CODEX)",
+      "tx": "0xfafa327c61c5b5760b0f9d4d98c00a13fed1f287beadbc5753544cb9edc0957f",
+      "block": 4301969,
+      "blockTimestamp": 1795826124,
+      "gasUsed": 28932,
+      "receiptStatus": "0x1",
+      "events": 1
+    },
+    {
+      "label": "O10",
+      "call": "createSession(CODEX, 10000, 10000, 1797033600, [SVC]) -> generation 3",
+      "tx": "0x65683feb5aa9d9f3344b39782a4309fe732cedc42714b1774a759313c577acb4",
+      "block": 4302049,
+      "blockTimestamp": 1795826205,
+      "gasUsed": 62826,
+      "receiptStatus": "0x1",
+      "events": 1
+    }
+  ],
+  "scenario3VelocityBurst": {
+    "burstBlockTimestamps": {
+      "P5": 1795821498,
+      "P6": 1795821516,
+      "P7": 1795821530
+    },
+    "gapsSec": {
+      "P5_to_P6": 18,
+      "P6_to_P7": 14
+    },
+    "accumulatorAfterP7Raw": 27062.5,
+    "claudeAttemptWindowGoSec": 20,
+    "watcherRowsInBurst": [
+      {
+        "wallUtc": "23:18:17",
+        "block": 4297404,
+        "blockTs": 1795821493,
+        "accRaw": 0.0,
+        "secUntil10000Allowed": 0.0,
+        "ownerSpent": "80000",
+        "claudeSim": "OK",
+        "codexSim": "OK",
+        "attemptWindow": "NO-GO",
+        "startOk": true
+      },
+      {
+        "wallUtc": "23:18:21",
+        "block": 4297408,
+        "blockTs": 1795821497,
+        "accRaw": 0.0,
+        "secUntil10000Allowed": 0.0,
+        "ownerSpent": "80000",
+        "claudeSim": "OK",
+        "codexSim": "OK",
+        "attemptWindow": "NO-GO",
+        "startOk": true
+      },
+      {
+        "wallUtc": "23:18:24",
+        "block": 4297411,
+        "blockTs": 1795821500,
+        "accRaw": 9885.1,
+        "secUntil10000Allowed": 0.0,
+        "ownerSpent": "90000",
+        "claudeSim": "OK",
+        "codexSim": "OK",
+        "attemptWindow": "NO-GO",
+        "startOk": false
+      },
+      {
+        "wallUtc": "23:18:28",
+        "block": 4297415,
+        "blockTs": 1795821504,
+        "accRaw": 9659.4,
+        "secUntil10000Allowed": 0.0,
+        "ownerSpent": "90000",
+        "claudeSim": "OK",
+        "codexSim": "OK",
+        "attemptWindow": "NO-GO",
+        "startOk": false
+      },
+      {
+        "wallUtc": "23:18:32",
+        "block": 4297418,
+        "blockTs": 1795821507,
+        "accRaw": 9493.4,
+        "secUntil10000Allowed": 0.0,
+        "ownerSpent": "90000",
+        "claudeSim": "OK",
+        "codexSim": "OK",
+        "attemptWindow": "NO-GO",
+        "startOk": false
+      },
+      {
+        "wallUtc": "23:18:35",
+        "block": 4297422,
+        "blockTs": 1795821512,
+        "accRaw": 9223.2,
+        "secUntil10000Allowed": 0.0,
+        "ownerSpent": "90000",
+        "claudeSim": "OK",
+        "codexSim": "OK",
+        "attemptWindow": "NO-GO",
+        "startOk": false
+      },
+      {
+        "wallUtc": "23:18:39",
+        "block": 4297425,
+        "blockTs": 1795821515,
+        "accRaw": 9064.7,
+        "secUntil10000Allowed": 0.0,
+        "ownerSpent": "90000",
+        "claudeSim": "OK",
+        "codexSim": "OK",
+        "attemptWindow": "NO-GO",
+        "startOk": false
+      },
+      {
+        "wallUtc": "23:18:42",
+        "block": 4297429,
+        "blockTs": 1795821519,
+        "accRaw": 18685.9,
+        "secUntil10000Allowed": 0.0,
+        "ownerSpent": "100000",
+        "claudeSim": "OK",
+        "codexSim": "OK",
+        "attemptWindow": "NO-GO",
+        "startOk": false
+      },
+      {
+        "wallUtc": "23:18:46",
+        "block": 4297432,
+        "blockTs": 1795821522,
+        "accRaw": 18364.9,
+        "secUntil10000Allowed": 0.0,
+        "ownerSpent": "100000",
+        "claudeSim": "OK",
+        "codexSim": "OK",
+        "attemptWindow": "NO-GO",
+        "startOk": false
+      },
+      {
+        "wallUtc": "23:18:50",
+        "block": 4297436,
+        "blockTs": 1795821526,
+        "accRaw": 17945.4,
+        "secUntil10000Allowed": 0.0,
+        "ownerSpent": "100000",
+        "claudeSim": "OK",
+        "codexSim": "OK",
+        "attemptWindow": "NO-GO",
+        "startOk": false
+      },
+      {
+        "wallUtc": "23:18:53",
+        "block": 4297439,
+        "blockTs": 1795821529,
+        "accRaw": 17637.1,
+        "secUntil10000Allowed": 0.0,
+        "ownerSpent": "100000",
+        "claudeSim": "VelocityCapExceeded",
+        "codexSim": "SessionCapExceeded",
+        "attemptWindow": "NO-GO",
+        "startOk": false
+      },
+      {
+        "wallUtc": "23:18:56",
+        "block": 4297443,
+        "blockTs": 1795821533,
+        "accRaw": 27062.5,
+        "secUntil10000Allowed": 52.4,
+        "ownerSpent": "110000",
+        "claudeSim": "VelocityCapExceeded",
+        "codexSim": "SessionCapExceeded",
+        "attemptWindow": "GO",
+        "startOk": false
+      },
+      {
+        "wallUtc": "23:19:00",
+        "block": 4297446,
+        "blockTs": 1795821536,
+        "accRaw": 26597.6,
+        "secUntil10000Allowed": 49.4,
+        "ownerSpent": "110000",
+        "claudeSim": "VelocityCapExceeded",
+        "codexSim": "SessionCapExceeded",
+        "attemptWindow": "GO",
+        "startOk": false
+      },
+      {
+        "wallUtc": "23:19:03",
+        "block": 4297449,
+        "blockTs": 1795821539,
+        "accRaw": 26140.6,
+        "secUntil10000Allowed": 46.4,
+        "ownerSpent": "110000",
+        "claudeSim": "VelocityCapExceeded",
+        "codexSim": "SessionCapExceeded",
+        "attemptWindow": "GO",
+        "startOk": false
+      },
+      {
+        "wallUtc": "23:19:07",
+        "block": 4297453,
+        "blockTs": 1795821543,
+        "accRaw": 25543.6,
+        "secUntil10000Allowed": 42.4,
+        "ownerSpent": "110000",
+        "claudeSim": "VelocityCapExceeded",
+        "codexSim": "SessionCapExceeded",
+        "attemptWindow": "GO",
+        "startOk": false
+      },
+      {
+        "wallUtc": "23:19:10",
+        "block": 4297456,
+        "blockTs": 1795821546,
+        "accRaw": 25104.8,
+        "secUntil10000Allowed": 39.4,
+        "ownerSpent": "110000",
+        "claudeSim": "VelocityCapExceeded",
+        "codexSim": "SessionCapExceeded",
+        "attemptWindow": "GO",
+        "startOk": false
+      },
+      {
+        "wallUtc": "23:19:13",
+        "block": 4297459,
+        "blockTs": 1795821549,
+        "accRaw": 24673.5,
+        "secUntil10000Allowed": 36.4,
+        "ownerSpent": "110000",
+        "claudeSim": "VelocityCapExceeded",
+        "codexSim": "SessionCapExceeded",
+        "attemptWindow": "GO",
+        "startOk": false
+      },
+      {
+        "wallUtc": "23:19:17",
+        "block": 4297463,
+        "blockTs": 1795821553,
+        "accRaw": 24109.9,
+        "secUntil10000Allowed": 32.4,
+        "ownerSpent": "110000",
+        "claudeSim": "VelocityCapExceeded",
+        "codexSim": "SessionCapExceeded",
+        "attemptWindow": "GO",
+        "startOk": false
+      },
+      {
+        "wallUtc": "23:19:20",
+        "block": 4297466,
+        "blockTs": 1795821556,
+        "accRaw": 23695.7,
+        "secUntil10000Allowed": 29.4,
+        "ownerSpent": "110000",
+        "claudeSim": "VelocityCapExceeded",
+        "codexSim": "SessionCapExceeded",
+        "attemptWindow": "NO-GO",
+        "startOk": false
+      },
+      {
+        "wallUtc": "23:19:23",
+        "block": 4297469,
+        "blockTs": 1795821560,
+        "accRaw": 23154.5,
+        "secUntil10000Allowed": 25.4,
+        "ownerSpent": "110000",
+        "claudeSim": "VelocityCapExceeded",
+        "codexSim": "SessionCapExceeded",
+        "attemptWindow": "NO-GO",
+        "startOk": false
+      },
+      {
+        "wallUtc": "23:19:27",
+        "block": 4297473,
+        "blockTs": 1795821564,
+        "accRaw": 22625.7,
+        "secUntil10000Allowed": 21.4,
+        "ownerSpent": "110000",
+        "claudeSim": "VelocityCapExceeded",
+        "codexSim": "SessionCapExceeded",
+        "attemptWindow": "NO-GO",
+        "startOk": false
+      },
+      {
+        "wallUtc": "23:19:31",
+        "block": 4297476,
+        "blockTs": 1795821567,
+        "accRaw": 22237.0,
+        "secUntil10000Allowed": 18.4,
+        "ownerSpent": "110000",
+        "claudeSim": "VelocityCapExceeded",
+        "codexSim": "SessionCapExceeded",
+        "attemptWindow": "NO-GO",
+        "startOk": false
+      },
+      {
+        "wallUtc": "23:19:34",
+        "block": 4297480,
+        "blockTs": 1795821571,
+        "accRaw": 21729.1,
+        "secUntil10000Allowed": 14.4,
+        "ownerSpent": "110000",
+        "claudeSim": "VelocityCapExceeded",
+        "codexSim": "SessionCapExceeded",
+        "attemptWindow": "NO-GO",
+        "startOk": false
+      },
+      {
+        "wallUtc": "23:19:38",
+        "block": 4297483,
+        "blockTs": 1795821574,
+        "accRaw": 21355.8,
+        "secUntil10000Allowed": 11.4,
+        "ownerSpent": "110000",
+        "claudeSim": "VelocityCapExceeded",
+        "codexSim": "SessionCapExceeded",
+        "attemptWindow": "NO-GO",
+        "startOk": false
+      },
+      {
+        "wallUtc": "23:19:41",
+        "block": 4297487,
+        "blockTs": 1795821578,
+        "accRaw": 20868.0,
+        "secUntil10000Allowed": 7.4,
+        "ownerSpent": "110000",
+        "claudeSim": "VelocityCapExceeded",
+        "codexSim": "SessionCapExceeded",
+        "attemptWindow": "NO-GO",
+        "startOk": false
+      },
+      {
+        "wallUtc": "23:19:44",
+        "block": 4297490,
+        "blockTs": 1795821581,
+        "accRaw": 20509.5,
+        "secUntil10000Allowed": 4.4,
+        "ownerSpent": "110000",
+        "claudeSim": "VelocityCapExceeded",
+        "codexSim": "SessionCapExceeded",
+        "attemptWindow": "NO-GO",
+        "startOk": false
+      },
+      {
+        "wallUtc": "23:19:48",
+        "block": 4297493,
+        "blockTs": 1795821584,
+        "accRaw": 20157.2,
+        "secUntil10000Allowed": 1.4,
+        "ownerSpent": "110000",
+        "claudeSim": "OK",
+        "codexSim": "SessionCapExceeded",
+        "attemptWindow": "NO-GO",
+        "startOk": false
+      },
+      {
+        "wallUtc": "23:19:52",
+        "block": 4297497,
+        "blockTs": 1795821588,
+        "accRaw": 19696.8,
+        "secUntil10000Allowed": 0.0,
+        "ownerSpent": "110000",
+        "claudeSim": "OK",
+        "codexSim": "SessionCapExceeded",
+        "attemptWindow": "NO-GO",
+        "startOk": false
+      },
+      {
+        "wallUtc": "23:19:55",
+        "block": 4297500,
+        "blockTs": 1795821591,
+        "accRaw": 19358.4,
+        "secUntil10000Allowed": 0.0,
+        "ownerSpent": "110000",
+        "claudeSim": "OK",
+        "codexSim": "SessionCapExceeded",
+        "attemptWindow": "NO-GO",
+        "startOk": false
+      },
+      {
+        "wallUtc": "23:19:58",
+        "block": 4297503,
+        "blockTs": 1795821594,
+        "accRaw": 19025.9,
+        "secUntil10000Allowed": 0.0,
+        "ownerSpent": "110000",
+        "claudeSim": "OK",
+        "codexSim": "SessionCapExceeded",
+        "attemptWindow": "NO-GO",
+        "startOk": false
+      },
+      {
+        "wallUtc": "23:20:02",
+        "block": 4297507,
+        "blockTs": 1795821598,
+        "accRaw": 18591.3,
+        "secUntil10000Allowed": 0.0,
+        "ownerSpent": "110000",
+        "claudeSim": "OK",
+        "codexSim": "SessionCapExceeded",
+        "attemptWindow": "NO-GO",
+        "startOk": false
+      }
+    ],
+    "outcome": "Claude's chain simulation reverted VelocityCapExceeded from block ts 1795821529 (acc 17.6k to 27.1k) while the watcher showed GO for about 21 s; no Claude pay_and_call was sent in the window, so no Claude tool refusal was captured. P8 later succeeded after decay."
+  },
+  "scenario5LostAcknowledgement": {
+    "requestId": "0x99f4014b696c75cbf5728336c5ffa41b933373a6381b482d96134c487f789feb",
+    "txHash": "0x68ee409278d840c904edfc20f0c50a2a16b3ca5b1d997ee1b87563353787007d",
+    "firstCallOutcome": "pending / broadcast_unknown (upstream accepted, acknowledgement dropped)",
+    "recoveryTool": "recover_payment (never pay_and_call)",
+    "journalPath": [
+      "quoted",
+      "validated",
+      "simulated",
+      "signed",
+      "broadcast_unknown",
+      "confirmed",
+      "rpc_verified",
+      "delivered"
+    ],
+    "recoveryRecords": [
+      {
+        "requestId": "0x99f4014b696c75cbf5728336c5ffa41b933373a6381b482d96134c487f789feb",
+        "txHash": "0x68ee409278d840c904edfc20f0c50a2a16b3ca5b1d997ee1b87563353787007d",
+        "from": "broadcast_unknown",
+        "to": "delivered",
+        "method": "receipt_by_original_tx_hash"
+      }
+    ],
+    "chainFacts": "one Receipt, one Transfer, ownerSpent +10000, Claude nonce 4 -> 5, one attempt",
+    "proxyCounters": "NOT CAPTURED: the proxy's stats file was deleted before the proxy was stopped"
+  },
+  "baselineExplanation": "Rule R1 (demo profile) needs >=3 receipts of the session in [now-1200s, now-300s). Codex had at most 2 there (P3, P4; P2 aged out), so the dashboard read 'insufficient baseline' and no 3x exception was produced (none fabricated).",
+  "knownGaps": [
+    "P1 was delivered by a stale pre-H5 Provider (no settlementEvidence in its audit); post-hoc explorer check agrees.",
+    "No Claude pay_and_call refusal (VelocityCapExceeded) was captured; only chain simulations in the watcher log.",
+    "P10 proxy counters were not captured.",
+    "The dashboard's 'Codex continued paying after Claude was revoked' summary did not appear for P9."
+  ]
+}

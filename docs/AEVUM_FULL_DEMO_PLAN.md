@@ -370,7 +370,7 @@ curl -s http://127.0.0.1:8402/health   # must include "ledgerWriteFailures"
 - Start the Provider in the foreground and watch for "Server listening". An `EADDRINUSE` error means a stale process owns the port.
 - After a payment, confirm `settlementEvidence.explorer.status` is `agree` in the tool result. If it is absent, stop and investigate.
 
-## 13. Scenario 3 (velocity enforcement) plan, prepared 2026-11-27; NOT executed
+## 13. Scenario 3 (velocity enforcement) plan (executed; results in section 14)
 State before the burst (read-only): P1–P4 delivered with H5 `agree`. `ownerSpent` 80,000, remaining 60,000 (exactly six payments), Vault 60,000, Codex generation 2 spent 30,000, Claude generation 3 spent 10,000. Velocity cap 30,000, half-life 120 s. The accumulator was 4,850 at 13:45:19 UTC and is decaying.
 
 ### 13.1 The contract's exact rule
@@ -407,3 +407,34 @@ Rule R1 (`packages/shared/src/summaries.ts`, demo profile): compare spend in the
   1. **Accept it (recommended).** The velocity gauge, the blocked timeline entry and the on-chain facts carry scenario 3.
   2. **Extend the budget:** a third Codex baseline payment inside the same 15-minute window needs a seventh payment (a higher `setOwnerCap` and another `deposit`, each its own Owner approval), and the whole burst would then have to finish by about 13:59:33. Not practical now.
   3. **Skip live scenario 5** (do it on local Anvil only) to free one payment. The baseline timing is still too tight.
+
+## 14. Full demo results (executed 2026-11-27 to 2026-11-28)
+The sanitized evidence is [`deployments/evidence/aevum-full-demo-evidence.json`](../deployments/evidence/aevum-full-demo-evidence.json): per-payment chain facts, the Owner transactions, the burst's watcher rows, and the known gaps. All ten demo payments and all Owner transactions were verified read-only against the chain.
+
+| # | Payer | Scenario | Transaction | Block |
+|---|---|---|---|---|
+| P1 | Claude | 1 first purchase | `0xb3319295…fe5300` | 4,258,803 |
+| P2–P4 | Codex | 2 shared budget, baselines | `0x1d860077…25228`, `0xa0b9277c…fac19`, `0x39ba9bdf…a6c9` | 4,261,631 / 4,263,142 / 4,263,304 |
+| P5–P7 | Codex | 3 burst (18 s and 14 s gaps) | `0xb2ae2f2d…cc093`, `0xcb8df41b…28db0`, `0x4afff6f8…c49d` | 4,297,409 / 4,297,426 / 4,297,440 |
+| P8 | Claude | 3 payment after decay | `0x3853d516…27121` | 4,297,619 |
+| P10 | Claude | 5 lost acknowledgement | `0x68ee4092…7007d` | 4,300,703 |
+| P9 | Codex | 4 after Claude revoked and Codex renewed | `0xa4c3b3f4…d8be4` | 4,302,150 |
+
+In-demo Owner transactions: O8 `revokeSession(CLAUDE)` `0x9319c7b2…930f6`, O9 `revokeSession(CODEX)` `0xfafa327c…0957f`, O10 `createSession(CODEX, 10000, 10000, …)` → generation 3 `0x65683feb…7acb4`.
+
+**Final state (block 4,302,190):** `ownerSpent` 140,000 = `ownerCap`, Vault 0, payee 140,000, Owner 60,000. Claude generation 3 spent 30,000 and revoked; Codex generation 3 spent 10,000 of 10,000. A further payment is blocked by all three limits. Every payment has exactly one `Receipt` and one `Transfer`, and every sender nonce advanced by one per payment.
+
+**H5 evidence:** P2–P10 were delivered with `settlementEvidence … agree` (33 fields, RPC recheck done, chain identity `not_independently_verified`). A post-hoc explorer check of every payment, including M1 and P1, also returns `agree`.
+
+**What the scenarios showed**
+- **Scenario 3:** P5–P7 raised the accumulator to about 27,062 raw. From block timestamp 1795821529, Claude's chain simulation reverted `VelocityCapExceeded` (observer log). P8 then succeeded after decay.
+- **Scenario 5:** the upstream accepted P10 and its acknowledgement was dropped. The journal went `signed > broadcast_unknown`, with one attempt and no second signature or broadcast. After a restart, startup reconciliation did not deliver it. `recover_payment` with the original requestId and txHash delivered it, with a `receipt_by_original_tx_hash` recovery record, and both disagreement ledgers stayed empty.
+- **Scenario 4:** Codex paid (P9) after Claude was revoked and Codex's generation 3 was created.
+
+**Known gaps (not hidden)**
+1. **P1** was delivered by the stale pre-H5 Provider, so its audit has no `settlementEvidence`. The post-hoc check agrees, but it is not an H5-gated delivery.
+2. **Scenario 3 has no captured Claude `pay_and_call` refusal.** The attempt window (about 20 s) passed before the Claude instruction was sent. Only chain simulations (the watcher log) show `VelocityCapExceeded`. This was accepted by the Owner.
+3. **P10's proxy counters were not captured:** the proxy's stats file was deleted before the proxy was stopped. The one-broadcast conclusion rests on the chain (one transaction, nonce 4 → 5), the single journal attempt and the recovery record.
+4. **No "3x baseline" exception:** rule R1 needs at least 3 receipts in the baseline window; Codex had 2. The dashboard read "insufficient baseline", and nothing was fabricated.
+5. **The dashboard summary "Codex continued paying after Claude was revoked"** did not appear for P9.
+6. **The live demo took longer than planned,** and several live attempts failed safely and were corrected: an out-of-gas O4 attempt, a Provider that stopped twice, and a Codex argument type error. None of them moved funds.

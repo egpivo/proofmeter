@@ -105,7 +105,7 @@ Three different things:
 
 Observed with this repo’s Node `node:sqlite` runtime (see integration test “reads committed audits that remain only in an uncheckpointed WAL”):
 
-- Opening `{ readOnly: true }` on a WAL database **does not** checkpoint (`PRAGMA wal_checkpoint(PASSIVE)` still reports outstanding log pages; `-wal` bytes stay put).
+- Opening `{ readOnly: true }` on a WAL database **does not** checkpoint. Inspect with `PRAGMA wal_checkpoint(NOOP)` (`log > checkpointed`). Do not use `PASSIVE` as an observation: PASSIVE attempts to checkpoint. `immutable=1` is not used.
 - SQLite WAL uses a shared-memory `-shm` file. If the writer already created `-shm`, a reader attaches to it. If `-shm` is missing, SQLite may create one in the **same directory as the database** even for a read-only connection (lock state, not application INSERT). That is why `plugin-data/<runtime>/` (or whichever directory holds `MCP_DB`) may still need write permission for sidecars, even though the plugin must not INSERT/UPDATE payment rows.
 - If `-wal` already exists, do not delete it while a writer is live. If neither sidecar exists, the reader still sees data that has been checkpointed into the main file; uncheckpointed commits would be invisible without the WAL.
 

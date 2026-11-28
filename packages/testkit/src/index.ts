@@ -149,7 +149,9 @@ export async function deployFixture(rpcUrl: string, o: FixtureOptions = {}): Pro
     });
     const hash = await w.writeContract(request);
     const r = await publicClient.waitForTransactionReceipt({ hash });
-    if (r.status !== "success") throw new Error(`${functionName} failed`);
+    if (r.status !== "success") {
+      throw new Error(`${functionName} failed status=${r.status} block=${r.blockNumber} hash=${hash}`);
+    }
     return hash;
   };
 

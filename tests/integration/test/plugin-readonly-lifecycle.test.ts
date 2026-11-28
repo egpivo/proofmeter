@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -380,7 +381,8 @@ describe("N1 plugin_readonly lifecycle", () => {
     const mcpDb = join(home, ".proofmeter", "plugin-data", "claude", "mcp-claude.sqlite");
     const seeded = seedJournal(mcpDb, fx.accounts.claude.address);
     writeBinding(home, fx.accounts.claude.address, mcpDb);
-    seeded.audits.db.exec("PRAGMA wal_autocheckpoint=0;");
+    // Baseline: move schema/seed rows into the main file, then freeze checkpointing.
+    seeded.audits.db.exec("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA wal_autocheckpoint=0;");
     const requestId = `0x${"ab".repeat(32)}`;
     seeded.audits.put(sampleAudit(fx.accounts.claude.address, requestId));
     const walPath = `${mcpDb}-wal`;
@@ -388,12 +390,19 @@ describe("N1 plugin_readonly lifecycle", () => {
     expect(statSync(walPath).size).toBeGreaterThan(32);
     const walMagic = readFileSync(walPath).readUInt32BE(0);
     expect([0x377f0682, 0x377f0683]).toContain(walMagic);
-    const ckpt = seeded.audits.db.prepare("PRAGMA wal_checkpoint(PASSIVE)").get() as {
-      busy: number;
-      log: number;
-      checkpointed: number;
-    };
-    expect(ckpt.log).toBeGreaterThan(0);
+    const beforeNoop = walNoop(seeded.audits.db);
+    expect(beforeNoop.log).toBeGreaterThan(beforeNoop.checkpointed);
+    const copy = join(home, "main-file-only.sqlite");
+    copyFileSync(mcpDb, copy);
+    const copyDb = new DatabaseSync(copy, { readOnly: true });
+    try {
+      const copied = copyDb
+        .prepare("SELECT 1 AS ok FROM audits WHERE request_id = ?")
+        .get(requestId.toLowerCase());
+      expect(copied).toBeUndefined();
+    } finally {
+      copyDb.close();
+    }
     const walBefore = fileHash(walPath);
     const dbBefore = fileHash(mcpDb);
     const shmBefore = fileHash(`${mcpDb}-shm`);
@@ -406,18 +415,31 @@ describe("N1 plugin_readonly lifecycle", () => {
     } finally {
       await client.close();
     }
-    const ckptAfter = seeded.audits.db.prepare("PRAGMA wal_checkpoint(PASSIVE)").get() as {
-      log: number;
-    };
-    expect(ckptAfter.log).toBeGreaterThan(0);
+    const afterNoop = walNoop(seeded.audits.db);
+    expect(afterNoop.log).toBeGreaterThan(afterNoop.checkpointed);
+    expect(afterNoop.log).toBe(beforeNoop.log);
+    expect(afterNoop.checkpointed).toBe(beforeNoop.checkpointed);
     expect(fileHash(walPath)).toBe(walBefore);
     expect(fileHash(mcpDb)).toBe(dbBefore);
     expect(seeded.journal.holdsLease(fx.accounts.claude.address, "plugin")).toBe(false);
+    const shmAfter = fileHash(`${mcpDb}-shm`);
+    // SHM holds WAL locks; a reader may attach without checkpointing. Application tables must not change.
+    if (shmBefore !== shmAfter) {
+      expect(fileHash(mcpDb)).toBe(dbBefore);
+      expect(fileHash(walPath)).toBe(walBefore);
+    }
     seeded.audits.close();
     rmSync(home, { recursive: true, force: true });
-    void shmBefore;
   });
 });
+
+function walNoop(db: DatabaseSync): { busy: number; log: number; checkpointed: number } {
+  return db.prepare("PRAGMA wal_checkpoint(NOOP)").get() as {
+    busy: number;
+    log: number;
+    checkpointed: number;
+  };
+}
 
 function sampleAudit(session: string, requestId: string): AuditRecord {
   const z = `0x${"00".repeat(20)}`;

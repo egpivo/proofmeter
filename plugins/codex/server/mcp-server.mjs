@@ -46408,6 +46408,69 @@ var init_dist = __esm({
   }
 });
 
+// packages/mcp-server/src/audit-store.ts
+import { existsSync } from "node:fs";
+import { DatabaseSync as DatabaseSync3 } from "node:sqlite";
+var AuditStore;
+var init_audit_store = __esm({
+  "packages/mcp-server/src/audit-store.ts"() {
+    "use strict";
+    init_dist();
+    AuditStore = class _AuditStore {
+      db;
+      readOnly;
+      constructor(path, opts = {}) {
+        this.readOnly = opts.readOnly === true;
+        if (this.readOnly) {
+          if (!existsSync(path)) {
+            throw new Error(
+              `proofmeter plugin: audit database does not exist (${path}); plugin will not create it`
+            );
+          }
+          this.db = new DatabaseSync3(path, { readOnly: true });
+          return;
+        }
+        this.db = new DatabaseSync3(path);
+        this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
+      CREATE TABLE IF NOT EXISTS audits (request_id TEXT PRIMARY KEY, tx_hash TEXT NOT NULL, session TEXT NOT NULL,
+        stored_at INTEGER NOT NULL, audit_json TEXT NOT NULL);`);
+      }
+      static openReadOnly(path) {
+        return new _AuditStore(path, { readOnly: true });
+      }
+      put(a) {
+        if (this.readOnly) throw new Error("proofmeter plugin: audit store is read-only");
+        this.db.prepare(
+          "INSERT OR IGNORE INTO audits (request_id, tx_hash, session, stored_at, audit_json) VALUES (?,?,?,?,?)"
+        ).run(
+          a.requestId.toLowerCase(),
+          a.transactionHash.toLowerCase(),
+          a.session.toLowerCase(),
+          Math.floor(Date.now() / 1e3),
+          JSON.stringify(a)
+        );
+      }
+      get(requestId) {
+        if (!this.hasAuditsTable()) return void 0;
+        const r = this.db.prepare("SELECT audit_json FROM audits WHERE request_id = ?").get(requestId.toLowerCase());
+        return r ? AuditRecordSchema.parse(JSON.parse(r.audit_json)) : void 0;
+      }
+      listForSession(session, limit = 50) {
+        if (!this.hasAuditsTable()) return [];
+        const rows = this.db.prepare("SELECT audit_json FROM audits WHERE session = ? ORDER BY stored_at DESC, rowid DESC LIMIT ?").all(session.toLowerCase(), limit);
+        return rows.map((r) => AuditRecordSchema.parse(JSON.parse(r.audit_json)));
+      }
+      close() {
+        this.db.close();
+      }
+      hasAuditsTable() {
+        const r = this.db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'audits'").get();
+        return r !== void 0;
+      }
+    };
+  }
+});
+
 // packages/mcp-server/src/finality.ts
 async function finalHead(client, p) {
   try {
@@ -47017,6 +47080,7 @@ var init_agent = __esm({
     "use strict";
     init_dist();
     init_esm();
+    init_audit_store();
     init_finality();
     init_journal();
     init_signing_boundary();
@@ -47101,15 +47165,36 @@ var init_agent = __esm({
     ProofMeterAgent = class {
       constructor(o) {
         this.o = o;
-        this.journal = o.journal ?? new PaymentJournal(o.audits.db);
+        this.capability = o.capability ?? "owner_live";
+        if (this.capability === "plugin_readonly") {
+          if (!o.mcpDbPath) throw new Error("plugin_readonly requires mcpDbPath");
+          this.journalImpl = void 0;
+        } else {
+          if (!o.audits) throw new Error("owner_live requires an AuditStore");
+          this.journalImpl = o.journal ?? new PaymentJournal(o.audits.db);
+        }
       }
       o;
-      journal;
+      capability;
+      journalImpl;
       /** In-process queue; cross-process admission is the session lease in the journal database. */
       lock = Promise.resolve();
       /** Lease owner identity of this agent instance (not the session key). */
       owner = randomUUID2();
       leaseLost = false;
+      requireAudits() {
+        if (!this.o.audits) throw new Error("owner_live requires an AuditStore");
+        return this.o.audits;
+      }
+      /** Owner-live payment journal. Unavailable in plugin_readonly (never opened). */
+      get journal() {
+        if (!this.journalImpl) {
+          throw new PaymentRefused("plugin_readonly", "preflight", "plugin has no payment journal", {
+            transactionState: "not_signed"
+          });
+        }
+        return this.journalImpl;
+      }
       get finality() {
         return this.o.finality ?? DEFAULT_FINALITY;
       }
@@ -47120,10 +47205,19 @@ var init_agent = __esm({
        * A process killed while holding it blocks the session only until the lease expires.
        */
       withSession(fn) {
+        if (this.capability === "plugin_readonly" || !this.journalImpl) {
+          throw new PaymentRefused(
+            "plugin_readonly",
+            "preflight",
+            "plugin cannot acquire a session payment lease",
+            { transactionState: "not_signed" }
+          );
+        }
+        const journal = this.journalImpl;
         const run = this.lock.then(async () => {
           const ttl = this.o.leaseTtlMs ?? 3e4;
           const deadline = Date.now() + (this.o.leaseWaitMs ?? 2e4);
-          while (!this.journal.acquireLease(this.address, this.owner, ttl)) {
+          while (!journal.acquireLease(this.address, this.owner, ttl)) {
             if (Date.now() >= deadline)
               throw new PaymentRefused(
                 "session_busy",
@@ -47136,7 +47230,7 @@ var init_agent = __esm({
           const hb = setInterval(
             () => {
               try {
-                if (!this.journal.renewLease(this.address, this.owner, ttl)) this.leaseLost = true;
+                if (!journal.renewLease(this.address, this.owner, ttl)) this.leaseLost = true;
               } catch {
                 this.leaseLost = true;
               }
@@ -47149,7 +47243,7 @@ var init_agent = __esm({
           } finally {
             clearInterval(hb);
             try {
-              this.journal.releaseLease(this.address, this.owner);
+              journal.releaseLease(this.address, this.owner);
             } catch {
             }
           }
@@ -47267,13 +47361,15 @@ var init_agent = __esm({
       }
       // ------------------------------------------------------------------ pay_and_call
       async payAndCall(resourcePath, maxAmountRaw) {
+        if (this.capability === "plugin_readonly") {
+          throw new PaymentRefused("plugin_readonly", "preflight", "ordinary plugin cannot quote or pay", {
+            transactionState: "not_signed"
+          });
+        }
         if (this.o.signer.kind === "readonly") {
-          throw new PaymentRefused(
-            "signing_not_allowed",
-            "preflight",
-            "ordinary plugin cannot quote or pay",
-            { transactionState: "not_signed" }
-          );
+          throw new PaymentRefused("signing_not_allowed", "preflight", "ordinary plugin cannot quote or pay", {
+            transactionState: "not_signed"
+          });
         }
         return this.withSession(() => this.payAndCallExclusive(resourcePath, maxAmountRaw));
       }
@@ -47351,6 +47447,11 @@ var init_agent = __esm({
        * or broadcasts. Returns the journal rows' states afterwards.
        */
       async reconcilePending() {
+        if (this.capability === "plugin_readonly") {
+          throw new PaymentRefused("plugin_readonly", "preflight", "plugin cannot run startup reconciliation", {
+            transactionState: "not_signed"
+          });
+        }
         return this.withSession(async () => {
           await this.resumeUnresolved(void 0).catch(() => void 0);
           return this.journal.unresolved(this.address).map((r) => ({ requestId: r.requestId, state: r.state, txHash: r.txHash }));
@@ -47612,6 +47713,11 @@ var init_agent = __esm({
        * stored audit. Anything else is refused with the payment still standing.
        */
       async recoverPayment(requestId, txHash) {
+        if (this.capability === "plugin_readonly") {
+          throw new PaymentRefused("plugin_readonly", "preflight", "plugin cannot recover payments", {
+            transactionState: "not_signed"
+          });
+        }
         return this.withSession(async () => {
           const row = this.journal.get(requestId);
           const ids = { requestId, txHash };
@@ -47649,7 +47755,7 @@ var init_agent = __esm({
       }
       /** Delivered earlier (e.g. before a crash): re-fetch via the Provider's idempotent replay; never pays. */
       async replayDelivered(row) {
-        const stored = this.o.audits.get(row.requestId);
+        const stored = this.requireAudits().get(row.requestId);
         const txHash = row.txHash;
         const target = resolveProviderResource(row.providerUrl, row.resource);
         const ids = { requestId: row.requestId, txHash, transactionState: "delivered" };
@@ -48169,6 +48275,7 @@ var init_agent = __esm({
         const delivered = this.journal.tx(() => {
           if (!this.journal.transition(row.requestId, ["rpc_verified"], "delivered", { reason: null }))
             return false;
+          if (!this.o.audits) throw new Error("owner_live requires an AuditStore");
           this.o.audits.put(audit);
           return true;
         });
@@ -48252,28 +48359,33 @@ var init_agent = __esm({
       // ------------------------------------------------------------------ get_receipts
       async getReceipts(limit = 20) {
         const { cfg, publicClient } = this.o;
-        const audits = this.o.audits.listForSession(this.address, limit);
-        const out = [];
-        for (const a of audits) {
-          const v = await verifyPayment(
-            publicClient,
-            cfg,
-            {
-              requestId: a.requestId,
-              serviceId: a.serviceId,
-              amountRaw: BigInt(a.amountRaw),
-              serviceVersion: a.serviceVersion,
-              payee: a.payee
-            },
-            a.transactionHash
-          );
-          out.push({
-            verification: v.status,
-            failedChecks: v.checks.filter((c) => !c.ok).map((c) => c.id),
-            audit: a
-          });
+        const store = this.capability === "plugin_readonly" ? AuditStore.openReadOnly(this.o.mcpDbPath) : this.o.audits;
+        try {
+          const audits = store.listForSession(this.address, limit);
+          const out = [];
+          for (const a of audits) {
+            const v = await verifyPayment(
+              publicClient,
+              cfg,
+              {
+                requestId: a.requestId,
+                serviceId: a.serviceId,
+                amountRaw: BigInt(a.amountRaw),
+                serviceVersion: a.serviceVersion,
+                payee: a.payee
+              },
+              a.transactionHash
+            );
+            out.push({
+              verification: v.status,
+              failedChecks: v.checks.filter((c) => !c.ok).map((c) => c.id),
+              audit: a
+            });
+          }
+          return { session: this.address, count: out.length, receipts: out };
+        } finally {
+          if (this.capability === "plugin_readonly") store.close();
         }
-        return { session: this.address, count: out.length, receipts: out };
       }
     };
   }
@@ -64047,6 +64159,7 @@ __export(tools_exports, {
 });
 function createMcpServer(agent) {
   const server = new McpServer({ name: "proofmeter", version: "0.3.0" });
+  const pluginReadonly = agent.capability === "plugin_readonly";
   server.registerTool(
     "list_services",
     {
@@ -64079,42 +64192,44 @@ function createMcpServer(agent) {
       }
     }
   );
-  server.registerTool(
-    "pay_and_call",
-    {
-      title: "Pay and call a paid resource",
-      description: "Requests a resource, validates the HTTP 402 payment requirement, checks session/allowlist/budget, simulates and submits PolicyVault.pay with this runtime's session key, then claims the resource and returns it with a verified audit JSON. Fails closed on any mismatch.",
-      inputSchema: {
-        resource: external_exports.string().regex(/^\/(?!\/)[A-Za-z0-9/_-]{1,200}$/).describe("Provider path, e.g. /v1/market-data/ETH"),
-        maxAmountRaw: external_exports.string().regex(/^[0-9]+$/).optional().describe("Refuse to pay more than this many raw token units")
+  if (!pluginReadonly)
+    server.registerTool(
+      "pay_and_call",
+      {
+        title: "Pay and call a paid resource",
+        description: "Requests a resource, validates the HTTP 402 payment requirement, checks session/allowlist/budget, simulates and submits PolicyVault.pay with this runtime's session key, then claims the resource and returns it with a verified audit JSON. Fails closed on any mismatch.",
+        inputSchema: {
+          resource: external_exports.string().regex(/^\/(?!\/)[A-Za-z0-9/_-]{1,200}$/).describe("Provider path, e.g. /v1/market-data/ETH"),
+          maxAmountRaw: external_exports.string().regex(/^[0-9]+$/).optional().describe("Refuse to pay more than this many raw token units")
+        }
+      },
+      async ({ resource, maxAmountRaw }) => {
+        try {
+          return json2(await agent.payAndCall(resource, maxAmountRaw ? BigInt(maxAmountRaw) : void 0));
+        } catch (e) {
+          return fail(e);
+        }
       }
-    },
-    async ({ resource, maxAmountRaw }) => {
-      try {
-        return json2(await agent.payAndCall(resource, maxAmountRaw ? BigInt(maxAmountRaw) : void 0));
-      } catch (e) {
-        return fail(e);
+    );
+  if (!pluginReadonly)
+    server.registerTool(
+      "recover_payment",
+      {
+        title: "Recover an earlier payment (recovery-only)",
+        description: "Returns the resource and audit of an EARLIER payment identified by its original requestId and txHash (e.g. after a lost broadcast acknowledgement or a restart). Never quotes, signs or broadcasts; an unresolved or held payment is reported, never paid again.",
+        inputSchema: {
+          requestId: external_exports.string().regex(/^0x[0-9a-fA-F]{64}$/),
+          txHash: external_exports.string().regex(/^0x[0-9a-fA-F]{64}$/)
+        }
+      },
+      async ({ requestId, txHash }) => {
+        try {
+          return json2(await agent.recoverPayment(requestId, txHash));
+        } catch (e) {
+          return fail(e);
+        }
       }
-    }
-  );
-  server.registerTool(
-    "recover_payment",
-    {
-      title: "Recover an earlier payment (recovery-only)",
-      description: "Returns the resource and audit of an EARLIER payment identified by its original requestId and txHash (e.g. after a lost broadcast acknowledgement or a restart). Never quotes, signs or broadcasts; an unresolved or held payment is reported, never paid again.",
-      inputSchema: {
-        requestId: external_exports.string().regex(/^0x[0-9a-fA-F]{64}$/),
-        txHash: external_exports.string().regex(/^0x[0-9a-fA-F]{64}$/)
-      }
-    },
-    async ({ requestId, txHash }) => {
-      try {
-        return json2(await agent.recoverPayment(requestId, txHash));
-      } catch (e) {
-        return fail(e);
-      }
-    }
-  );
+    );
   server.registerTool(
     "get_receipts",
     {
@@ -64177,7 +64292,7 @@ var init_tools = __esm({
 });
 
 // packages/mcp-server/src/main.ts
-import { existsSync, mkdirSync as mkdirSync2, readFileSync as readFileSync3 } from "node:fs";
+import { existsSync as existsSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync3 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname as dirname3, join as join2 } from "node:path";
 
@@ -64692,41 +64807,14 @@ var TelemetryStore = class {
 // packages/mcp-server/src/main.ts
 init_esm();
 init_agent();
+init_audit_store();
 
-// packages/mcp-server/src/audit-store.ts
-init_dist();
-import { DatabaseSync as DatabaseSync3 } from "node:sqlite";
-var AuditStore = class {
-  db;
-  constructor(path) {
-    this.db = new DatabaseSync3(path);
-    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
-      CREATE TABLE IF NOT EXISTS audits (request_id TEXT PRIMARY KEY, tx_hash TEXT NOT NULL, session TEXT NOT NULL,
-        stored_at INTEGER NOT NULL, audit_json TEXT NOT NULL);`);
-  }
-  put(a) {
-    this.db.prepare(
-      "INSERT OR IGNORE INTO audits (request_id, tx_hash, session, stored_at, audit_json) VALUES (?,?,?,?,?)"
-    ).run(
-      a.requestId.toLowerCase(),
-      a.transactionHash.toLowerCase(),
-      a.session.toLowerCase(),
-      Math.floor(Date.now() / 1e3),
-      JSON.stringify(a)
-    );
-  }
-  get(requestId) {
-    const r = this.db.prepare("SELECT audit_json FROM audits WHERE request_id = ?").get(requestId.toLowerCase());
-    return r ? AuditRecordSchema.parse(JSON.parse(r.audit_json)) : void 0;
-  }
-  listForSession(session, limit = 50) {
-    const rows = this.db.prepare("SELECT audit_json FROM audits WHERE session = ? ORDER BY stored_at DESC, rowid DESC LIMIT ?").all(session.toLowerCase(), limit);
-    return rows.map((r) => AuditRecordSchema.parse(JSON.parse(r.audit_json)));
-  }
-  close() {
-    this.db.close();
-  }
-};
+// packages/mcp-server/src/capability.ts
+function parseProofmeterCapability(raw) {
+  if (raw === void 0 || raw === "") return "owner_live";
+  if (raw === "plugin_readonly" || raw === "owner_live") return raw;
+  throw new Error(`unknown PROOFMETER_CAPABILITY ${raw} (expected plugin_readonly or owner_live)`);
+}
 
 // packages/mcp-server/src/keystore-signer.ts
 init_dist();
@@ -65066,8 +65154,7 @@ function bindSessionDatabase(registryDir, session, dbPath, opts = {}) {
   const file2 = join(registryDir, `${session.toLowerCase()}.json`);
   const existing = readExistingBinding(file2);
   if (existing.kind === "ok") {
-    if (existing.journal !== canonical)
-      throw mismatchError(session, existing.journal, canonical, file2);
+    if (existing.journal !== canonical) throw mismatchError(session, existing.journal, canonical, file2);
     return canonical;
   }
   if (existing.kind === "unreadable") {
@@ -65093,12 +65180,7 @@ function bindSessionDatabase(registryDir, session, dbPath, opts = {}) {
   }
   const raced = readExistingBinding(file2);
   if (raced.kind === "ok" && raced.journal === canonical) return canonical;
-  throw mismatchError(
-    session,
-    raced.kind === "ok" ? raced.journal : "(unreadable binding)",
-    canonical,
-    file2
-  );
+  throw mismatchError(session, raced.kind === "ok" ? raced.journal : "(unreadable binding)", canonical, file2);
 }
 function canonicalJournalPath(dbPath) {
   const abs = resolve3(dbPath);
@@ -65179,16 +65261,24 @@ async function main() {
   const mcpDb = process.env.MCP_DB ?? `.proofmeter/mcp-${runtime}.sqlite`;
   const opsDb = process.env.OPS_DB ?? ".proofmeter/ops.sqlite";
   const ledgerDb = process.env.PROOFMETER_DISAGREEMENT_DB ?? join2(dirname3(mcpDb), `disagreements-${runtime}.sqlite`);
-  const pluginReadonly = process.env.PROOFMETER_SIGNER === "readonly";
-  for (const p of [mcpDb, opsDb, ledgerDb]) {
-    const d = dirname3(p);
-    if (!existsSync(d)) {
-      if (pluginReadonly) {
+  const capability = parseProofmeterCapability(process.env.PROOFMETER_CAPABILITY);
+  const pluginReadonly = capability === "plugin_readonly";
+  if (pluginReadonly && process.env.PROOFMETER_SIGNER !== "readonly") {
+    throw new Error("plugin_readonly requires PROOFMETER_SIGNER=readonly");
+  }
+  if (!pluginReadonly) {
+    for (const p of [mcpDb, opsDb, ledgerDb]) {
+      const d = dirname3(p);
+      if (!existsSync2(d)) mkdirSync2(d, { recursive: true });
+    }
+  } else {
+    for (const p of [mcpDb]) {
+      const d = dirname3(p);
+      if (!existsSync2(d)) {
         throw new Error(
           `proofmeter plugin: directory ${d} must already exist (plugin will not create ~/.proofmeter paths)`
         );
       }
-      mkdirSync2(d, { recursive: true });
     }
   }
   bindSessionDatabase(
@@ -65202,25 +65292,35 @@ async function main() {
     transport: http(cfg.rpcUrl)
   });
   const signer = await buildSigner(cfg, publicClient, addr2);
-  const agent = new ProofMeterAgent({
+  const agent = pluginReadonly ? new ProofMeterAgent({
     cfg,
     publicClient,
     signer,
     runtime,
     providerUrl: process.env.PROOFMETER_PROVIDER_URL ?? "http://127.0.0.1:8402",
+    capability: "plugin_readonly",
+    mcpDbPath: mcpDb
+  }) : new ProofMeterAgent({
+    cfg,
+    publicClient,
+    signer,
+    runtime,
+    providerUrl: process.env.PROOFMETER_PROVIDER_URL ?? "http://127.0.0.1:8402",
+    capability: "owner_live",
     audits: new AuditStore(mcpDb),
     telemetry: new TelemetryStore(opsDb),
-    // a separate file: refused if it aliases the payment journal or the telemetry database
     disagreements: new DisagreementLedger(ledgerDb, { mustNotAlias: [mcpDb, opsDb] })
   });
-  try {
-    const open2 = await agent.reconcilePending();
-    if (open2.length > 0)
-      console.error(`${open2.length} payment(s) still unresolved; new payments are held until reconciled`);
-  } catch (e) {
-    console.error(
-      `startup reconciliation unavailable: ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`
-    );
+  if (!pluginReadonly) {
+    try {
+      const open2 = await agent.reconcilePending();
+      if (open2.length > 0)
+        console.error(`${open2.length} payment(s) still unresolved; new payments are held until reconciled`);
+    } catch (e) {
+      console.error(
+        `startup reconciliation unavailable: ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`
+      );
+    }
   }
   const { createMcpServer: createMcpServer2 } = await Promise.resolve().then(() => (init_tools(), tools_exports));
   await createMcpServer2(agent).connect(new StdioServerTransport());

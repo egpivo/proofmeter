@@ -146,6 +146,7 @@ describe("plugin env isolation", () => {
     isolatePluginEnv(env, { runtime: "claude", home });
     expect(env.PROOFMETER_ENABLE_LIVE_SIGNING).toBeUndefined();
     expect(env.PROOFMETER_SIGNER).toBe("readonly");
+    expect(env.PROOFMETER_CAPABILITY).toBe("plugin_readonly");
     expect(env.PROOFMETER_KEYSTORE_PATH).toBeUndefined();
     expect(env.PROOFMETER_KEYSTORE_PASSWORD_FILE).toBeUndefined();
     expect(env.PROOFMETER_SESSION_ADDRESS).toBe(SESSION);
@@ -195,6 +196,7 @@ describe("plugin env isolation", () => {
     chmodSync(data, 0o700);
     isolatePluginEnv(env, { runtime: "codex", home });
     expect(env.PROOFMETER_SIGNER).toBe("readonly");
+    expect(env.PROOFMETER_CAPABILITY).toBe("plugin_readonly");
     rmSync(home, { recursive: true, force: true });
   });
 
@@ -231,7 +233,10 @@ describe("plugin env isolation", () => {
     writeFileSync(join(live, "escape.sqlite-wal"), "w");
     symlinkSync(join(live, "escape.sqlite-wal"), join(data, "mcp-codex.sqlite-wal"));
     expect(() =>
-      isolatePluginEnv({ PROOFMETER_SESSION_ADDRESS: SESSION, MCP_DB: join(data, "mcp-codex.sqlite") }, { runtime: "codex", home }),
+      isolatePluginEnv(
+        { PROOFMETER_SESSION_ADDRESS: SESSION, MCP_DB: join(data, "mcp-codex.sqlite") },
+        { runtime: "codex", home },
+      ),
     ).toThrow(/symlink/);
     expect(() =>
       isolatePluginEnv(
@@ -247,9 +252,9 @@ describe("plugin env isolation", () => {
     chmodSync(join(elsewhere, "codex"), 0o700);
     rmSync(join(home, ".proofmeter", "plugin-data"), { recursive: true, force: true });
     symlinkSync(elsewhere, join(home, ".proofmeter", "plugin-data"));
-    expect(() => isolatePluginEnv({ PROOFMETER_SESSION_ADDRESS: SESSION }, { runtime: "codex", home })).toThrow(
-      /symlink/,
-    );
+    expect(() =>
+      isolatePluginEnv({ PROOFMETER_SESSION_ADDRESS: SESSION }, { runtime: "codex", home }),
+    ).toThrow(/symlink/);
     rmSync(elsewhere, { recursive: true, force: true });
     rmSync(home, { recursive: true, force: true });
   });

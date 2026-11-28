@@ -247,3 +247,194 @@ All on chain 44005. Every successful receipt was checked against its prepared ca
 - **Claude:** generation 3, 0 / 60,000, `canPayNow: true`, simulated payment would succeed.
 - **Codex:** generation 2, 0 / 60,000, `canPayNow: true`, simulated payment would succeed.
 - **Live signing:** disabled and unconfigured; no MCP server running.
+
+## 11. P1 run sheet (prepared 2026-11-27; executed, see section 12)
+P1 is the first demo payment: Claude, generation 3, one `pay_and_call` of 10,000 raw through **real Claude Code**. This sheet is not authorization. The Owner approves the run explicitly, and approves the payment again at the Claude Code permission prompt.
+
+### 11.1 Read-only baseline (verified before P1)
+The read-only Provider, ops indexer and dashboard run on the approved persistent paths. No MCP server is running, and live signing is off.
+
+| Item | Observed (block ≈ 4,247,390) |
+|---|---|
+| Provider `127.0.0.1:8402` | `/health` → chain 44005, vault `0xc94a…47A0`. `PROVIDER_DB=<HOME>/.proofmeter/live/provider-aevum.sqlite`. The H5 explorer is mandatory and pinned to `https://explorer-test.qday.info` |
+| Ops indexer `127.0.0.1:8403` | indexed from the deployment block, `status: ok`. `INDEXER_DB`, `OPS_DB` under `<HOME>/.proofmeter/live/`; `PROOFMETER_SUMMARY_PROFILE=demo`; `POLL_SECONDS=2` |
+| Dashboard `127.0.0.1:5173` | Vite dev server, proxying `/ops` to 8403 |
+| Owner cap / spent / remaining | 0.140000 / 0.040000 / **0.100000** tUSD8 (140,000 / 40,000 / 100,000 raw) |
+| Vault balance | **0.100000** tUSD8 (100,000 raw) |
+| Velocity | cap **0.030000** tUSD8 (30,000 raw), half-life **120 s**, accumulator ≈ 0 |
+| Claude | **generation 3**, spent 0 of 0.060000 tUSD8, per-tx cap 0.010000, active, expiry 2026-12-12 |
+| Codex | **generation 2**, spent 0 of 0.060000, per-tx cap 0.010000, active, same expiry |
+
+**Dashboard checks (rendered in a browser):**
+- **Shared budget bar:** Claude 0.02 (2 receipts: M1 plus the 2026-11-23 smoke test) + Codex 0.02 (2) + Remaining 0.10 = OwnerCap 0.14, matching `ownerSpent − receipts = 0`.
+- **Velocity gauge:** accumulator 0.000002 against a 0.03 cap, with a projection labelled "Derived projection assuming no new payments (not historical observations)".
+- **Timeline:** 9 events; each payment and revocation links to `explorer-test.qday.info/tx/<hash>`, including M1 (`0xc50573…cc4ee9`) and O5 (`0x31df50…ccce6c`).
+- **Provenance labels:** "On-chain fact" for chain reads and events, and "Derived summary" for projections and rate summaries. The receipts table shows "Receipt ↔ Transfer verified", which is the indexer's own chain-level check. **M1 is not shown as explorer-corroborated**: H5 delivery evidence (`settlementEvidence`) isn't displayed on the dashboard at all.
+
+**Observations to keep in mind (no code changed):**
+1. **Reconciliation label.** The "segments may be incomplete" note appears whenever the indexer checkpoint is behind the head, which is nearly always on a chain with 1 s blocks. The difference figure (`ownerSpent − receipts = 0`) is exact; treat the label as conservative.
+2. **Timeline.** It lists payments and revocations only. `createSession` events (O6 and O7) are not shown.
+3. **Console.** React logs a duplicate-key warning for two identical "Claude session was revoked successfully" summary lines (two real revocations). It's cosmetic.
+4. **Deny rules.** `~/.claude/settings.json` has **no** `permissions.deny` rules, so the keystore and secrets path protections are not active. Section 11.3 adds them for the run only.
+
+### 11.2 Preconditions the Owner must complete first
+- Nothing in the P1 run needs Codex. The Codex steps in section 5.1 are needed before P2.
+- `~/.foundry/keystores/pm-claude` is `0600` and `~/.proofmeter/secrets/pm-claude.password` is `0600` (both verified by listing).
+- Claude's session binding stays `~/.proofmeter/sessions/0xaff4….json` → `<HOME>/.proofmeter/live/mcp-claude-aevum.sqlite`. The same `MCP_DB` value is used in the config below.
+
+### 11.3 Per-run files (create only after approval; mode 0600; paths only, no secrets)
+```zsh
+umask 077; export L=$HOME/.proofmeter/live; mkdir -p $L/run && chmod 700 $L/run
+```
+`$L/run/claude-mcp.json` (replace `<HOME>` and `<REPO>` with absolute paths; `$HOME` is not expanded here):
+```json
+{ "mcpServers": { "proofmeter-claude": {
+  "command": "node", "args": ["<REPO>/packages/mcp-server/dist/main.js"],
+  "env": {
+    "PROOFMETER_RUNTIME": "claude",
+    "PROOFMETER_SESSION_ADDRESS": "0xaFF4162a12273309944E3a9E018b9e3E1c269eCA",
+    "PROOFMETER_SIGNER": "keystore",
+    "PROOFMETER_KEYSTORE_PATH": "<HOME>/.foundry/keystores/pm-claude",
+    "PROOFMETER_KEYSTORE_PASSWORD_FILE": "<HOME>/.proofmeter/secrets/pm-claude.password",
+    "PROOFMETER_ENABLE_LIVE_SIGNING": "44005",
+    "PROOFMETER_MAX_PAYMENT_RAW": "10000",
+    "PROOFMETER_MAX_FEE_WEI": "2000000000000000",
+    "PROOFMETER_PROVIDER_URL": "http://127.0.0.1:8402",
+    "MCP_DB": "<HOME>/.proofmeter/live/mcp-claude-aevum.sqlite",
+    "OPS_DB": "<HOME>/.proofmeter/live/ops-aevum.sqlite",
+    "PROOFMETER_DISAGREEMENT_DB": "<HOME>/.proofmeter/live/disagreements-claude.sqlite"
+  } } } }
+```
+`$L/run/claude-settings.json` (per-run deny rules; path rules don't fence the shell completely, so keep Bash prompts on and never auto-approve):
+```json
+{ "permissions": { "deny": [
+  "Read(~/.foundry/keystores/**)", "Read(~/.proofmeter/secrets/**)", "Read(~/.proofmeter/sessions/**)",
+  "Edit(~/.proofmeter/**)", "Write(~/.proofmeter/**)"
+] } }
+```
+
+### 11.4 Launch (Owner terminal; default permission mode, so the payment tool prompts)
+```zsh
+cd <REPO>
+claude --mcp-config $L/run/claude-mcp.json --strict-mcp-config --settings $L/run/claude-settings.json
+```
+`--strict-mcp-config` loads only the ProofMeter server, and nothing is written to user or project MCP settings. Don't use `--allowedTools` or `--permission-mode bypassPermissions`: the Owner must see the prompt for `mcp__proofmeter-claude__pay_and_call` and approve that one call.
+
+Prompt for Claude Code:
+> Call the `pay_and_call` tool of the `proofmeter-claude` MCP server exactly once with resource `/v1/market-data/ETH` and `maxAmountRaw` `10000`. Do not retry, do not call it again, and do not call any other tool except `get_receipts` afterwards. If the result is an error or `pending`, stop and show me the full result.
+
+If the result is `broadcast_unknown` or any pending outcome, **do not rerun `pay_and_call`**. Use `recover_payment` with the original requestId and txHash, or send me the output.
+
+### 11.5 Expected result and post-state (to be verified read-only after the run)
+- **Tool result:** `delivered`, `agentVerification.status` `verified`, a requestId and a transaction hash, and an audit with `settlementEvidence`:
+  - `explorer.status: agree`, origin `https://explorer-test.qday.info`;
+  - `chainIdentity: not_independently_verified`;
+  - `rpc.recheckedBeforeDelivery: true`;
+  - an interpretation stating it is corroboration, not consensus.
+- **Chain:** exactly one successful receipt to the Vault from Claude; one `Receipt` event (session = Claude, generation 3, amount 10,000); one tUSD8 `Transfer` Vault → payee for 10,000; `ownerSpent` 40,000 → **50,000**; Vault 100,000 → **90,000**; payee 40,000 → **50,000**.
+- **Claude session:** generation 3, spent **10,000** of 60,000 (remaining 50,000).
+- **Velocity:** accumulator ≈ 10,000 raw, decaying with a 120 s half-life, against the 30,000 cap.
+- **Codex:** unchanged (generation 2, 0 / 60,000). Owner balance unchanged at 60,000.
+- **Local state:** the Provider quote for the request is `delivered` with that txHash. `mcp-claude-aevum.sqlite` has a new `delivered` journal row, and its session binding is unchanged. The Provider's disagreement ledger and the Claude ledger stay empty.
+- **H5 check (read-only, after the run):** `pnpm --filter @proofmeter/integration-tests h5:m1-check <txHash>` returns `agree`.
+
+### 11.6 Shutdown (after the run, and also if aborted)
+1. Exit Claude Code (`/exit`). Its MCP child ends with it.
+2. `pgrep -fl 'mcp-server/dist/main.js'` must print nothing; `claude mcp list` must show no `proofmeter` entry.
+3. `rm $L/run/claude-mcp.json $L/run/claude-settings.json` (paths only; journals, ledgers and bindings stay).
+4. `unset PROOFMETER_ENABLE_LIVE_SIGNING PROOFMETER_SIGNER PROOFMETER_KEYSTORE_PATH PROOFMETER_KEYSTORE_PASSWORD_FILE` in any terminal that set them.
+5. Leave the Provider, indexer and dashboard running for P2, or stop them with Ctrl-C or `pkill -f 'provider-api/dist/server.js|ops-indexer/dist/main.js'`.
+6. Run the read-only preflight and record the new state.
+
+## 12. P1 executed (2026-11-27): payment correct, but delivered by a stale Provider
+**Payment (verified read-only against the chain):** tx `0xb3319295bec0995af3d5a01e4e835a856560a085204d4106183abd3bf6fe5300`, block 4,258,803, status success, 157,321 gas, Claude nonce 2.
+- **Events:** exactly one tUSD8 `Transfer` (Vault → payee, 10,000) and one Vault `Receipt` (session = Claude, generation 3, requestId `0xa961fa9e…9e8c`).
+- **State:** `ownerSpent` 50,000, Vault 90,000, payee 50,000, Owner 60,000. Claude generation 3 has spent 10,000 of 60,000; Codex is unchanged.
+- **Journal:** the row went `quoted>validated>simulated>signed>pending>confirmed>rpc_verified>delivered`, so one broadcast and no retry. The Agent reported `verified` with 12 of 12 checks.
+
+**What went wrong:** the Provider that served P1 was the M1 Provider, started at 09:32 with the pre-H5 build and the default repo paths (`<REPO>/.proofmeter/provider.sqlite`). The H5-enabled Provider I started failed with `EADDRINUSE`, and the preparation only checked `/health`, which the old process answered. Consequences:
+- The P1 audit has **no `settlementEvidence`**: P1 was verified through the RPC only, like M1. It was not H5-gated.
+- The P1 quote is in `<REPO>/.proofmeter/provider.sqlite` (next to M1's), not in the demo Provider database.
+- A read-only H5 check of the P1 transaction returns **`agree`** (block hash `0x9f4b2e48…ca63`). This is after-the-fact corroboration; P1 is **not** recorded as an H5-verified delivery.
+
+**Fixed:** the old Provider was stopped, and an H5-enabled Provider (pid 44615, started 20:28) now owns port 8402. It has the demo databases open (`provider-aevum.sqlite`, `provider-disagreements-aevum.sqlite`, `ops-aevum.sqlite`), and `/health` reports `ledgerWriteFailures: 0`, which only appears when the ledger is configured.
+
+### 12.1 Provider start check (required before every run)
+`/health` alone is not enough. A stale process answers it identically. Check the listener and its files:
+```zsh
+P=$(lsof -nP -iTCP:8402 -sTCP:LISTEN -t); ps -o pid,lstart,command -p $P
+lsof -p $P | grep '\.sqlite$'        # must list provider-aevum.sqlite, provider-disagreements-aevum.sqlite, ops-aevum.sqlite
+curl -s http://127.0.0.1:8402/health   # must include "ledgerWriteFailures"
+```
+- Also make sure no older Provider, indexer or dashboard is running (`pgrep -fl 'provider-api/dist/server.js'` shows exactly one).
+- Start the Provider in the foreground and watch for "Server listening". An `EADDRINUSE` error means a stale process owns the port.
+- After a payment, confirm `settlementEvidence.explorer.status` is `agree` in the tool result. If it is absent, stop and investigate.
+
+## 13. Scenario 3 (velocity enforcement) plan (executed; results in section 14)
+State before the burst (read-only): P1–P4 delivered with H5 `agree`. `ownerSpent` 80,000, remaining 60,000 (exactly six payments), Vault 60,000, Codex generation 2 spent 30,000, Claude generation 3 spent 10,000. Velocity cap 30,000, half-life 120 s. The accumulator was 4,850 at 13:45:19 UTC and is decaying.
+
+### 13.1 The contract's exact rule
+`_decayedAccumulator() = acc × 2^(−(block.timestamp − lastUpdate) / halfLife)` (UD60x18 `exp2`, rounded down). `pay` allows a payment only if `decayed + amount ≤ baseVelocityCap`, evaluated at the **mined block's timestamp**. So a 10,000 payment is allowed while the decayed accumulator is ≤ 20,000. Time until the accumulator `A` falls to 20,000 is `120 × log2(A / 20,000)` s.
+
+### 13.2 Sequence
+P5, P6, P7 (Codex, 10,000 each) → **Claude attempt** (must revert `VelocityCapExceeded`, a simulation-only refusal) → P8 (Claude, after decay) → then P10, O8–O10 and P9 as in section 4.
+- **Start the burst only from a low accumulator.** The three payments succeed only if the accumulator at P5 is ≤ about 1,900 (10 s gaps), 4,000 (20 s), 6,400 (30 s) or 9,100 (40 s). Recommended: start with ≤ 600, which the decay reaches at about 13:51:20 UTC (303 at 13:53:20, 152 at 13:55:20).
+- **Window for the Claude attempt** (start 600, gap g between P5/P6/P7): the attempt is blocked for 64 s (g = 10), 54 s (20), 45 s (30), 36 s (40), 27 s (50) and 19 s (60) after the P7 block. The measured attempt latency after P7 is 19–29 s (H5 delivery about 8 s, switching terminal and typing "go" 10–20 s, quote and simulation about 1 s). So keep the gap **≤ 40 s**; at 60 s the window is too short.
+- **P8** is allowed once the accumulator is ≤ 20,000 again (about 45 s after P7 at g = 30). After a payment lands near 29,700, the next one needs about 68 s of decay.
+- **Measured latency (journal):** quote → signed about 2 s; mined at signing; confirmed about 2–4 s; with H5, delivered 10–12 s after the quote (6–8 s after confirmation). Without H5 it was 6 s.
+- **Unintended payment risk:** if the attempt lands after the window closes, `pay_and_call` would actually pay 10,000. It takes the slot meant for P8, so the budget still holds, but the demonstration of the block is lost. The watcher shows the remaining window live.
+
+### 13.3 Environments, both staged before the burst
+- **Codex:** the session from P2 stays open (`--no-daemon`, live signing on), with MCP server pid 49437. Each payment still needs a separate "go". `maxAmountRaw` must be a JSON string.
+- **Claude Code:** per-run files exist (`claude-mcp.json`, `claude-settings.json`, mode 0600, paths only). Launch with `claude --mcp-config … --strict-mcp-config --settings …` in a second terminal. Then give it the staged prompt that waits for "go".
+- **Read-only watcher:** `~/.proofmeter/live/run/velocity-watch.sh` prints every 4 s: block, accumulator, seconds until 10,000 is allowed again, `ownerSpent`, and the simulated `pay` result for Claude and Codex. It logs JSONL to `~/.proofmeter/live/run/velocity-evidence-<ts>.jsonl` (mode 0600). It uses no keys: `eth_call` only.
+- **Both MCP servers have live signing on at the same time during the burst.** Exit both and delete the per-run files afterwards.
+- **Before every payment:** the Owner checks the watcher line (`Codex: OK` / the expected result), and approves each payment separately.
+
+### 13.4 Verification of the blocked Claude attempt
+- **Result:** the tool returns `VelocityCapExceeded` (not another policy error), with the meter block.
+- **Chain, unchanged:** Claude's nonce (3), `ownerSpent`, the Vault balance, the Receipt and Transfer events, and Claude's session spent (10,000).
+- **Claude journal:** the new row is pre-sign (`quoted`/`validated`/`simulated` then `rejected`), reason `VelocityCapExceeded`, with no tx hash and no `payment_attempts` row, so nothing was signed or broadcast.
+- **Provider:** one new quote stays `issued`, never settled (the 402 quote is expected).
+- **Dashboard and ledgers:** a blocked entry from off-chain telemetry ("No transaction broadcast — off-chain simulation"); both disagreement ledgers stay empty (a policy denial is not a disagreement).
+
+### 13.5 Why the dashboard says "insufficient baseline"
+Rule R1 (`packages/shared/src/summaries.ts`, demo profile): compare spend in the current window `[now−300 s, now)` with the average per-300-s spend over the baseline `[now−1200 s, now−300 s)`. It needs **at least 3 receipts of that session inside the baseline**, and a non-zero baseline. The exception fires at ratio ≥ 3.
+- **Codex receipts (block time):** P2 13:14:03, P3 13:39:33, P4 13:42:17 (the 2026-11-23 receipts are far outside).
+- **No evaluation time works:** the baseline can hold P3 and P4 (13:47:17–13:59:33 UTC) but never P2, so at most **2** of the 3 required. The dashboard reads "0 receipt(s)" when evaluated at 13:44, because the window excludes the most recent 5 minutes. A burst now would read "2 receipt(s) in baseline, need 3".
+- **Consequence:** the on-chain behavior (three payments, the block, the retry) is unaffected, but the "Codex spent 3x its baseline rate" line will **not** appear. Nothing will be fabricated.
+- **Options:**
+  1. **Accept it (recommended).** The velocity gauge, the blocked timeline entry and the on-chain facts carry scenario 3.
+  2. **Extend the budget:** a third Codex baseline payment inside the same 15-minute window needs a seventh payment (a higher `setOwnerCap` and another `deposit`, each its own Owner approval), and the whole burst would then have to finish by about 13:59:33. Not practical now.
+  3. **Skip live scenario 5** (do it on local Anvil only) to free one payment. The baseline timing is still too tight.
+
+## 14. Full demo results (executed 2026-11-27 to 2026-11-28)
+The sanitized evidence is [`deployments/evidence/aevum-full-demo-evidence.json`](../deployments/evidence/aevum-full-demo-evidence.json): per-payment chain facts, the Owner transactions, the burst's watcher rows, and the known gaps. All ten demo payments and all Owner transactions were verified read-only against the chain.
+
+| # | Payer | Scenario | Transaction | Block |
+|---|---|---|---|---|
+| P1 | Claude | 1 first purchase | `0xb3319295…fe5300` | 4,258,803 |
+| P2–P4 | Codex | 2 shared budget, baselines | `0x1d860077…25228`, `0xa0b9277c…fac19`, `0x39ba9bdf…a6c9` | 4,261,631 / 4,263,142 / 4,263,304 |
+| P5–P7 | Codex | 3 burst (18 s and 14 s gaps) | `0xb2ae2f2d…cc093`, `0xcb8df41b…28db0`, `0x4afff6f8…c49d` | 4,297,409 / 4,297,426 / 4,297,440 |
+| P8 | Claude | 3 payment after decay | `0x3853d516…27121` | 4,297,619 |
+| P10 | Claude | 5 lost acknowledgement | `0x68ee4092…7007d` | 4,300,703 |
+| P9 | Codex | 4 after Claude revoked and Codex renewed | `0xa4c3b3f4…d8be4` | 4,302,150 |
+
+In-demo Owner transactions: O8 `revokeSession(CLAUDE)` `0x9319c7b2…930f6`, O9 `revokeSession(CODEX)` `0xfafa327c…0957f`, O10 `createSession(CODEX, 10000, 10000, …)` → generation 3 `0x65683feb…7acb4`.
+
+**Final state (block 4,302,190):** `ownerSpent` 140,000 = `ownerCap`, Vault 0, payee 140,000, Owner 60,000. Claude generation 3 spent 30,000 and revoked; Codex generation 3 spent 10,000 of 10,000. A further payment is blocked by all three limits. Every payment has exactly one `Receipt` and one `Transfer`, and every sender nonce advanced by one per payment.
+
+**H5 evidence:** P2–P10 were delivered with `settlementEvidence … agree` (33 fields, RPC recheck done, chain identity `not_independently_verified`). A post-hoc explorer check of every payment, including M1 and P1, also returns `agree`.
+
+**What the scenarios showed**
+- **Scenario 3:** P5–P7 raised the accumulator to about 27,062 raw. From block timestamp 1795821529, Claude's chain simulation reverted `VelocityCapExceeded` (observer log). P8 then succeeded after decay.
+- **Scenario 5:** the upstream accepted P10 and its acknowledgement was dropped. The journal went `signed > broadcast_unknown`, with one attempt and no second signature or broadcast. After a restart, startup reconciliation did not deliver it. `recover_payment` with the original requestId and txHash delivered it, with a `receipt_by_original_tx_hash` recovery record, and both disagreement ledgers stayed empty.
+- **Scenario 4:** Codex paid (P9) after Claude was revoked and Codex's generation 3 was created.
+
+**Known gaps (not hidden)**
+1. **P1** was delivered by the stale pre-H5 Provider, so its audit has no `settlementEvidence`. The post-hoc check agrees, but it is not an H5-gated delivery.
+2. **Scenario 3 has no captured Claude `pay_and_call` refusal.** The attempt window (about 20 s) passed before the Claude instruction was sent. Only chain simulations (the watcher log) show `VelocityCapExceeded`. This was accepted by the Owner.
+3. **P10's proxy counters were not captured:** the proxy's stats file was deleted before the proxy was stopped. The one-broadcast conclusion rests on the chain (one transaction, nonce 4 → 5), the single journal attempt and the recovery record.
+4. **No "3x baseline" exception:** rule R1 needs at least 3 receipts in the baseline window; Codex had 2. The dashboard read "insufficient baseline", and nothing was fabricated.
+5. **The dashboard summary "Codex continued paying after Claude was revoked"** did not appear for P9.
+6. **The live demo took longer than planned,** and several live attempts failed safely and were corrected: an out-of-gas O4 attempt, a Provider that stopped twice, and a Codex argument type error. None of them moved funds.

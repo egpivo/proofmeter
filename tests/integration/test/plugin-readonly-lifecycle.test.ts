@@ -5,9 +5,11 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
@@ -19,6 +21,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { AuditStore, PaymentJournal } from "@proofmeter/mcp-server";
+import { AUDIT_SCHEMA_VERSION, type AuditRecord } from "@proofmeter/shared";
 import { type Anvil, deployFixture, type Fixture, startAnvil } from "@proofmeter/testkit";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -341,4 +344,118 @@ describe("N1 plugin_readonly lifecycle", () => {
     expect(r.stderr).toMatch(/unknown PROOFMETER_CAPABILITY/);
     rmSync(home, { recursive: true, force: true });
   });
+
+  it("rejects readonly signer without plugin_readonly before creating journals", () => {
+    const scratch = mkdtempSync(join(tmpdir(), "pm-m1-noside-"));
+    const mcpDb = join(scratch, "nested", "mcp.sqlite");
+    const addr = fx.accounts.claude.address;
+    const env = {
+      PATH: process.env.PATH ?? "",
+      HOME: scratch,
+      PROOFMETER_RUNTIME: "claude",
+      PROOFMETER_SESSION_ADDRESS: addr,
+      PROOFMETER_NETWORK_JSON: join(dir, "network.json"),
+      PROOFMETER_SIGNER: "readonly",
+      MCP_DB: mcpDb,
+    };
+    const missing = spawnSync(process.execPath, [MCP_DIST], { encoding: "utf8", env });
+    expect(missing.status).not.toBe(0);
+    expect(missing.stderr).toMatch(
+      /PROOFMETER_SIGNER=readonly requires PROOFMETER_CAPABILITY=plugin_readonly \(got unset\)/,
+    );
+    const ownerLive = spawnSync(process.execPath, [MCP_DIST], {
+      encoding: "utf8",
+      env: { ...env, PROOFMETER_CAPABILITY: "owner_live" },
+    });
+    expect(ownerLive.status).not.toBe(0);
+    expect(ownerLive.stderr).toMatch(/got owner_live/);
+    expect(existsSync(join(scratch, "nested"))).toBe(false);
+    expect(existsSync(mcpDb)).toBe(false);
+    expect(readdirSync(scratch)).toEqual([]);
+    rmSync(scratch, { recursive: true, force: true });
+  });
+
+  it("reads committed audits that remain only in an uncheckpointed WAL", async () => {
+    const home = pluginHome();
+    const mcpDb = join(home, ".proofmeter", "plugin-data", "claude", "mcp-claude.sqlite");
+    const seeded = seedJournal(mcpDb, fx.accounts.claude.address);
+    writeBinding(home, fx.accounts.claude.address, mcpDb);
+    seeded.audits.db.exec("PRAGMA wal_autocheckpoint=0;");
+    const requestId = `0x${"ab".repeat(32)}`;
+    seeded.audits.put(sampleAudit(fx.accounts.claude.address, requestId));
+    const walPath = `${mcpDb}-wal`;
+    expect(existsSync(walPath)).toBe(true);
+    expect(statSync(walPath).size).toBeGreaterThan(32);
+    const walMagic = readFileSync(walPath).readUInt32BE(0);
+    expect([0x377f0682, 0x377f0683]).toContain(walMagic);
+    const ckpt = seeded.audits.db.prepare("PRAGMA wal_checkpoint(PASSIVE)").get() as {
+      busy: number;
+      log: number;
+      checkpointed: number;
+    };
+    expect(ckpt.log).toBeGreaterThan(0);
+    const walBefore = fileHash(walPath);
+    const dbBefore = fileHash(mcpDb);
+    const shmBefore = fileHash(`${mcpDb}-shm`);
+    const { client, call } = await pluginClient(home, mcpDb);
+    try {
+      const receipts = await call("get_receipts");
+      expect(receipts.isError).toBe(false);
+      const body = receipts.body as { count: number; receipts: Array<{ audit: { requestId: string } }> };
+      expect(body.receipts.some((r) => r.audit.requestId.toLowerCase() === requestId)).toBe(true);
+    } finally {
+      await client.close();
+    }
+    const ckptAfter = seeded.audits.db.prepare("PRAGMA wal_checkpoint(PASSIVE)").get() as {
+      log: number;
+    };
+    expect(ckptAfter.log).toBeGreaterThan(0);
+    expect(fileHash(walPath)).toBe(walBefore);
+    expect(fileHash(mcpDb)).toBe(dbBefore);
+    expect(seeded.journal.holdsLease(fx.accounts.claude.address, "plugin")).toBe(false);
+    seeded.audits.close();
+    rmSync(home, { recursive: true, force: true });
+    void shmBefore;
+  });
 });
+
+function sampleAudit(session: string, requestId: string): AuditRecord {
+  const z = `0x${"00".repeat(20)}`;
+  return {
+    schemaVersion: AUDIT_SCHEMA_VERSION,
+    network: { name: "anvil", chainId: 31337 },
+    vault: fx.cfg.vault,
+    token: fx.cfg.token,
+    transactionHash: `0x${"cd".repeat(32)}`,
+    blockNumber: "1",
+    owner: z,
+    session,
+    serviceId: fx.serviceId,
+    requestId,
+    payee: fx.cfg.vault,
+    amountRaw: "100",
+    serviceVersion: 1,
+    appliedTier: 0,
+    dataWatermark: `0x${"ee".repeat(32)}`,
+    sessionGeneration: "1",
+    timestamp: "1",
+    matchingTokenTransfer: {
+      token: fx.cfg.token,
+      from: fx.cfg.vault,
+      to: fx.cfg.vault,
+      valueRaw: "100",
+      logIndex: 0,
+    },
+    verificationChecks: [],
+    deliveryMetadata: {
+      recordedBy: "test",
+      resource: "/v1/market-data/ETH",
+      quoteIssuedAt: "1",
+      deliveredAt: "1",
+      contentSha256: "aa".repeat(32),
+      contentType: "application/json",
+    },
+    evidence: { onchainProves: [], offchainRecorded: [], unverified: [] },
+    limitations: [],
+  };
+}

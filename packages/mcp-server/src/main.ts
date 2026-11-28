@@ -14,7 +14,7 @@ import { DisagreementLedger, TelemetryStore } from "@proofmeter/shared/node";
 import { type Address, createPublicClient, http, isAddress, isAddressEqual, type PublicClient } from "viem";
 import { ProofMeterAgent } from "./agent.js";
 import { AuditStore } from "./audit-store.js";
-import { parseProofmeterCapability } from "./capability.js";
+import { assertSignerCapabilityConsistency } from "./capability.js";
 import { keystoreSessionSigner } from "./keystore-signer.js";
 import { bindSessionDatabase } from "./session-binding.js";
 import { anvilUnlockedSigner, readOnlyPluginSigner, type SessionSigner } from "./signer.js";
@@ -34,6 +34,8 @@ const FORBIDDEN_SIGNERS: Address[] = [
  *   PROOFMETER_PROVIDER_URL     Provider API base URL (default http://127.0.0.1:8402)
  *   PROOFMETER_CAPABILITY       plugin_readonly | owner_live (execution policy; not inferred from
  *                               RUNTIME or SIGNER). Unset = owner_live. Unknown values fail closed.
+ *                               PROOFMETER_SIGNER=readonly requires plugin_readonly (checked before
+ *                               any journal, WAL or lease access).
  *   MCP_DB / OPS_DB             SQLite paths. Every process of one session key MUST use the same MCP_DB:
  *                               the payment journal and session lease live there. Enforced at startup via
  *                               PROOFMETER_SESSION_REGISTRY_DIR (default ~/.proofmeter/sessions).
@@ -58,6 +60,11 @@ async function main() {
   const runtime = process.env.PROOFMETER_RUNTIME ?? "unknown";
   const addr = process.env.PROOFMETER_SESSION_ADDRESS;
   if (!addr || !isAddress(addr)) throw new Error("PROOFMETER_SESSION_ADDRESS must be a public address");
+  const capability = assertSignerCapabilityConsistency(
+    process.env.PROOFMETER_SIGNER,
+    process.env.PROOFMETER_CAPABILITY,
+  );
+  const pluginReadonly = capability === "plugin_readonly";
   const cfgPath = process.env.PROOFMETER_NETWORK_JSON;
   const cfg: NetworkConfig = cfgPath
     ? (() => {
@@ -69,11 +76,6 @@ async function main() {
   const opsDb = process.env.OPS_DB ?? ".proofmeter/ops.sqlite";
   const ledgerDb =
     process.env.PROOFMETER_DISAGREEMENT_DB ?? join(dirname(mcpDb), `disagreements-${runtime}.sqlite`);
-  const capability = parseProofmeterCapability(process.env.PROOFMETER_CAPABILITY);
-  const pluginReadonly = capability === "plugin_readonly";
-  if (pluginReadonly && process.env.PROOFMETER_SIGNER !== "readonly") {
-    throw new Error("plugin_readonly requires PROOFMETER_SIGNER=readonly");
-  }
   if (!pluginReadonly) {
     for (const p of [mcpDb, opsDb, ledgerDb]) {
       const d = dirname(p);

@@ -39,7 +39,7 @@ PSESS=/Users/joseph/.proofmeter/plugin-sessions/codex.json
 NEWJ=/Users/joseph/.proofmeter/plugin-data/codex/mcp-codex.sqlite   # = DST
 LAUNCH=$L/run/codex-owner-live.sh
 LAUNCH_ENV=$L/run/codex-owner-live.env.json
-LAUNCHER_SHA=da99c325f47f5521e69e24aa70d253fe0f03c71a2526162543d29d8626166136   # Appendix B
+# launcher hash: PIN_LAUNCHER in the shell helpers (Appendix B)
 AUD=/Users/joseph/proofmeter-audit/codex-migration
 M2=$AUD/m2/attempt-$(date -u +%Y%m%dT%H%M%SZ)   # a new evidence folder per attempt; set ONCE and reuse the same value
 M0_SHA=$M2/00-m0-source.sha                      # pinned M0 source hashes (written at step 1)
@@ -192,7 +192,7 @@ PY
 # Used at step 10.1 (BEFORE the binding changes), step 11, and the M3 pre-start gate.
 assert_launch() { # usage: assert_launch <evidence-prefix>
   local pfx=$1 x
-  for x in effective-env.json effective-env.err effective-env.check env-raw.check; do
+  for x in effective-env.json effective-env.err effective-env.check env-raw.check launcher.check; do
     test ! -e "$pfx-$x" && test ! -L "$pfx-$x" || { echo "INCIDENT: evidence $pfx-$x already exists"; return 2; }
   done
   assert_real_dirs /Users/joseph/.proofmeter "$L" "$L/run" || return 1
@@ -204,7 +204,7 @@ for f in "$LAUNCH" "$LAUNCH_ENV"; do
 done
 test "$(stat -f '%Lp' "$LAUNCH")" = 700 || { echo "ABORT: launcher mode must be 700"; return 1; }
 test "$(stat -f '%Lp' "$LAUNCH_ENV")" = 600 || { echo "ABORT: env file mode must be 600"; return 1; }
-test "$(shasum -a 256 < "$LAUNCH")" = "$LAUNCHER_SHA  -" || { echo "ABORT: launcher differs from the pinned template"; return 1; }
+printf '%s  %s\n' "$PIN_LAUNCHER" "$LAUNCH" | shasum -a 256 -c > "$pfx-launcher.check" 2>&1 || { echo "ABORT: launcher differs from the pinned template"; return 1; }
 "$LAUNCH" --dry-run > $pfx-effective-env.json 2> $pfx-effective-env.err || { echo "ABORT: launcher dry-run failed"; return 1; }
 test ! -s $pfx-effective-env.err || { echo "INCIDENT: launcher dry-run diagnostics"; return 2; }
 python3 -I - $pfx-effective-env.json "$NEWJ" "$REPO" <<'PYCHECK' > $pfx-effective-env.check || { cat $pfx-effective-env.check; return 1; }
@@ -248,6 +248,40 @@ PYRAW
 grep -qx ENV_RAW_OK $pfx-env-raw.check || { echo "ABORT: raw env file not confirmed"; return 1; }
   return 0
 }
+# --- Trust anchors: these literal hashes are part of the reviewed, Owner-approved run sheet commit. ---
+# They are never read back from an evidence file, so editing evidence cannot change what is trusted.
+PIN_INV=33975aaa79a2b6eeb4511b50ee8513a63d1fd87efa79bde39da92d4c9e010521
+PIN_PARITY=f5542f395f05d868bc239dd5af0560940e238786f8c40eb1e683cf48939e1e31
+PIN_BASELINE=66d62070d035979031bea7c1f8dbcbdc122a8cc13e03750a89ca862cae286b9f
+PIN_LAUNCHER=da99c325f47f5521e69e24aa70d253fe0f03c71a2526162543d29d8626166136
+PIN_M0_MAIN=f1c1d714b195aa1795c50ed2db1795613d868a07340cbf0b1a563384fdfebdcf
+PIN_M0_WAL=aa60cb7cadd310d3860845962c70a0aa4c1a8a4e35b0f00f78fcc40644dfa78c
+PIN_M0_SHM=efd842898fb681c6f16fbce70bbc89c2615905f88abf9fd65886df4e5278f6ce
+# Writes fresh manifests from the PIN_* constants into a NEW evidence folder and checks them.
+# Never reuses a manifest written by an earlier step or phase.
+check_pinned() { # usage: check_pinned <evidence-prefix> tooling|m0
+  local out=$1-pinned-$2.sha
+  test ! -e "$out" && test ! -L "$out" || { echo "INCIDENT: $out already exists"; return 2; }
+  case "$2" in
+    tooling) printf '%s  %s\n' "$PIN_INV" "$AUD/m2-prep/inv-m2.mjs" "$PIN_PARITY" "$AUD/m2-prep/parity.py" \
+               "$PIN_BASELINE" "$AUD/m2-prep/baseline-full.json" "$PIN_LAUNCHER" "$AUD/m2-prep/codex-owner-live.sh" > "$out" ;;
+    m0)      printf '%s  %s\n' "$PIN_M0_MAIN" "$SRC" "$PIN_M0_WAL" "$SRC-wal" "$PIN_M0_SHM" "$SRC-shm" > "$out" ;;
+    *) echo "INCIDENT: unknown manifest $2"; return 2 ;;
+  esac || { echo "INCIDENT: cannot write $out"; return 2; }
+  shasum -a 256 -c "$out" > "$out.check" 2>&1 || { echo "ABORT: $2 hashes differ from the pinned values"; return 1; }
+}
+# Byte comparison with fail-closed error handling: 0 identical, 1 different, 2 any error (incident).
+same_bytes() { # usage: same_bytes <a> <b>
+  cmp -s -- "$1" "$2"; local rc=$?
+  case $rc in 0) return 0 ;; 1) echo "ABORT: $1 differs from $2"; return 1 ;; *) echo "INCIDENT: cmp error $rc on $1 / $2"; return 2 ;; esac
+}
+# No SQLite rollback journal may exist next to any listed database (it would be missed by a main+WAL copy).
+assert_no_rollback_journal() { # usage: assert_no_rollback_journal <db>...
+  local db
+  for db in "$@"; do
+    test ! -e "$db-journal" && test ! -L "$db-journal" || { echo "ABORT: $db-journal exists"; return 1; }
+  done
+}
 ```
 
 ### Step 0: approval (Owner)
@@ -260,7 +294,7 @@ mkdir -m 700 -p $AUD/m2 || exit 1                                    # parent ma
 mkdir -m 700 $M2 || { echo "ABORT: evidence folder $M2 exists or cannot be created"; exit 1; }   # no -p: never reuse
 test -z "$(ls -A $M2)" || { echo "ABORT: evidence folder not empty"; exit 1; }
 # pinned M0 source hashes (absolute paths), used by steps 3, 6 and 11
-printf '%s  %s\n' f1c1d714b195aa1795c50ed2db1795613d868a07340cbf0b1a563384fdfebdcf "$SRC" aa60cb7cadd310d3860845962c70a0aa4c1a8a4e35b0f00f78fcc40644dfa78c "$SRC-wal" efd842898fb681c6f16fbce70bbc89c2615905f88abf9fd65886df4e5278f6ce "$SRC-shm" > $M2/00-m0-source.sha || exit 1
+printf '%s  %s\n' "$PIN_M0_MAIN" "$SRC" "$PIN_M0_WAL" "$SRC-wal" "$PIN_M0_SHM" "$SRC-shm" > $M2/00-m0-source.sha || exit 1
 git -C "$REPO" rev-parse HEAD                    > $M2/01-repo-head.txt || exit 1
 test "$(git -C "$REPO" remote get-url origin)" = "https://github.com/egpivo/proofmeter.git" \
   || test "$(git -C "$REPO" remote get-url origin)" = "git@github.com:egpivo/proofmeter.git" || { echo "ABORT: unexpected origin"; exit 1; }
@@ -274,13 +308,7 @@ cp -p $PSESS $M2/01-plugin-session.json || exit 1
 assert_configs "$SRC" > $M2/01-configs-check.txt || { cat $M2/01-configs-check.txt; exit 1; }   # journal == mcpDb == $SRC, session == $SES
 test "$(ls /Users/joseph/.proofmeter/sessions | grep -cx "$SES.json")" = 1 || { echo "ABORT: binding count"; exit 1; }
 shasum -a 256 ~/.codex/config.toml                 > $M2/01-codex-config.sha || exit 1
-cat > $M2/01-tooling.expected <<EOF
-33975aaa79a2b6eeb4511b50ee8513a63d1fd87efa79bde39da92d4c9e010521  $AUD/m2-prep/inv-m2.mjs
-f5542f395f05d868bc239dd5af0560940e238786f8c40eb1e683cf48939e1e31  $AUD/m2-prep/parity.py
-66d62070d035979031bea7c1f8dbcbdc122a8cc13e03750a89ca862cae286b9f  $AUD/m2-prep/baseline-full.json
-da99c325f47f5521e69e24aa70d253fe0f03c71a2526162543d29d8626166136  $AUD/m2-prep/codex-owner-live.sh
-EOF
-shasum -a 256 -c $M2/01-tooling.expected > $M2/01-tooling.check || { echo "ABORT: tooling hash mismatch"; exit 1; }
+check_pinned $M2/01 tooling || exit $?          # literal PIN_* constants from this run sheet
 ```
 - `assert_configs` must print `CONFIGS_OK`: the binding is exactly `{session: $SES, journal: $SRC}`, and the plugin session file has `runtime codex`, `sessionAddress $SES` and `mcpDb $SRC`. Exactly one binding file exists for `$SES`.
 - **Abort if** `plugin-data` exists, the binding points anywhere else, or `shasum -c` reports any mismatch. (It fails closed: a non-zero exit stops the run.)
@@ -357,8 +385,9 @@ shasum -a 256 $SRC $SRC-wal $SRC-shm | sort -k2 > $M2/06-src-after.sha || exit 1
 cmp -s $M2/03-src-before.sha $M2/06-src-after.sha || { echo "ABORT: source changed during copy"; exit 1; }
 shasum -a 256 -c $M0_SHA > $M2/06-src-vs-m0.txt || { echo "ABORT: source differs from M0"; exit 1; }
 test -f $DST-wal || { echo "ABORT: WAL not copied"; exit 1; }
-test "$(shasum -a 256 < $DST)" = "$(shasum -a 256 < $SRC)" || { echo "ABORT: main copy differs"; exit 1; }
-test "$(shasum -a 256 < $DST-wal)" = "$(shasum -a 256 < $SRC-wal)" || { echo "ABORT: WAL copy differs"; exit 1; }
+same_bytes $SRC $DST || exit $?
+same_bytes $SRC-wal $DST-wal || exit $?
+assert_no_rollback_journal $SRC $DST || exit 1
 shasum -a 256 $DST $DST-wal > $M2/06-dst-copy.sha || exit 1
 ```
 - **Abort if** any of these:
@@ -485,6 +514,7 @@ shasum -a 256 -c $M2/01-codex-config.sha > $M2/11-codex-config.check || { echo "
 # (c) source still equals M0; nothing running; nothing holds O or N
 shasum -a 256 -c $M0_SHA > $M2/11-src-vs-m0.txt || { echo "INCIDENT: source differs from M0"; exit 2; }
 assert_quiet $M2/11 $SRC $SRC-wal $SRC-shm $DST $DST-wal || exit $?
+assert_no_rollback_journal $SRC $DST || exit 1
 # (d) parity rerun on a NEW scratch copy of N, with its own evidence names and the same enforced gate
 S11=$(mktemp -d "${TMPDIR%/}/proofmeter-m2-s11-XXXXXX") || exit 2
 cp -p $DST $S11/n.sqlite && cp -p $DST-wal $S11/n.sqlite-wal || { echo "INCIDENT: scratch copy failed"; exit 2; }
@@ -508,7 +538,7 @@ echo STEP11_OK > $M2/11-ok.txt
   M3=$AUD/m3/attempt-$(date -u +%Y%m%dT%H%M%SZ)
   mkdir -m 700 -p $AUD/m3 || exit 1
   mkdir -m 700 $M3 || { echo "ABORT: M3 evidence folder exists"; exit 1; }
-  shasum -a 256 -c $M2/01-tooling.expected > $M3/00-tooling.check || { echo "ABORT: tooling hash mismatch"; exit 1; }
+  check_pinned $M3/00 tooling || exit $?   # fresh manifest from the PIN_* constants; M2 evidence is never trusted
   # (1) provenance: origin, clean worktree, approved HEAD containing 769b6d9
   test "$(git -C "$REPO" remote get-url origin)" = "https://github.com/egpivo/proofmeter.git" \
     || test "$(git -C "$REPO" remote get-url origin)" = "git@github.com:egpivo/proofmeter.git" || { echo "ABORT: origin"; exit 1; }
@@ -523,12 +553,16 @@ echo STEP11_OK > $M2/11-ok.txt
   # (3) AFTER the build, immediately before --run: re-verify the binding, plugin session file and launch
   assert_real_dirs /Users /Users/joseph /Users/joseph/.proofmeter /Users/joseph/.proofmeter/sessions \
     /Users/joseph/.proofmeter/plugin-sessions /Users/joseph/.proofmeter/plugin-data $DST_DIR || exit 1
-  assert_real_files $BIND $PSESS $DST $DST-wal || exit 1      # main AND WAL: all payments live in the WAL
-  assert_quiet $M3/03q $DST $DST-wal || exit $?               # nothing may hold N while it is copied
+  assert_real_dirs $L || exit 1
+  assert_real_files $BIND $PSESS $DST $DST-wal $SRC $SRC-wal $SRC-shm || exit 1   # N main+WAL and O main+WAL+SHM
+  assert_no_rollback_journal $DST $SRC || exit 1                 # a -journal would be missed by main+WAL copies
+  check_pinned $M3/03o m0 || exit $?                             # O still equals M0 (pinned constants)
+  assert_quiet $M3/03q $SRC $SRC-wal $SRC-shm $DST $DST-wal || exit $?   # nothing holds O or N
   # journal integrity + full parity on a NEW scratch copy of N (main + WAL); production N is never opened or checkpointed
   S3=$(mktemp -d "${TMPDIR%/}/proofmeter-m3-XXXXXX") || exit 2
   cp -p $DST $S3/n.sqlite && cp -p $DST-wal $S3/n.sqlite-wal || { echo "INCIDENT: scratch copy failed"; exit 2; }
-  test "$(shasum -a 256 < $DST)" = "$(shasum -a 256 < $S3/n.sqlite)" && test "$(shasum -a 256 < $DST-wal)" = "$(shasum -a 256 < $S3/n.sqlite-wal)" || { echo "INCIDENT: N changed during copy"; exit 2; }
+  same_bytes $DST $S3/n.sqlite || exit 2
+  same_bytes $DST-wal $S3/n.sqlite-wal || exit 2
   node $AUD/m2-prep/inv-m2.mjs $S3/n.sqlite > $M3/03-inv-n.json || { echo "INCIDENT: inventory failed"; exit 2; }
   test -s $M3/03-inv-n.json || { echo "INCIDENT: empty inventory"; exit 2; }
   python3 -I $AUD/m2-prep/parity.py $AUD/m2-prep/baseline-full.json $M3/03-inv-n.json > $M3/03-parity.txt
@@ -539,10 +573,13 @@ echo STEP11_OK > $M2/11-ok.txt
   assert_configs "$NEWJ" > $M3/03-configs-check.txt || { cat $M3/03-configs-check.txt; exit 1; }
   assert_launch $M3/03 || exit $?
   shasum -a 256 -c $M2/01-codex-config.sha > $M3/03-codex-config.check || { echo "ABORT: ~/.codex/config.toml changed"; exit 1; }
+  assert_no_rollback_journal $DST $SRC || exit 1                 # still none after the copy
+  check_pinned $M3/03o2 m0 || exit $?                            # O unchanged during the gate
   echo M3_GATE_OK > $M3/03-gate.txt || exit 1
   ```
   - `--run` may start **only** if `$M3/03-gate.txt` contains `M3_GATE_OK`, and **no other command runs between this block and `--run`**.
   - `M3_APPROVED_COMMIT` is the full SHA named in the separate M3 approval.
+  - The gate keeps all three Scenario A conditions true right up to `--run`: N has parity `CLASS=A`, O still matches the pinned M0 hashes (checked before and after the N copy), and nothing holds O or N. So if anything goes wrong after `--run`, the old journal is still a valid Scenario A target.
   - Before the first `--run`, nothing has written to N, so integrity `ok` and parity `CLASS=A` against `baseline-full.json` are required. Any other result means the journal changed or broke after M2. Do not start: classify with rollback Rule 0.
 - M2 ends here, with no process started. Native startup and sandbox acceptance are **M3**, which needs a separate approval.
 - Record `$M2/12-summary.md` with every step's result.
@@ -564,15 +601,17 @@ if [ "$QUIET" -ne 0 ]; then echo "SCENARIO=HOLD quiet=$QUIET (stop holders / fix
 # 2. fresh cold copy of N's main + WAL (taken now, never an older snapshot)
 RS=$(mktemp -d "${TMPDIR%/}/proofmeter-rollback-XXXXXX") || exit 2
 test -f $DST && test -f $DST-wal || { echo "INCIDENT: N main or WAL missing"; exit 2; }
+assert_no_rollback_journal $DST $SRC || { echo "SCENARIO=INCIDENT rollback journal present" | tee $R0/05-class.txt; exit 2; }
 cp -p $DST $RS/n.sqlite && cp -p $DST-wal $RS/n.sqlite-wal || { echo "INCIDENT: scratch copy failed"; exit 2; }
-test "$(shasum -a 256 < $DST)" = "$(shasum -a 256 < $RS/n.sqlite)" && test "$(shasum -a 256 < $DST-wal)" = "$(shasum -a 256 < $RS/n.sqlite-wal)" || { echo "INCIDENT: N changed during copy"; exit 2; }
+same_bytes $DST $RS/n.sqlite || exit 2
+same_bytes $DST-wal $RS/n.sqlite-wal || exit 2
 # 3. inventory (failure or empty output = incident), then parity
 node $AUD/m2-prep/inv-m2.mjs $RS/n.sqlite > $R0/03-inv-n.json || { echo "INCIDENT: inventory failed"; exit 2; }
 test -s $R0/03-inv-n.json || { echo "INCIDENT: empty inventory"; exit 2; }
 python3 -I $AUD/m2-prep/parity.py $AUD/m2-prep/baseline-full.json $R0/03-inv-n.json > $R0/03-parity.txt; PARITY=$?
 echo "exit=$PARITY" >> $R0/03-parity.txt
 # 4. O must still equal M0
-shasum -a 256 -c $M0_SHA > $R0/04-src-vs-m0.txt; SRC_RC=$?
+check_pinned $R0/04 m0; SRC_RC=$?
 echo "src_rc=$SRC_RC" >> $R0/04-src-vs-m0.txt
 # 5. classification (the only place a rollback decision is made)
 if   [ "$QUIET" -eq 0 ] && [ "$PARITY" -eq 0 ] && [ "$SRC_RC" -eq 0 ]; then echo "SCENARIO=A" | tee $R0/05-class.txt
@@ -608,12 +647,14 @@ else echo "SCENARIO=INCIDENT quiet=$QUIET parity=$PARITY src=$SRC_RC" | tee $R0/
 | 9 | Symlink or non-directory ancestor, wrong owner or mode, wrong realpath, non-empty destination, or link count > 1 (checked before step 4, immediately after `mkdir` before the copy, and again at step 9) | 1, 4, 9 |
 | 10 | The binding, plugin `mcpDb` and Owner Live `MCP_DB` disagree, or a second binding exists | 11 |
 | 11 | The Owner Live launch is missing any of the four fixed values | 11 |
-| 12 | Helper script SHA-256 differs from Appendix A | 1 |
+| 12 | Helper script SHA-256 differs from the pinned `PIN_*` constants (never from an evidence file) | 1, M3 gate |
 | 13 | `~/.codex/config.toml` changed; the launcher isn't the pinned template; the launcher or env file has the wrong mode, owner or link count; or the launcher's **effective** `--dry-run` environment differs in any key or value (including any extra key, such as live signing) | 1, 11 |
 | 15 | Any evidence file can't be created, already exists, or a command status wasn't recorded (incident) | all |
 | 19 | Duplicate JSON key anywhere in a parity input (incident) | 7, 11, rollback |
 | 20 | A launch target exists, or the launch install or `assert_launch` fails at 10.1 (launcher hash, paths, owner, modes, link count, raw env or effective environment). The binding is then **not** touched. | 10 |
 | 21 | At the M3 pre-start gate: wrong origin, dirty worktree (before or after the build), HEAD not the M3-approved commit, build failure, or (after the build) any of: real-path checks including `/Users/joseph` and `$DST-wal`, `assert_quiet` on N, scratch-copy integrity and parity (`CLASS=A` required), the binding count, `assert_configs "$NEWJ"`, `assert_launch`, the `config.toml` hash, or the tooling hashes | M3 gate |
+| 23 | A SQLite `-journal` file next to O or N | 3, 6, 11, rollback, M3 gate |
+| 24 | Any byte comparison (`cmp`) or hash check errors, rather than just differing (incident) | 6, 7, 11, rollback, M3 gate |
 | 22 | A directory other than `/Users` is not owned by the Owner (root ownership is accepted only for `/Users`) | 1, 3, 6, 9, 10, 11, rollback, M3 gate |
 | 16 | A symlinked or non-canonical ancestor (including `$L` and `$L/run`), a directory that is group/other-writable or not owned as required by row 22, or a source, destination, binding or launch file that isn't a regular non-symlink file with link count 1 | 1, 3, 6, 11, rollback |
 | 17 | A launcher or env-file target already exists before step 10 | 10 |

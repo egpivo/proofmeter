@@ -17,7 +17,7 @@
 - `parity.py`: compares **every key** of a candidate inventory with the baseline, including schema and full tables. It prints a classification and exits with `0` = `CLASS=A` (`PARITY_PASS`), `1` = `CLASS=B` or `2` = `CLASS=INCIDENT`. **It fails closed:**
   - `1` is returned **only** when both inventories were read, parsed and structurally validated, and a logical difference was found (any column, schema, lease, unresolved or pre-sign row).
   - **Everything else is `2`**: missing arguments; an unreadable, empty or malformed file; any structural deviation; integrity not `ok`; or any unexpected error.
-  - Structural deviations include: a required key missing or of the wrong type; `schema` not a non-empty list of `{type,name,tbl_name,sql}`; the table set differing from the schema's tables; `counts` not a dict that matches each table's row count; any derived check that isn't a list of objects; a table without unique string `columns`; any row whose keys don't exactly match its table's `columns`.
+  - Structural deviations include: a required key missing or of the wrong type; `schema` not a non-empty list of `{type,name,tbl_name,sql}`; the table set differing from the schema's tables; `counts` not a dict that matches each table's row count; any derived check whose entries don't have **exactly** the expected fields and types (for example `orphanAttempts` = `{request_id: str, attempt: int}`, `lastTransitionVsState` = `{request_id: str, state: str, last: str|null}`, `leases` = `{session, owner: str; pid, acquired_at_ms, expires_at_ms: int}`); a table without unique string `columns`; any row whose keys don't exactly match its table's `columns`.
   - All exit paths were tested: same → 0, changed row → 1; missing file, empty, malformed JSON, wrong structure, `schema: null`, `counts: null`, a derived check given as a string, a row with a missing or extra column, a count mismatch, empty schema, tables differing from schema, empty integrity, no arguments and bad integrity → 2; an added row → 1.
 - `baseline-full.json`: the pinned full baseline. It was built with `inv-m2.mjs` from a cold copy of the source whose main and WAL hashes equal M0 (`f1c1d714…`, `aa60cb7c…`).
 - **Sensitivity was tested on scratch copies.** Changing any single one of these was classified `CLASS=B`: journal `reason`, attempt `receipt_block_hash`, transition `note`, audit `audit_json`, or inserting a lease row. An unchanged copy gives `CLASS=A`.
@@ -34,7 +34,8 @@ DST=$DST_DIR/mcp-codex.sqlite                        # new journal N
 BIND=/Users/joseph/.proofmeter/sessions/$SES.json
 PSESS=/Users/joseph/.proofmeter/plugin-sessions/codex.json
 AUD=/Users/joseph/proofmeter-audit/codex-migration
-M2=$AUD/m2
+M2=$AUD/m2/attempt-$(date -u +%Y%m%dT%H%M%SZ)   # a new evidence folder per attempt; set ONCE and reuse the same value
+M0_SHA=$M2/00-m0-source.sha                      # pinned M0 source hashes (written at step 1)
 ```
 
 **M0 baseline hashes.** The source must still have these exact values.
@@ -92,7 +93,12 @@ Why `PROOFMETER_DISAGREEMENT_DB` must be explicit:
 
 ## Procedure
 
-Every step must produce the evidence named for it, saved under `$M2/`. **Any abort condition stops the run.** Nothing is ever deleted.
+Every step must produce the evidence named for it, saved under `$M2/`. **Any abort condition stops the run.** Nothing is ever deleted or overwritten:
+- Each attempt gets its own evidence folder (`$M2`). Creating it fails if it already exists.
+- Every evidence file is written once, into that new folder.
+- Earlier attempts' folders are kept untouched.
+
+Every command block below fails closed. A check never just records a failure; it ends the block with a non-zero exit (`exit 1`, or `exit 2` for an incident), and the next step must not start.
 
 ### Step 0: approval (Owner)
 - Written approval that names this document's commit hash.
@@ -100,7 +106,11 @@ Every step must produce the evidence named for it, saved under `$M2/`. **Any abo
 
 ### Step 1: preflight, read-only (Agent)
 ```bash
-mkdir -m 700 $M2   # outside ~/.proofmeter
+mkdir -m 700 -p $AUD/m2 || exit 1                                    # parent may already hold earlier attempts
+mkdir -m 700 $M2 || { echo "ABORT: evidence folder $M2 exists or cannot be created"; exit 1; }   # no -p: never reuse
+test -z "$(ls -A $M2)" || { echo "ABORT: evidence folder not empty"; exit 1; }
+# pinned M0 source hashes (absolute paths), used by steps 3, 6 and 11
+printf '%s  %s\n' f1c1d714b195aa1795c50ed2db1795613d868a07340cbf0b1a563384fdfebdcf "$SRC" aa60cb7cadd310d3860845962c70a0aa4c1a8a4e35b0f00f78fcc40644dfa78c "$SRC-wal" efd842898fb681c6f16fbce70bbc89c2615905f88abf9fd65886df4e5278f6ce "$SRC-shm" > $M2/00-m0-source.sha || exit 1
 git -C <REPO> rev-parse HEAD                      > $M2/01-repo-head.txt
 ls -la /Users/joseph/.proofmeter                   > $M2/01-proofmeter-ls.txt
 test ! -e /Users/joseph/.proofmeter/plugin-data && echo ABSENT > $M2/01-plugin-data.txt
@@ -108,7 +118,7 @@ cat $BIND $PSESS                                   > $M2/01-configs.txt
 shasum -a 256 ~/.codex/config.toml                 > $M2/01-codex-config.sha
 cat > $M2/01-tooling.expected <<EOF
 33975aaa79a2b6eeb4511b50ee8513a63d1fd87efa79bde39da92d4c9e010521  $AUD/m2-prep/inv-m2.mjs
-f5990ce0d2b9a7fa47bfea55d073937b6e06e232b222dbc40815836c93bdbc52  $AUD/m2-prep/parity.py
+1038255811c078e2be71af3b7af8e2f245bc8b9cfc4c9be4afc03c725101bca4  $AUD/m2-prep/parity.py
 66d62070d035979031bea7c1f8dbcbdc122a8cc13e03750a89ca862cae286b9f  $AUD/m2-prep/baseline-full.json
 EOF
 shasum -a 256 -c $M2/01-tooling.expected > $M2/01-tooling.check || { echo "ABORT: tooling hash mismatch"; exit 1; }
@@ -131,24 +141,26 @@ stat -f '%N %Su %Sp' /Users/joseph/.proofmeter > $M2/01-paths.txt
 1. Owner: quit Codex Desktop (including any Codex app-server it owns), any Codex CLI with a `proofmeter-codex` server, and any Owner Live session. Do not open a terminal that runs a launch script.
 2. Agent:
    ```bash
-   pgrep -fl 'mcp-server/dist/main.js|server/launch.mjs|mcp-server.mjs' > $M2/02-pgrep-before.txt; echo rc=$?
-   lsof $SRC $SRC-wal $SRC-shm > $M2/02-lsof-before.txt; echo rc=$?
+   pgrep -fl 'mcp-server/dist/main.js|server/launch.mjs|mcp-server.mjs' > $M2/02-pgrep-before.txt && { echo "ABORT: process running"; exit 1; }
+   lsof $SRC $SRC-wal $SRC-shm > $M2/02-lsof-before.txt && { echo "ABORT: source held open"; exit 1; }
+   test ! -s $M2/02-pgrep-before.txt && test ! -s $M2/02-lsof-before.txt || { echo "ABORT: non-empty process/holder evidence"; exit 1; }
    ```
-   - Expected: `pgrep` rc=1, `lsof` rc=1, both files empty.
+   - `pgrep` and `lsof` must both exit 1 (nothing found). A zero exit aborts.
 - **Abort if** any process is found or any file holder exists.
 
 ### Step 3: source hashes, before (Agent)
 ```bash
-shasum -a 256 $SRC $SRC-wal $SRC-shm | sort -k2 > $M2/03-src-before.sha
-stat -f '%N|%z|%Sm|%Sp' $SRC $SRC-wal $SRC-shm > $M2/03-src-meta.txt
-{ test -e $SRC-journal && echo "journal PRESENT" || echo "journal ABSENT"; } >> $M2/03-src-meta.txt
+shasum -a 256 $SRC $SRC-wal $SRC-shm | sort -k2 > $M2/03-src-before.sha || exit 1
+shasum -a 256 -c $M0_SHA > $M2/03-src-vs-m0.txt || { echo "ABORT: source differs from M0"; exit 1; }
+stat -f '%N|%z|%Sm|%Sp' $SRC $SRC-wal $SRC-shm > $M2/03-src-meta.txt || exit 1
+test ! -e $SRC-journal || { echo "ABORT: rollback journal present"; exit 1; }
 ```
 - **Abort if** any hash differs from the M0 baseline, or a `-journal` file exists. In that case, repeat M0 before going further.
 
 ### Step 4: create the destination folder (Owner), then gate (Agent)
 Run each command on its own line. **Every command fails closed**: a non-zero exit stops the run before step 5. `mkdir` without `-p` fails if the folder already exists, which proves this run created it.
 ```bash
-rm -f $M2/04-dst-dir.txt                                                    # no stale PATHS_OK
+test ! -e $M2/04-dst-dir.txt || { echo "ABORT: evidence already exists"; exit 1; }   # fresh attempt folder; never delete
 mkdir -m 700 /Users/joseph/.proofmeter/plugin-data || { echo "ABORT: mkdir plugin-data failed or already exists"; exit 1; }
 mkdir -m 700 $DST_DIR                             || { echo "ABORT: mkdir $DST_DIR failed or already exists"; exit 1; }
 ```
@@ -181,11 +193,15 @@ cp -p $SRC-wal $DST-wal      # WAL. Required: all 7 payments live only in the WA
 
 ### Step 6: source hashes after, and copy integrity (Agent)
 ```bash
-lsof $SRC $SRC-wal $SRC-shm > $M2/06-lsof-after.txt; echo rc=$?          # rc=1
-pgrep -fl 'mcp-server/dist/main.js|server/launch.mjs|mcp-server.mjs' > $M2/06-pgrep-after.txt; echo rc=$?
-shasum -a 256 $SRC $SRC-wal $SRC-shm | sort -k2 > $M2/06-src-after.sha
-diff $M2/03-src-before.sha $M2/06-src-after.sha && echo SRC_UNCHANGED
-shasum -a 256 $DST $DST-wal > $M2/06-dst-copy.sha        # must equal the source main/wal hashes
+lsof $SRC $SRC-wal $SRC-shm > $M2/06-lsof-after.txt && { echo "ABORT: source held open"; exit 1; }
+pgrep -fl 'mcp-server/dist/main.js|server/launch.mjs|mcp-server.mjs' > $M2/06-pgrep-after.txt && { echo "ABORT: process running"; exit 1; }
+shasum -a 256 $SRC $SRC-wal $SRC-shm | sort -k2 > $M2/06-src-after.sha || exit 1
+cmp -s $M2/03-src-before.sha $M2/06-src-after.sha || { echo "ABORT: source changed during copy"; exit 1; }
+shasum -a 256 -c $M0_SHA > $M2/06-src-vs-m0.txt || { echo "ABORT: source differs from M0"; exit 1; }
+test -f $DST-wal || { echo "ABORT: WAL not copied"; exit 1; }
+test "$(shasum -a 256 < $DST)" = "$(shasum -a 256 < $SRC)" || { echo "ABORT: main copy differs"; exit 1; }
+test "$(shasum -a 256 < $DST-wal)" = "$(shasum -a 256 < $SRC-wal)" || { echo "ABORT: WAL copy differs"; exit 1; }
+shasum -a 256 $DST $DST-wal > $M2/06-dst-copy.sha || exit 1
 ```
 - **Abort if** any of these:
   - a holder or process appears;
@@ -202,7 +218,10 @@ This runs **before** any binding change.
    cp -p $DST $S/n.sqlite; cp -p $DST-wal $S/n.sqlite-wal
    node $AUD/m2-prep/inv-m2.mjs $S/n.sqlite > $M2/07-inv-dst.json || { echo "INCIDENT: inventory failed"; exit 2; }
    test -s $M2/07-inv-dst.json || { echo "INCIDENT: empty inventory"; exit 2; }
-   python3 -I $AUD/m2-prep/parity.py $AUD/m2-prep/baseline-full.json $M2/07-inv-dst.json > $M2/07-parity.txt; echo "exit=$?" >> $M2/07-parity.txt
+   python3 -I $AUD/m2-prep/parity.py $AUD/m2-prep/baseline-full.json $M2/07-inv-dst.json > $M2/07-parity.txt
+   PARITY_EXIT=$?
+   echo "exit=$PARITY_EXIT" >> $M2/07-parity.txt
+   test "$PARITY_EXIT" -eq 0 || { echo "ABORT: parity exit $PARITY_EXIT"; exit "$PARITY_EXIT"; }
    ```
 2. Expected: every key and every table `MATCH`, then `CLASS=A`, `PARITY_PASS`, `exit=0`.
 - **Abort if** integrity is not `ok`, any key is `DIFF`, there is any unresolved row or lease, or the script exits non-zero.
@@ -286,7 +305,8 @@ node -e 'const j=require(process.argv[1]);const fs=require("fs");console.log(j.j
 3. Run `inv-m2.mjs`. **If it exits non-zero or writes an empty file, that is an incident** (exit 2). Do not run parity on it.
    ```bash
    node $AUD/m2-prep/inv-m2.mjs $S/n.sqlite > $S/n.json || exit 2; test -s $S/n.json || exit 2
-   python3 -I $AUD/m2-prep/parity.py $AUD/m2-prep/baseline-full.json $S/n.json; PARITY=$?
+   python3 -I $AUD/m2-prep/parity.py $AUD/m2-prep/baseline-full.json $S/n.json > $S/parity.txt
+   PARITY=$?; echo "exit=$PARITY" >> $S/parity.txt   # recorded, then classified in step 5 below (0=A only if SRC_OK, 1=B, 2=incident)
    ```
 4. Hash O (main, WAL, SHM) and compare with M0: `SRC_OK` only if all three are equal.
 5. Classify using **both** results. Never use N's file hashes, because an Owner Live startup changes the WAL even when no payment is made.
@@ -327,7 +347,7 @@ M2 contains no payment, recovery, revoke or Owner chain transaction.
 | File | SHA-256 |
 |---|---|
 | `inv-m2.mjs` | `33975aaa79a2b6eeb4511b50ee8513a63d1fd87efa79bde39da92d4c9e010521` |
-| `parity.py` | `f5990ce0d2b9a7fa47bfea55d073937b6e06e232b222dbc40815836c93bdbc52` |
+| `parity.py` | `1038255811c078e2be71af3b7af8e2f245bc8b9cfc4c9be4afc03c725101bca4` |
 | `baseline-full.json` | `66d62070d035979031bea7c1f8dbcbdc122a8cc13e03750a89ca862cae286b9f` |
 
 **What the scripts do and don't do**
@@ -402,9 +422,34 @@ TABLES = {"payment_journal", "payment_attempts", "payment_journal_transitions", 
 def incident(msg):
     print(f"CLASS=INCIDENT ({msg})"); print("PARITY_FAIL"); sys.exit(2)
 
-LIST_KEYS = ["integrity", "schema", "statesBySession", "unresolved", "preSign", "leases", "orphanAttempts",
-             "attemptMismatch", "orphanTransitions", "lastTransitionVsState", "orphanAudits", "auditMismatch",
-             "deliveredWithoutAudit", "otherSessions"]
+S, I, SN = "str", "int", "str|null"
+# exact field set and type of every derived check produced by inv-m2.mjs
+DERIVED = {
+    "integrity": {"integrity_check": S},
+    "statesBySession": {"session": S, "runtime": S, "state": S, "c": I},
+    "unresolved": {"request_id": S, "state": S},
+    "preSign": {"request_id": S, "state": S},
+    "leases": {"session": S, "owner": S, "pid": I, "acquired_at_ms": I, "expires_at_ms": I},
+    "orphanAttempts": {"request_id": S, "attempt": I},
+    "attemptMismatch": {"request_id": S},
+    "orphanTransitions": {"request_id": S, "c": I},
+    "lastTransitionVsState": {"request_id": S, "state": S, "last": SN},
+    "orphanAudits": {"request_id": S},
+    "auditMismatch": {"request_id": S},
+    "deliveredWithoutAudit": {"request_id": S},
+    "otherSessions": {"session": S},
+}
+LIST_KEYS = list(DERIVED) + ["schema"]
+
+def typed(v, kind):
+    if kind == S:
+        return isinstance(v, str)
+    if kind == I:
+        return isinstance(v, int) and not isinstance(v, bool)
+    if kind == SN:
+        return v is None or isinstance(v, str)
+    return False
+
 SCHEMA_KEYS = {"type", "name", "tbl_name", "sql"}
 
 def validate(d, path):
@@ -415,8 +460,12 @@ def validate(d, path):
         v = d[k]
         if not isinstance(v, list) or not all(isinstance(r, dict) for r in v):
             incident(f"{k} is not a list of objects in {path}")
-    if len(d["integrity"]) < 1 or not all(set(r) == {"integrity_check"} and isinstance(r["integrity_check"], str) for r in d["integrity"]):
-        incident(f"malformed integrity in {path}")
+    for k, spec in DERIVED.items():
+        for r in d[k]:
+            if set(r) != set(spec) or not all(typed(r[f], kind) for f, kind in spec.items()):
+                incident(f"malformed {k} entry in {path}")
+    if len(d["integrity"]) < 1:
+        incident(f"empty integrity in {path}")
     if not d["schema"] or not all(set(r) == SCHEMA_KEYS and all(isinstance(r[x], str) for x in ("type", "name", "tbl_name"))
                                   and (r["sql"] is None or isinstance(r["sql"], str)) for r in d["schema"]):
         incident(f"malformed schema in {path}")

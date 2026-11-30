@@ -27,6 +27,7 @@
 
 ```bash
 SES=0xebe5ce4c139262cc6743cf0ed686744d9edac33f
+REPO=/Users/joseph/workspaces/github/spatprca/proofmeter   # the checkout that holds this run sheet
 L=/Users/joseph/.proofmeter/live
 SRC=$L/mcp-codex-aevum.sqlite                        # old journal O (never written, never opened by SQLite)
 DST_DIR=/Users/joseph/.proofmeter/plugin-data/codex
@@ -104,18 +105,19 @@ Every command block below fails closed. A check never just records a failure; it
 These functions are used by steps 1, 2, 6, 11 and rollback Rule 0. Each one returns `0` only when its exact success condition holds, `1` for a precondition failure, and `2` for anything it can't interpret (an incident). Callers must stop on any non-zero result: `helper … || exit $?`.
 ```bash
 # No ProofMeter process and no holder of the given files.
-# pgrep: only status 1 with empty stdout+stderr means "none". lsof: only status 1 with empty stdout+stderr.
+# pgrep and lsof: only status 1 with EMPTY stdout and EMPTY stderr means "none". Any byte on stderr
+# (with or without a trailing newline) is an incident. Statuses are written to separate *.status files.
 assert_quiet() {   # usage: assert_quiet <evidence-prefix> <file>...
   local pfx=$1; shift
   pgrep -fl 'mcp-server/dist/main.js|server/launch.mjs|mcp-server.mjs' > "$pfx-pgrep.out" 2> "$pfx-pgrep.err"; local prc=$?
-  echo "status=$prc" >> "$pfx-pgrep.err"
+  echo "$prc" > "$pfx-pgrep.status"
   if [ $prc -eq 0 ]; then echo "ABORT: ProofMeter process running"; return 1; fi
-  if [ $prc -ne 1 ] || [ -s "$pfx-pgrep.out" ] || [ "$(wc -l < "$pfx-pgrep.err")" -ne 1 ]; then echo "INCIDENT: pgrep status $prc"; return 2; fi
+  if [ $prc -ne 1 ] || [ -s "$pfx-pgrep.out" ] || [ -s "$pfx-pgrep.err" ]; then echo "INCIDENT: pgrep status $prc or diagnostics"; return 2; fi
   for f in "$@"; do test -e "$f" || { echo "INCIDENT: missing $f"; return 2; }; done
   lsof -- "$@" > "$pfx-lsof.out" 2> "$pfx-lsof.err"; local lrc=$?
-  echo "status=$lrc" >> "$pfx-lsof.err"
+  echo "$lrc" > "$pfx-lsof.status"
   if [ $lrc -eq 0 ] || [ -s "$pfx-lsof.out" ]; then echo "ABORT: file held open"; return 1; fi
-  if [ $lrc -ne 1 ] || [ "$(wc -l < "$pfx-lsof.err")" -ne 1 ]; then echo "INCIDENT: lsof status $lrc or diagnostics"; return 2; fi
+  if [ $lrc -ne 1 ] || [ -s "$pfx-lsof.err" ]; then echo "INCIDENT: lsof status $lrc or diagnostics"; return 2; fi
   return 0
 }
 # Binding and plugin session file name exactly the expected journal for this session.
@@ -151,7 +153,7 @@ mkdir -m 700 $M2 || { echo "ABORT: evidence folder $M2 exists or cannot be creat
 test -z "$(ls -A $M2)" || { echo "ABORT: evidence folder not empty"; exit 1; }
 # pinned M0 source hashes (absolute paths), used by steps 3, 6 and 11
 printf '%s  %s\n' f1c1d714b195aa1795c50ed2db1795613d868a07340cbf0b1a563384fdfebdcf "$SRC" aa60cb7cadd310d3860845962c70a0aa4c1a8a4e35b0f00f78fcc40644dfa78c "$SRC-wal" efd842898fb681c6f16fbce70bbc89c2615905f88abf9fd65886df4e5278f6ce "$SRC-shm" > $M2/00-m0-source.sha || exit 1
-git -C <REPO> rev-parse HEAD                      > $M2/01-repo-head.txt
+git -C "$REPO" rev-parse HEAD                    > $M2/01-repo-head.txt || exit 1
 ls -la /Users/joseph/.proofmeter                   > $M2/01-proofmeter-ls.txt
 test ! -e /Users/joseph/.proofmeter/plugin-data && echo ABSENT > $M2/01-plugin-data.txt
 cp -p $BIND  $M2/01-binding.json  || exit 1
@@ -163,6 +165,7 @@ cat > $M2/01-tooling.expected <<EOF
 33975aaa79a2b6eeb4511b50ee8513a63d1fd87efa79bde39da92d4c9e010521  $AUD/m2-prep/inv-m2.mjs
 1038255811c078e2be71af3b7af8e2f245bc8b9cfc4c9be4afc03c725101bca4  $AUD/m2-prep/parity.py
 66d62070d035979031bea7c1f8dbcbdc122a8cc13e03750a89ca862cae286b9f  $AUD/m2-prep/baseline-full.json
+6881eeffea30b457bcfd9094952f829c32181b9667aac7b87030c51225423048  $AUD/m2-prep/codex-owner-live.sh
 EOF
 shasum -a 256 -c $M2/01-tooling.expected > $M2/01-tooling.check || { echo "ABORT: tooling hash mismatch"; exit 1; }
 ```
@@ -307,37 +310,76 @@ echo PATHS_FINAL_OK >> $M2/09-paths.txt || exit 1
    ```json
    {"runtime":"codex","sessionAddress":"0xebe5ce4c139262cc6743cf0ed686744d9edac33f","mcpDb":"/Users/joseph/.proofmeter/plugin-data/codex/mcp-codex.sqlite","opsDb":"/Users/joseph/.proofmeter/plugin-data/codex/ops-codex.sqlite"}
    ```
-3. Write the Owner Live per-run launch file `$L/run/codex-owner-live.sh`. **The Owner does this during M2. It is not created during documentation preparation.**
-   - It passes the server only as per-invocation `codex -c` overrides. **`~/.codex/config.toml` and any global Codex configuration are never modified.**
-   - Its `env` sets exactly these four values:
-     - `MCP_DB=/Users/joseph/.proofmeter/plugin-data/codex/mcp-codex.sqlite`
-     - `OPS_DB=/Users/joseph/.proofmeter/live/ops-aevum.sqlite`
-     - `PROOFMETER_DISAGREEMENT_DB=/Users/joseph/.proofmeter/live/disagreements-codex.sqlite`
-     - `PROOFMETER_CAPABILITY=owner_live`
-   - Plus the existing signing variables from [AEVUM_FULL_DEMO_PLAN.md §5.2](AEVUM_FULL_DEMO_PLAN.md).
-   - **No credentials in the file.** It may contain the keystore **path** and the password-file **path**, but never a password, key or keystore contents.
-   - Mode 0700, owned by the Owner.
-   - Live signing is enabled only for an approved run, as today.
-   - **Do not run it.** Starting it belongs to a separately approved run, after M3.
+3. Install the Owner Live per-run launch, **from the pinned template only**. The Owner does this during M2. Nothing is created during documentation preparation.
+   - It consists of two files in `$L/run/`:
+     - `codex-owner-live.sh` is a **byte-for-byte copy of the pinned template** (Appendix B; SHA-256 checked at step 1 and step 11). It has no settings of its own: it reads only the JSON file next to it, validates it, and builds the per-invocation `codex -c` overrides from it. **`~/.codex/config.toml` and global Codex configuration are never modified.**
+     - `codex-owner-live.env.json` is the **only** place the settings live, as strict JSON with exactly these keys. No comments are possible, and no key can be overridden.
+       ```json
+       {"REPO":"/Users/joseph/workspaces/github/spatprca/proofmeter",
+        "PROOFMETER_RUNTIME":"codex",
+        "PROOFMETER_SESSION_ADDRESS":"0xEbE5ce4C139262CC6743cF0ed686744d9EDAC33F",
+        "PROOFMETER_SIGNER":"keystore",
+        "PROOFMETER_KEYSTORE_PATH":"/Users/joseph/.foundry/keystores/pm-codex",
+        "PROOFMETER_KEYSTORE_PASSWORD_FILE":"/Users/joseph/.proofmeter/secrets/pm-codex.password",
+        "PROOFMETER_PROVIDER_URL":"http://127.0.0.1:8402",
+        "MCP_DB":"/Users/joseph/.proofmeter/plugin-data/codex/mcp-codex.sqlite",
+        "OPS_DB":"/Users/joseph/.proofmeter/live/ops-aevum.sqlite",
+        "PROOFMETER_DISAGREEMENT_DB":"/Users/joseph/.proofmeter/live/disagreements-codex.sqlite",
+        "PROOFMETER_CAPABILITY":"owner_live"}
+       ```
+   - **No credentials.** The JSON holds the keystore **path** and the password-file **path** only.
+   - **Live signing is not stored.** `PROOFMETER_ENABLE_LIVE_SIGNING` is added only when an approved run passes `--run --enable-live-signing 44005` on the command line.
+   ```bash
+   install -m 700 $AUD/m2-prep/codex-owner-live.sh $L/run/codex-owner-live.sh || exit 1
+   # the Owner writes codex-owner-live.env.json with exactly the JSON above, then:
+   chmod 600 $L/run/codex-owner-live.env.json || exit 1
+   ```
+   - **Do not run `--run`.** Starting Codex belongs to a separately approved run, after M3. Only `--dry-run` (step 11) is allowed in M2. It prints the effective environment and starts nothing.
 
 ### Step 11: post-cutover verification, read-only (Agent)
 Every check aborts with a non-zero exit. The evidence uses its own `11-*` names, so nothing from step 7 is overwritten.
 ```bash
 NEWJ=/Users/joseph/.proofmeter/plugin-data/codex/mcp-codex.sqlite
 LAUNCH=$L/run/codex-owner-live.sh
+LAUNCH_ENV=$L/run/codex-owner-live.env.json
+LAUNCHER_SHA=6881eeffea30b457bcfd9094952f829c32181b9667aac7b87030c51225423048   # Appendix B
 cp -p $BIND $M2/11-binding.after.json && cp -p $PSESS $M2/11-plugin-session.after.json || exit 1
 # (a) exactly one binding, and binding == plugin mcpDb == NEWJ, session == SES
 test "$(ls /Users/joseph/.proofmeter/sessions | grep -cx "$SES.json")" = 1 || { echo "ABORT: binding count"; exit 1; }
 assert_configs "$NEWJ" > $M2/11-configs-check.txt || { cat $M2/11-configs-check.txt; exit 1; }
 test "$(realpath "$(dirname "$NEWJ")")/$(basename "$NEWJ")" = "$NEWJ" || { echo "ABORT: journal path not canonical"; exit 1; }
-# (b) Owner Live launch file: all four values present, no secret material, global Codex config unchanged
-test -f "$LAUNCH" && test ! -L "$LAUNCH" || { echo "ABORT: launch file missing or symlink"; exit 1; }
-for kv in "MCP_DB=\"$NEWJ\"" 'OPS_DB="/Users/joseph/.proofmeter/live/ops-aevum.sqlite"' \
-          'PROOFMETER_DISAGREEMENT_DB="/Users/joseph/.proofmeter/live/disagreements-codex.sqlite"' 'PROOFMETER_CAPABILITY="owner_live"'; do
-  grep -qF -- "$kv" "$LAUNCH" || { echo "ABORT: launch file lacks $kv"; exit 1; }
+# (b) Owner Live launch: the EFFECTIVE environment, as produced by the pinned launcher itself
+for f in "$LAUNCH" "$LAUNCH_ENV"; do
+  test -f "$f" && test ! -L "$f" || { echo "ABORT: $f missing, not a regular file, or a symlink"; exit 1; }
+  test "$(stat -f '%Su' "$f")" = "$(id -un)" || { echo "ABORT: owner of $f"; exit 1; }
+  test "$(stat -f '%l' "$f")" = 1 || { echo "ABORT: link count of $f"; exit 1; }
 done
-grep -Eq '0x[0-9a-fA-F]{64}' "$LAUNCH" && { echo "ABORT: launch file contains a 32-byte hex value (possible key)"; exit 1; }
-grep -Eiv 'PASSWORD_FILE' "$LAUNCH" | grep -Eiq 'password|passphrase|private_?key|mnemonic|secret' && { echo "ABORT: secret-like content in launch file"; exit 1; }
+test "$(stat -f '%Lp' "$LAUNCH")" = 700 || { echo "ABORT: launcher mode must be 700"; exit 1; }
+test "$(stat -f '%Lp' "$LAUNCH_ENV")" = 600 || { echo "ABORT: env file mode must be 600"; exit 1; }
+test "$(shasum -a 256 < "$LAUNCH")" = "$LAUNCHER_SHA  -" || { echo "ABORT: launcher differs from the pinned template"; exit 1; }
+"$LAUNCH" --dry-run > $M2/11-effective-env.json 2> $M2/11-effective-env.err || { echo "ABORT: launcher dry-run failed"; exit 1; }
+test ! -s $M2/11-effective-env.err || { echo "INCIDENT: launcher dry-run diagnostics"; exit 2; }
+python3 -I - $M2/11-effective-env.json "$NEWJ" "$REPO" <<'PYCHECK' > $M2/11-effective-env.check || { cat $M2/11-effective-env.check; exit 1; }
+import json, re, sys
+path, newj, repo = sys.argv[1:4]
+try:
+    d = json.load(open(path))
+except Exception as e:
+    print(f"INCIDENT: unreadable dry-run output: {type(e).__name__}"); sys.exit(2)
+want = {"PROOFMETER_RUNTIME": "codex", "PROOFMETER_SESSION_ADDRESS": "0xEbE5ce4C139262CC6743cF0ed686744d9EDAC33F",
+        "PROOFMETER_SIGNER": "keystore", "PROOFMETER_KEYSTORE_PATH": "/Users/joseph/.foundry/keystores/pm-codex",
+        "PROOFMETER_KEYSTORE_PASSWORD_FILE": "/Users/joseph/.proofmeter/secrets/pm-codex.password",
+        "PROOFMETER_PROVIDER_URL": "http://127.0.0.1:8402", "MCP_DB": newj,
+        "OPS_DB": "/Users/joseph/.proofmeter/live/ops-aevum.sqlite",
+        "PROOFMETER_DISAGREEMENT_DB": "/Users/joseph/.proofmeter/live/disagreements-codex.sqlite",
+        "PROOFMETER_CAPABILITY": "owner_live"}
+if not isinstance(d, dict) or set(d) != {"repo", "env"} or d["repo"] != repo or d["env"] != want:
+    print("ABORT: effective Owner Live environment differs from the required values"); sys.exit(1)
+if any(re.search(r"0x[0-9a-fA-F]{64}", v) for v in d["env"].values()):
+    print("ABORT: 32-byte hex value in the environment"); sys.exit(1)
+print("EFFECTIVE_ENV_OK")
+PYCHECK
+grep -qx EFFECTIVE_ENV_OK $M2/11-effective-env.check || { echo "ABORT: effective env not confirmed"; exit 1; }
 shasum -a 256 -c $M2/01-codex-config.sha > $M2/11-codex-config.check || { echo "ABORT: ~/.codex/config.toml changed"; exit 1; }
 # (c) source still equals M0; nothing running; nothing holds O or N
 shasum -a 256 -c $M0_SHA > $M2/11-src-vs-m0.txt || { echo "INCIDENT: source differs from M0"; exit 2; }
@@ -422,7 +464,7 @@ else echo "SCENARIO=INCIDENT quiet=$QUIET parity=$PARITY src=$SRC_RC" | tee $R0/
 | 10 | The binding, plugin `mcpDb` and Owner Live `MCP_DB` disagree, or a second binding exists | 11 |
 | 11 | The Owner Live launch is missing any of the four fixed values | 11 |
 | 12 | Helper script SHA-256 differs from Appendix A | 1 |
-| 13 | `~/.codex/config.toml` changed, or the launch file contains secret material | 11 |
+| 13 | `~/.codex/config.toml` changed; the launcher isn't the pinned template; the launcher or env file has the wrong mode, owner or link count; or the launcher's **effective** `--dry-run` environment differs in any key or value (including any extra key, such as live signing) | 1, 11 |
 | 14 | A configuration backup is missing, differs from the original, or `BACKUP_OK` wasn't recorded | 8 |
 
 M2 contains no payment, recovery, revoke or Owner chain transaction.
@@ -615,4 +657,58 @@ except SystemExit:
     raise
 except BaseException as e:
     incident(f"unexpected error: {type(e).__name__}")
+```
+
+## Appendix B: Owner Live launcher template (pinned)
+
+| File | SHA-256 |
+|---|---|
+| `codex-owner-live.sh` | `6881eeffea30b457bcfd9094952f829c32181b9667aac7b87030c51225423048` |
+
+**Design**
+- The launcher holds no settings. All values come from `codex-owner-live.env.json`, which must have exactly the 11 keys from step 10.3. Every value must match `[A-Za-z0-9_./:@-]+`, so there are no quotes, spaces or shell metacharacters.
+- `--dry-run` prints the effective repo and MCP environment as JSON, which step 11 checks, and starts nothing.
+- `--run` passes the environment only as per-invocation `codex -c` overrides.
+- Live signing is added only with `--enable-live-signing 44005`, and is never stored.
+- An invalid env file exits 2 before anything starts.
+
+**Tested in scratch:**
+- A valid env file → dry-run prints exactly those values, rc 0.
+- With `--enable-live-signing 44005` → `PROOFMETER_ENABLE_LIVE_SIGNING` appears only in that invocation.
+- A malformed env file → rc 2.
+
+```bash
+#!/bin/bash
+# ProofMeter Owner Live launcher for Codex (pinned template; see M2 run sheet Appendix B).
+# Reads ONLY codex-owner-live.env.json next to this file. Contains no secrets and no settings of its own.
+# Usage: codex-owner-live.sh --dry-run                      print the effective MCP env as JSON, start nothing
+#        codex-owner-live.sh --run [--enable-live-signing 44005]   start Codex with a per-invocation MCP server
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd -P)"
+CFG="$HERE/codex-owner-live.env.json"
+MODE="${1:-}"; shift || true
+LIVE=""
+if [ "${1:-}" = "--enable-live-signing" ]; then LIVE="${2:-}"; [ "$LIVE" = 44005 ] || { echo "only 44005" >&2; exit 2; }; fi
+[ "$MODE" = --dry-run ] || [ "$MODE" = --run ] || { echo "usage: --dry-run | --run [--enable-live-signing 44005]" >&2; exit 2; }
+ENV_TOML="$(python3 -I - "$CFG" "$LIVE" "$MODE" <<'PY'
+import json, re, sys
+cfg, live, mode = sys.argv[1:4]
+d = json.load(open(cfg))
+KEYS = {"REPO", "PROOFMETER_RUNTIME", "PROOFMETER_SESSION_ADDRESS", "PROOFMETER_SIGNER", "PROOFMETER_KEYSTORE_PATH",
+        "PROOFMETER_KEYSTORE_PASSWORD_FILE", "PROOFMETER_PROVIDER_URL", "MCP_DB", "OPS_DB",
+        "PROOFMETER_DISAGREEMENT_DB", "PROOFMETER_CAPABILITY"}
+if not isinstance(d, dict) or set(d) != KEYS or not all(isinstance(v, str) and v and re.fullmatch(r'[A-Za-z0-9_./:@-]+', v) for v in d.values()):
+    print("invalid env file", file=sys.stderr); sys.exit(2)
+env = {k: v for k, v in d.items() if k != "REPO"}
+if live: env["PROOFMETER_ENABLE_LIVE_SIGNING"] = live
+if mode == "--dry-run":
+    print(json.dumps({"repo": d["REPO"], "env": env}, sort_keys=True)); sys.exit(0)
+print(d["REPO"]); print("{" + ",".join(f'{k}="{v}"' for k, v in sorted(env.items())) + "}")
+PY
+)"
+if [ "$MODE" = --dry-run ]; then printf '%s\n' "$ENV_TOML"; exit 0; fi
+REPO="$(printf '%s\n' "$ENV_TOML" | sed -n 1p)"; ENVMAP="$(printf '%s\n' "$ENV_TOML" | sed -n 2p)"
+exec codex -c 'mcp_servers.proofmeter-codex.command="node"' \
+  -c "mcp_servers.proofmeter-codex.args=[\"$REPO/packages/mcp-server/dist/main.js\"]" \
+  -c "mcp_servers.proofmeter-codex.env=$ENVMAP"
 ```

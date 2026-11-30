@@ -508,6 +508,7 @@ echo STEP11_OK > $M2/11-ok.txt
   M3=$AUD/m3/attempt-$(date -u +%Y%m%dT%H%M%SZ)
   mkdir -m 700 -p $AUD/m3 || exit 1
   mkdir -m 700 $M3 || { echo "ABORT: M3 evidence folder exists"; exit 1; }
+  shasum -a 256 -c $M2/01-tooling.expected > $M3/00-tooling.check || { echo "ABORT: tooling hash mismatch"; exit 1; }
   # (1) provenance: origin, clean worktree, approved HEAD containing 769b6d9
   test "$(git -C "$REPO" remote get-url origin)" = "https://github.com/egpivo/proofmeter.git" \
     || test "$(git -C "$REPO" remote get-url origin)" = "git@github.com:egpivo/proofmeter.git" || { echo "ABORT: origin"; exit 1; }
@@ -520,8 +521,20 @@ echo STEP11_OK > $M2/11-ok.txt
   assert_real_files "$REPO/packages/mcp-server/dist/main.js" || exit 1
   { git -C "$REPO" rev-parse HEAD; shasum -a 256 "$REPO/packages/mcp-server/dist/main.js"; } > $M3/02-provenance.txt || exit 1
   # (3) AFTER the build, immediately before --run: re-verify the binding, plugin session file and launch
-  assert_real_dirs /Users/joseph/.proofmeter /Users/joseph/.proofmeter/sessions /Users/joseph/.proofmeter/plugin-sessions $DST_DIR || exit 1
-  assert_real_files $BIND $PSESS $DST || exit 1
+  assert_real_dirs /Users /Users/joseph /Users/joseph/.proofmeter /Users/joseph/.proofmeter/sessions \
+    /Users/joseph/.proofmeter/plugin-sessions /Users/joseph/.proofmeter/plugin-data $DST_DIR || exit 1
+  assert_real_files $BIND $PSESS $DST $DST-wal || exit 1      # main AND WAL: all payments live in the WAL
+  assert_quiet $M3/03q $DST $DST-wal || exit $?               # nothing may hold N while it is copied
+  # journal integrity + full parity on a NEW scratch copy of N (main + WAL); production N is never opened or checkpointed
+  S3=$(mktemp -d "${TMPDIR%/}/proofmeter-m3-XXXXXX") || exit 2
+  cp -p $DST $S3/n.sqlite && cp -p $DST-wal $S3/n.sqlite-wal || { echo "INCIDENT: scratch copy failed"; exit 2; }
+  test "$(shasum -a 256 < $DST)" = "$(shasum -a 256 < $S3/n.sqlite)" && test "$(shasum -a 256 < $DST-wal)" = "$(shasum -a 256 < $S3/n.sqlite-wal)" || { echo "INCIDENT: N changed during copy"; exit 2; }
+  node $AUD/m2-prep/inv-m2.mjs $S3/n.sqlite > $M3/03-inv-n.json || { echo "INCIDENT: inventory failed"; exit 2; }
+  test -s $M3/03-inv-n.json || { echo "INCIDENT: empty inventory"; exit 2; }
+  python3 -I $AUD/m2-prep/parity.py $AUD/m2-prep/baseline-full.json $M3/03-inv-n.json > $M3/03-parity.txt
+  PARITY_EXIT=$?
+  echo "exit=$PARITY_EXIT" >> $M3/03-parity.txt
+  test "$PARITY_EXIT" -eq 0 || { echo "ABORT: parity exit $PARITY_EXIT; do not --run, go to rollback Rule 0"; exit "$PARITY_EXIT"; }
   test "$(ls /Users/joseph/.proofmeter/sessions | grep -cx "$SES.json")" = 1 || { echo "ABORT: binding count"; exit 1; }
   assert_configs "$NEWJ" > $M3/03-configs-check.txt || { cat $M3/03-configs-check.txt; exit 1; }
   assert_launch $M3/03 || exit $?
@@ -530,6 +543,7 @@ echo STEP11_OK > $M2/11-ok.txt
   ```
   - `--run` may start **only** if `$M3/03-gate.txt` contains `M3_GATE_OK`, and **no other command runs between this block and `--run`**.
   - `M3_APPROVED_COMMIT` is the full SHA named in the separate M3 approval.
+  - Before the first `--run`, nothing has written to N, so integrity `ok` and parity `CLASS=A` against `baseline-full.json` are required. Any other result means the journal changed or broke after M2. Do not start: classify with rollback Rule 0.
 - M2 ends here, with no process started. Native startup and sandbox acceptance are **M3**, which needs a separate approval.
 - Record `$M2/12-summary.md` with every step's result.
 
@@ -599,9 +613,9 @@ else echo "SCENARIO=INCIDENT quiet=$QUIET parity=$PARITY src=$SRC_RC" | tee $R0/
 | 15 | Any evidence file can't be created, already exists, or a command status wasn't recorded (incident) | all |
 | 19 | Duplicate JSON key anywhere in a parity input (incident) | 7, 11, rollback |
 | 20 | A launch target exists, or the launch install or `assert_launch` fails at 10.1 (launcher hash, paths, owner, modes, link count, raw env or effective environment). The binding is then **not** touched. | 10 |
-| 21 | At the M3 pre-start gate: wrong origin, dirty worktree (before or after the build), HEAD not the M3-approved commit, build failure, or (after the build) `assert_configs "$NEWJ"`, the binding count, `assert_launch` or the `config.toml` hash fails | M3 gate |
+| 21 | At the M3 pre-start gate: wrong origin, dirty worktree (before or after the build), HEAD not the M3-approved commit, build failure, or (after the build) any of: real-path checks including `/Users/joseph` and `$DST-wal`, `assert_quiet` on N, scratch-copy integrity and parity (`CLASS=A` required), the binding count, `assert_configs "$NEWJ"`, `assert_launch`, the `config.toml` hash, or the tooling hashes | M3 gate |
 | 22 | A directory other than `/Users` is not owned by the Owner (root ownership is accepted only for `/Users`) | 1, 3, 6, 9, 10, 11, rollback, M3 gate |
-| 16 | A symlinked or non-canonical ancestor (including `$L` and `$L/run`), a directory not owned by the Owner (or root) or one that is group/other-writable, or a source, destination, binding or launch file that isn't a regular non-symlink file with link count 1 | 1, 3, 6, 11, rollback |
+| 16 | A symlinked or non-canonical ancestor (including `$L` and `$L/run`), a directory that is group/other-writable or not owned as required by row 22, or a source, destination, binding or launch file that isn't a regular non-symlink file with link count 1 | 1, 3, 6, 11, rollback |
 | 17 | A launcher or env-file target already exists before step 10 | 10 |
 | 18 | Wrong origin, dirty worktree, or HEAD not the Owner-approved commit containing `769b6d9` | 1 |
 | 14 | A configuration backup is missing, differs from the original, or `BACKUP_OK` wasn't recorded | 8 |

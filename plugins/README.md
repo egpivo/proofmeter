@@ -102,7 +102,7 @@ The agent machine still contains a Codex **session** keystore. A same-OS-user pr
 
 ### Fallback A
 
-If no permitted cwd spelling launches in the installed Codex Desktop by end of 2026-12-01, use fallback A on 2026-12-02. Stop plugin launch attempts. Codex payments then use the existing verified per-run MCP configuration; the Codex Plugin is disabled or set read-only. The Owner transaction plan is unchanged.
+If no permitted cwd spelling launches in the installed Codex Desktop by end of 2026-12-01, use fallback A on 2026-12-02. Stop plugin launch attempts. Codex payments then use the existing verified per-run MCP configuration; the Codex Plugin is disabled. The Owner transaction plan is unchanged.
 
 ## Capability table
 

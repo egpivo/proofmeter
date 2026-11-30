@@ -535,7 +535,7 @@ echo STEP11_OK > $M2/11-ok.txt
   - Parity `CLASS=INCIDENT` (exit 2), or N unreadable: **incident. Do not rebind anything.**
 
 ### Step 12: hand-off
-- **SUPERSEDED / DO NOT EXECUTE.** The M3 pre-start gate that follows is the **historical** M2 hand-off block. Do not run it. Post-M2 plugin work is the reduced checklist in [plugins/ACCEPTANCE.md](../plugins/ACCEPTANCE.md) §C (B1 approved build, B2 session file, B3 security boundary), under separate Owner authorization. Rule 0 below is unchanged and remains the only rollback classifier.
+- **SUPERSEDED / DO NOT EXECUTE.** The M3 pre-start gate that follows is the **historical** M2 hand-off block. Do not run it. Post-M2 plugin work is the reduced acceptance plan in [plugins/ACCEPTANCE.md](../plugins/ACCEPTANCE.md) §C (C1 approved build, C2 installed Desktop launch checkpoint, C3 Codex payment boundary, C4 provider-origin refusal, C5 Owner transactions), under separate Owner authorization. Rule 0 below is unchanged and remains the only rollback classifier.
 - **Historical M3 pre-start gate (required before any `--run`; not part of M2).** M2 never executes `dist/main.js`, so this gate was written to prove build provenance and then re-verify the whole cutover **after the build and immediately before `--run`**, because time may have passed since M2. Every command fails closed. It is retained only as the procedure that was specified at M2 write-up time.
   ```bash
   M3=$AUD/m3/attempt-$(date -u +%Y%m%dT%H%M%SZ)

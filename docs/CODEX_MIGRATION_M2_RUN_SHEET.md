@@ -1,6 +1,6 @@
 # Codex journal migration: M2 run sheet
 
-**Status: PREPARED, NOT APPROVED.** This document does not authorize M2. Running it needs the Owner's separate written approval (step 0).
+**Status: EXECUTED / PASS** (2026-11-30). Evidence: `~/proofmeter-audit/codex-migration/m2/attempt-20261130T084554Z/` (`12-summary.md`: Steps 0–11 OK, `STEP11_OK`, no process started, no `--run`). Run sheet at execution: `abad927ba9c8939f85594022481854fa02e00b4b`. This file **preserves the historical M2 procedure**. It does not authorize a second cutover. A new run still needs the Owner's separate written approval (step 0). After M2, plugin acceptance is the reduced checklist in [plugins/ACCEPTANCE.md](../plugins/ACCEPTANCE.md) §C, not the Step 12 M3 pre-start gate below.
 
 ## Sources
 
@@ -535,7 +535,8 @@ echo STEP11_OK > $M2/11-ok.txt
   - Parity `CLASS=INCIDENT` (exit 2), or N unreadable: **incident. Do not rebind anything.**
 
 ### Step 12: hand-off
-- **M3 pre-start gate (required before any `--run`; not part of M2).** M2 never executes `dist/main.js`, so M3 must first prove the build provenance and then re-verify the whole cutover **after the build and immediately before `--run`**, because time may have passed since M2. Every command fails closed. Run it in a shell where the helpers and fixed values are defined.
+- **SUPERSEDED / DO NOT EXECUTE.** The M3 pre-start gate that follows is the **historical** M2 hand-off block. Do not run it. Post-M2 plugin work is the reduced checklist in [plugins/ACCEPTANCE.md](../plugins/ACCEPTANCE.md) §C (B1 approved build, B2 session file, B3 security boundary), under separate Owner authorization. Rule 0 below is unchanged and remains the only rollback classifier.
+- **Historical M3 pre-start gate (required before any `--run`; not part of M2).** M2 never executes `dist/main.js`, so this gate was written to prove build provenance and then re-verify the whole cutover **after the build and immediately before `--run`**, because time may have passed since M2. Every command fails closed. It is retained only as the procedure that was specified at M2 write-up time.
   ```bash
   M3=$AUD/m3/attempt-$(date -u +%Y%m%dT%H%M%SZ)
   mkdir -m 700 -p $AUD/m3 || exit 1

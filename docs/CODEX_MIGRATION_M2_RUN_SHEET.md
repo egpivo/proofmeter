@@ -100,6 +100,46 @@ Every step must produce the evidence named for it, saved under `$M2/`. **Any abo
 
 Every command block below fails closed. A check never just records a failure; it ends the block with a non-zero exit (`exit 1`, or `exit 2` for an incident), and the next step must not start.
 
+### Shell helpers (define once, in the same shell, before step 1)
+These functions are used by steps 1, 2, 6, 11 and rollback Rule 0. Each one returns `0` only when its exact success condition holds, `1` for a precondition failure, and `2` for anything it can't interpret (an incident). Callers must stop on any non-zero result: `helper … || exit $?`.
+```bash
+# No ProofMeter process and no holder of the given files.
+# pgrep: only status 1 with empty stdout+stderr means "none". lsof: only status 1 with empty stdout+stderr.
+assert_quiet() {   # usage: assert_quiet <evidence-prefix> <file>...
+  local pfx=$1; shift
+  pgrep -fl 'mcp-server/dist/main.js|server/launch.mjs|mcp-server.mjs' > "$pfx-pgrep.out" 2> "$pfx-pgrep.err"; local prc=$?
+  echo "status=$prc" >> "$pfx-pgrep.err"
+  if [ $prc -eq 0 ]; then echo "ABORT: ProofMeter process running"; return 1; fi
+  if [ $prc -ne 1 ] || [ -s "$pfx-pgrep.out" ] || [ "$(wc -l < "$pfx-pgrep.err")" -ne 1 ]; then echo "INCIDENT: pgrep status $prc"; return 2; fi
+  for f in "$@"; do test -e "$f" || { echo "INCIDENT: missing $f"; return 2; }; done
+  lsof -- "$@" > "$pfx-lsof.out" 2> "$pfx-lsof.err"; local lrc=$?
+  echo "status=$lrc" >> "$pfx-lsof.err"
+  if [ $lrc -eq 0 ] || [ -s "$pfx-lsof.out" ]; then echo "ABORT: file held open"; return 1; fi
+  if [ $lrc -ne 1 ] || [ "$(wc -l < "$pfx-lsof.err")" -ne 1 ]; then echo "INCIDENT: lsof status $lrc or diagnostics"; return 2; fi
+  return 0
+}
+# Binding and plugin session file name exactly the expected journal for this session.
+assert_configs() { # usage: assert_configs <expected-journal-path>
+  python3 -I - "$BIND" "$PSESS" "$SES" "$1" <<'PY'
+import json, sys
+bind, psess, ses, want = sys.argv[1:5]
+try:
+    b = json.load(open(bind)); p = json.load(open(psess))
+except Exception as e:
+    print(f"INCIDENT: unreadable config: {type(e).__name__}"); sys.exit(2)
+errs = []
+if not isinstance(b, dict) or set(b) != {"session", "journal"}: errs.append("binding keys")
+elif b["session"] != ses: errs.append("binding session")
+elif b["journal"] != want: errs.append(f"binding journal != {want}")
+if not isinstance(p, dict) or p.get("runtime") != "codex": errs.append("plugin runtime")
+elif str(p.get("sessionAddress", "")).lower() != ses: errs.append("plugin sessionAddress")
+elif p.get("mcpDb") != want: errs.append(f"plugin mcpDb != {want}")
+if errs: print("ABORT: " + "; ".join(errs)); sys.exit(1)
+print("CONFIGS_OK")
+PY
+}
+```
+
 ### Step 0: approval (Owner)
 - Written approval that names this document's commit hash.
 - **Abort if** there is no approval.
@@ -114,8 +154,11 @@ printf '%s  %s\n' f1c1d714b195aa1795c50ed2db1795613d868a07340cbf0b1a563384fdfebd
 git -C <REPO> rev-parse HEAD                      > $M2/01-repo-head.txt
 ls -la /Users/joseph/.proofmeter                   > $M2/01-proofmeter-ls.txt
 test ! -e /Users/joseph/.proofmeter/plugin-data && echo ABSENT > $M2/01-plugin-data.txt
-cat $BIND $PSESS                                   > $M2/01-configs.txt
-shasum -a 256 ~/.codex/config.toml                 > $M2/01-codex-config.sha
+cp -p $BIND  $M2/01-binding.json  || exit 1
+cp -p $PSESS $M2/01-plugin-session.json || exit 1
+assert_configs "$SRC" > $M2/01-configs-check.txt || { cat $M2/01-configs-check.txt; exit 1; }   # journal == mcpDb == $SRC, session == $SES
+test "$(ls /Users/joseph/.proofmeter/sessions | grep -cx "$SES.json")" = 1 || { echo "ABORT: binding count"; exit 1; }
+shasum -a 256 ~/.codex/config.toml                 > $M2/01-codex-config.sha || exit 1
 cat > $M2/01-tooling.expected <<EOF
 33975aaa79a2b6eeb4511b50ee8513a63d1fd87efa79bde39da92d4c9e010521  $AUD/m2-prep/inv-m2.mjs
 1038255811c078e2be71af3b7af8e2f245bc8b9cfc4c9be4afc03c725101bca4  $AUD/m2-prep/parity.py
@@ -123,7 +166,7 @@ cat > $M2/01-tooling.expected <<EOF
 EOF
 shasum -a 256 -c $M2/01-tooling.expected > $M2/01-tooling.check || { echo "ABORT: tooling hash mismatch"; exit 1; }
 ```
-- Expected: the binding's `journal` equals `$SRC`, and `plugin-sessions` `mcpDb` equals `$SRC`.
+- `assert_configs` must print `CONFIGS_OK`: the binding is exactly `{session: $SES, journal: $SRC}`, and the plugin session file has `runtime codex`, `sessionAddress $SES` and `mcpDb $SRC`. Exactly one binding file exists for `$SES`.
 - **Abort if** `plugin-data` exists, the binding points anywhere else, or `shasum -c` reports any mismatch. (It fails closed: a non-zero exit stops the run.)
 
 **Path safety before anything is created** (Agent). The intended destination and every ancestor that already exists must be real directories, not symlinks, and owned by the Owner:
@@ -141,11 +184,9 @@ stat -f '%N %Su %Sp' /Users/joseph/.proofmeter > $M2/01-paths.txt
 1. Owner: quit Codex Desktop (including any Codex app-server it owns), any Codex CLI with a `proofmeter-codex` server, and any Owner Live session. Do not open a terminal that runs a launch script.
 2. Agent:
    ```bash
-   pgrep -fl 'mcp-server/dist/main.js|server/launch.mjs|mcp-server.mjs' > $M2/02-pgrep-before.txt && { echo "ABORT: process running"; exit 1; }
-   lsof $SRC $SRC-wal $SRC-shm > $M2/02-lsof-before.txt && { echo "ABORT: source held open"; exit 1; }
-   test ! -s $M2/02-pgrep-before.txt && test ! -s $M2/02-lsof-before.txt || { echo "ABORT: non-empty process/holder evidence"; exit 1; }
+   assert_quiet $M2/02 $SRC $SRC-wal $SRC-shm || exit $?
    ```
-   - `pgrep` and `lsof` must both exit 1 (nothing found). A zero exit aborts.
+   - Only `pgrep` status 1 and `lsof` status 1, each with empty output and no diagnostics, count as "nothing running". A match aborts (exit 1). Any other status, or any diagnostic, is an incident (exit 2). Status and stderr are kept in `02-*.err`.
 - **Abort if** any process is found or any file holder exists.
 
 ### Step 3: source hashes, before (Agent)
@@ -193,8 +234,7 @@ cp -p $SRC-wal $DST-wal      # WAL. Required: all 7 payments live only in the WA
 
 ### Step 6: source hashes after, and copy integrity (Agent)
 ```bash
-lsof $SRC $SRC-wal $SRC-shm > $M2/06-lsof-after.txt && { echo "ABORT: source held open"; exit 1; }
-pgrep -fl 'mcp-server/dist/main.js|server/launch.mjs|mcp-server.mjs' > $M2/06-pgrep-after.txt && { echo "ABORT: process running"; exit 1; }
+assert_quiet $M2/06 $SRC $SRC-wal $SRC-shm $DST $DST-wal || exit $?
 shasum -a 256 $SRC $SRC-wal $SRC-shm | sort -k2 > $M2/06-src-after.sha || exit 1
 cmp -s $M2/03-src-before.sha $M2/06-src-after.sha || { echo "ABORT: source changed during copy"; exit 1; }
 shasum -a 256 -c $M0_SHA > $M2/06-src-vs-m0.txt || { echo "ABORT: source differs from M0"; exit 1; }
@@ -228,10 +268,16 @@ This runs **before** any binding change.
 
 ### Step 8: back up the configuration (Agent writes to `$M2` only)
 ```bash
-cp -p $BIND  $M2/08-binding.before.json
-cp -p $PSESS $M2/08-plugin-session.before.json
-shasum -a 256 $BIND $PSESS > $M2/08-configs-before.sha
+test ! -e $M2/08-binding.before.json && test ! -e $M2/08-plugin-session.before.json || { echo "ABORT: backup exists"; exit 1; }
+cp -p $BIND  $M2/08-binding.before.json        || { echo "ABORT: binding backup failed"; exit 1; }
+cp -p $PSESS $M2/08-plugin-session.before.json || { echo "ABORT: plugin session backup failed"; exit 1; }
+cmp -s $BIND  $M2/08-binding.before.json        || { echo "ABORT: binding backup differs"; exit 1; }
+cmp -s $PSESS $M2/08-plugin-session.before.json || { echo "ABORT: plugin session backup differs"; exit 1; }
+shasum -a 256 $M2/08-binding.before.json $M2/08-plugin-session.before.json > $M2/08-backups.sha || exit 1
+shasum -a 256 -c $M2/08-backups.sha > /dev/null || exit 1
+echo BACKUP_OK >> $M2/08-backups.sha || exit 1
 ```
+- Step 10 may start **only** if `08-backups.sha` ends with `BACKUP_OK`. Without both verified backups, Scenario A rollback would be impossible, so the run stops.
 
 ### Step 9: path and realpath checks, final repeat (Agent)
 This is the final repeat. The same checks ran before step 4 (step 1), and again immediately after `mkdir` (step 4), before the copy. **Every check aborts the run on failure.** None of them is a warning.
@@ -275,16 +321,38 @@ echo PATHS_FINAL_OK >> $M2/09-paths.txt || exit 1
    - **Do not run it.** Starting it belongs to a separately approved run, after M3.
 
 ### Step 11: post-cutover verification, read-only (Agent)
+Every check aborts with a non-zero exit. The evidence uses its own `11-*` names, so nothing from step 7 is overwritten.
 ```bash
-cat $BIND $PSESS > $M2/11-configs-after.txt
-ls /Users/joseph/.proofmeter/sessions | grep -c "$SES"                      # exactly 1
-node -e 'const j=require(process.argv[1]);const fs=require("fs");console.log(j.journal===fs.realpathSync(require("path").dirname(j.journal))+"/mcp-codex.sqlite")' $BIND
+NEWJ=/Users/joseph/.proofmeter/plugin-data/codex/mcp-codex.sqlite
+LAUNCH=$L/run/codex-owner-live.sh
+cp -p $BIND $M2/11-binding.after.json && cp -p $PSESS $M2/11-plugin-session.after.json || exit 1
+# (a) exactly one binding, and binding == plugin mcpDb == NEWJ, session == SES
+test "$(ls /Users/joseph/.proofmeter/sessions | grep -cx "$SES.json")" = 1 || { echo "ABORT: binding count"; exit 1; }
+assert_configs "$NEWJ" > $M2/11-configs-check.txt || { cat $M2/11-configs-check.txt; exit 1; }
+test "$(realpath "$(dirname "$NEWJ")")/$(basename "$NEWJ")" = "$NEWJ" || { echo "ABORT: journal path not canonical"; exit 1; }
+# (b) Owner Live launch file: all four values present, no secret material, global Codex config unchanged
+test -f "$LAUNCH" && test ! -L "$LAUNCH" || { echo "ABORT: launch file missing or symlink"; exit 1; }
+for kv in "MCP_DB=\"$NEWJ\"" 'OPS_DB="/Users/joseph/.proofmeter/live/ops-aevum.sqlite"' \
+          'PROOFMETER_DISAGREEMENT_DB="/Users/joseph/.proofmeter/live/disagreements-codex.sqlite"' 'PROOFMETER_CAPABILITY="owner_live"'; do
+  grep -qF -- "$kv" "$LAUNCH" || { echo "ABORT: launch file lacks $kv"; exit 1; }
+done
+grep -Eq '0x[0-9a-fA-F]{64}' "$LAUNCH" && { echo "ABORT: launch file contains a 32-byte hex value (possible key)"; exit 1; }
+grep -Eiv 'PASSWORD_FILE' "$LAUNCH" | grep -Eiq 'password|passphrase|private_?key|mnemonic|secret' && { echo "ABORT: secret-like content in launch file"; exit 1; }
+shasum -a 256 -c $M2/01-codex-config.sha > $M2/11-codex-config.check || { echo "ABORT: ~/.codex/config.toml changed"; exit 1; }
+# (c) source still equals M0; nothing running; nothing holds O or N
+shasum -a 256 -c $M0_SHA > $M2/11-src-vs-m0.txt || { echo "INCIDENT: source differs from M0"; exit 2; }
+assert_quiet $M2/11 $SRC $SRC-wal $SRC-shm $DST $DST-wal || exit $?
+# (d) parity rerun on a NEW scratch copy of N, with its own evidence names and the same enforced gate
+S11=$(mktemp -d "${TMPDIR%/}/proofmeter-m2-s11-XXXXXX") || exit 2
+cp -p $DST $S11/n.sqlite && cp -p $DST-wal $S11/n.sqlite-wal || { echo "INCIDENT: scratch copy failed"; exit 2; }
+node $AUD/m2-prep/inv-m2.mjs $S11/n.sqlite > $M2/11-inv-dst.json || { echo "INCIDENT: inventory failed"; exit 2; }
+test -s $M2/11-inv-dst.json || { echo "INCIDENT: empty inventory"; exit 2; }
+python3 -I $AUD/m2-prep/parity.py $AUD/m2-prep/baseline-full.json $M2/11-inv-dst.json > $M2/11-parity.txt
+PARITY_EXIT=$?
+echo "exit=$PARITY_EXIT" >> $M2/11-parity.txt
+test "$PARITY_EXIT" -eq 0 || { echo "ABORT: parity exit $PARITY_EXIT"; exit "$PARITY_EXIT"; }
+echo STEP11_OK > $M2/11-ok.txt
 ```
-- Check that the binding's `journal`, the plugin session file's `mcpDb` and the Owner Live `MCP_DB` are **byte-identical** strings.
-- Check that `$L/run/codex-owner-live.sh` has all four fixed values, and that it contains no secret material: `grep -Ei 'password=|private|secret_key' $L/run/codex-owner-live.sh` must find nothing other than the `PROOFMETER_KEYSTORE_PASSWORD_FILE` path. Check also that `~/.codex/config.toml` is unchanged (record its hash at step 1 and compare).
-- Rerun the step 7 inventory and parity on a fresh scratch copy of N. It must still be `CLASS=A` (`exit=0`).
-- Re-hash the source (main, WAL and SHM): they must still equal the M0 baseline.
-- Re-run `pgrep` and `lsof` on the source and on N: both rc=1.
 - **If any check fails, stop. Start no process, then classify using the rollback table. Never roll back unclassified.**
   - **Source hash mismatch** (any of O's main, WAL or SHM differs from M0): **incident**, whatever N's parity says. O can no longer be treated as the untouched original. Do not rebind anything.
   - Configuration failure (the binding and `MCP_DB` disagree, a second binding exists, or the launch file is incomplete): Scenario A rollback is allowed **only if all three Scenario A conditions in the rollback table hold**.
@@ -299,17 +367,33 @@ node -e 'const j=require(process.argv[1]);const fs=require("fs");console.log(j.j
 
 **N** = `$DST` (new journal). **O** = `$SRC` (old journal). Baseline = `$AUD/m2-prep/baseline-full.json` (full rows, pinned in Appendix A).
 
-**Rule 0: the objective test, always run first**
-1. Stop every process that could open N. Confirm with `pgrep` and `lsof` (both rc=1).
-2. Cold-copy N's main + WAL into a new scratch folder.
-3. Run `inv-m2.mjs`. **If it exits non-zero or writes an empty file, that is an incident** (exit 2). Do not run parity on it.
-   ```bash
-   node $AUD/m2-prep/inv-m2.mjs $S/n.sqlite > $S/n.json || exit 2; test -s $S/n.json || exit 2
-   python3 -I $AUD/m2-prep/parity.py $AUD/m2-prep/baseline-full.json $S/n.json > $S/parity.txt
-   PARITY=$?; echo "exit=$PARITY" >> $S/parity.txt   # recorded, then classified in step 5 below (0=A only if SRC_OK, 1=B, 2=incident)
-   ```
-4. Hash O (main, WAL, SHM) and compare with M0: `SRC_OK` only if all three are equal.
-5. Classify using **both** results. Never use N's file hashes, because an Owner Live startup changes the WAL even when no payment is made.
+**Rule 0: the objective test, always run first.** Run it in a shell where the helpers and fixed values are defined. Its evidence goes to a **new** folder; it never reuses an earlier scratch copy or `$S`.
+```bash
+R0=$AUD/m2/rollback-$(date -u +%Y%m%dT%H%M%SZ)
+mkdir -m 700 $R0 || { echo "INCIDENT: cannot create rollback evidence folder"; exit 2; }
+# 1. nothing may hold O or N
+assert_quiet $R0/01 $SRC $SRC-wal $SRC-shm $DST $DST-wal; QUIET=$?
+echo "quiet=$QUIET" > $R0/01-quiet.txt
+# 2. fresh cold copy of N's main + WAL (taken now, never an older snapshot)
+RS=$(mktemp -d "${TMPDIR%/}/proofmeter-rollback-XXXXXX") || exit 2
+test -f $DST && test -f $DST-wal || { echo "INCIDENT: N main or WAL missing"; exit 2; }
+cp -p $DST $RS/n.sqlite && cp -p $DST-wal $RS/n.sqlite-wal || { echo "INCIDENT: scratch copy failed"; exit 2; }
+test "$(shasum -a 256 < $DST)" = "$(shasum -a 256 < $RS/n.sqlite)" && test "$(shasum -a 256 < $DST-wal)" = "$(shasum -a 256 < $RS/n.sqlite-wal)" || { echo "INCIDENT: N changed during copy"; exit 2; }
+# 3. inventory (failure or empty output = incident), then parity
+node $AUD/m2-prep/inv-m2.mjs $RS/n.sqlite > $R0/03-inv-n.json || { echo "INCIDENT: inventory failed"; exit 2; }
+test -s $R0/03-inv-n.json || { echo "INCIDENT: empty inventory"; exit 2; }
+python3 -I $AUD/m2-prep/parity.py $AUD/m2-prep/baseline-full.json $R0/03-inv-n.json > $R0/03-parity.txt; PARITY=$?
+echo "exit=$PARITY" >> $R0/03-parity.txt
+# 4. O must still equal M0
+shasum -a 256 -c $M0_SHA > $R0/04-src-vs-m0.txt; SRC_RC=$?
+echo "src_rc=$SRC_RC" >> $R0/04-src-vs-m0.txt
+# 5. classification (the only place a rollback decision is made)
+if   [ "$QUIET" -eq 0 ] && [ "$PARITY" -eq 0 ] && [ "$SRC_RC" -eq 0 ]; then echo "SCENARIO=A" | tee $R0/05-class.txt
+elif [ "$PARITY" -eq 1 ] && [ "$SRC_RC" -eq 0 ] && [ "$QUIET" -eq 0 ]; then echo "SCENARIO=B" | tee $R0/05-class.txt
+else echo "SCENARIO=INCIDENT quiet=$QUIET parity=$PARITY src=$SRC_RC" | tee $R0/05-class.txt; fi
+```
+- Never use N's file hashes to decide. An Owner Live startup changes the WAL even when no payment is made, so only logical parity counts.
+- If `QUIET` isn't 0, stop the holders first and run Rule 0 again, in a new folder. Never classify while anything is open.
 
 | Condition | Scenario | Action |
 |---|---|---|
@@ -327,8 +411,8 @@ node -e 'const j=require(process.argv[1]);const fs=require("fs");console.log(j.j
 | # | Condition | Step |
 |---|---|---|
 | 1 | No written approval | 0 |
-| 2 | `plugin-data` already exists, or the binding doesn't point at `$SRC` | 1, 4 |
-| 3 | Any process or file holder for the source | 2, 6 |
+| 2 | `plugin-data` already exists; the binding or plugin session file doesn't name exactly `$SRC` for `$SES`; or there isn't exactly one binding | 1, 4 |
+| 3 | Any process or file holder for the source or N, or a `pgrep`/`lsof` status or diagnostic that can't be interpreted (incident) | 2, 6, 11, rollback |
 | 4 | A source hash differs from M0, or a `-journal` file exists. After cutover this is an **incident**: no rollback to O. | 3, 6, 11, rollback |
 | 5 | The WAL-aware copy is not established (WAL missing, or hash mismatch) | 6 |
 | 6 | Integrity not `ok` | 7 |
@@ -339,6 +423,7 @@ node -e 'const j=require(process.argv[1]);const fs=require("fs");console.log(j.j
 | 11 | The Owner Live launch is missing any of the four fixed values | 11 |
 | 12 | Helper script SHA-256 differs from Appendix A | 1 |
 | 13 | `~/.codex/config.toml` changed, or the launch file contains secret material | 11 |
+| 14 | A configuration backup is missing, differs from the original, or `BACKUP_OK` wasn't recorded | 8 |
 
 M2 contains no payment, recovery, revoke or Owner chain transaction.
 

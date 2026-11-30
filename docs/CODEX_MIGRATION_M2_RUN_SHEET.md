@@ -16,6 +16,7 @@
 - `inv-m2.mjs`: a **full** read-only inventory. It covers the schema with its SQL, and **every column of every row of every table** (`payment_journal`, `payment_attempts`, `payment_journal_transitions`, `audits`, `session_leases`, `sqlite_sequence`) in a deterministic order (`ORDER BY` every column). It also computes the derived consistency checks.
 - `parity.py`: compares **every key** of a candidate inventory with the baseline, including schema and full tables. It prints a classification and exits with `0` = `CLASS=A` (`PARITY_PASS`), `1` = `CLASS=B` or `2` = `CLASS=INCIDENT`. **It fails closed:**
   - `1` is returned **only** when both inventories were read, parsed and structurally validated, and a logical difference was found (any column, schema, lease, unresolved or pre-sign row).
+  - **Duplicate JSON keys at any depth are an incident (`2`).** They are rejected with an `object_pairs_hook`, which `json` calls for every nested object. Python's default parser keeps the **last** value, so `{"reason":"changed","reason":"<baseline value>"}` would otherwise hide a real difference and produce a false `CLASS=A`. Tested: a duplicate `reason` inside a journal row, where the default parser shows only the baseline value → `2`; a duplicate top-level key → `2`; a duplicate in the baseline file → `2`.
   - **Everything else is `2`**: missing arguments; an unreadable, empty or malformed file; any structural deviation; integrity not `ok`; or any unexpected error.
   - Structural deviations include: a required key missing or of the wrong type; `schema` not a non-empty list of `{type,name,tbl_name,sql}`; the table set differing from the schema's tables; `counts` not a dict that matches each table's row count; any derived check whose entries don't have **exactly** the expected fields and types (for example `orphanAttempts` = `{request_id: str, attempt: int}`, `lastTransitionVsState` = `{request_id: str, state: str, last: str|null}`, `leases` = `{session, owner: str; pid, acquired_at_ms, expires_at_ms: int}`); a table without unique string `columns`; any row whose keys don't exactly match its table's `columns`.
   - All exit paths were tested: same → 0, changed row → 1; missing file, empty, malformed JSON, wrong structure, `schema: null`, `counts: null`, a derived check given as a string, a row with a missing or extra column, a count mismatch, empty schema, tables differing from schema, empty integrity, no arguments and bad integrity → 2; an added row → 1.
@@ -132,21 +133,30 @@ assert_quiet() {   # usage: assert_quiet <evidence-prefix> <file>...
   if [ -s "$pfx-lsof.err" ]; then echo "INCIDENT: lsof diagnostics"; return 2; fi
   return 0
 }
-# Every listed directory exists, is not a symlink, and its realpath is exactly itself (no symlinked parent).
+# Every listed directory exists, is not a symlink, its realpath is exactly itself (no symlinked parent),
+# it is owned by the Owner (or root, for system parents such as /Users), and no group/other write bit is set.
 assert_real_dirs() { # usage: assert_real_dirs <dir>...
-  local p
+  local p owner mode
   for p in "$@"; do
     test ! -L "$p" && test -d "$p" || { echo "ABORT: $p is not a real directory"; return 1; }
     test "$(realpath "$p")" = "$p" || { echo "ABORT: $p resolves elsewhere"; return 1; }
+    owner=$(stat -f '%Su' "$p") || { echo "INCIDENT: stat $p"; return 2; }
+    [ "$owner" = "$(id -un)" ] || [ "$owner" = root ] || { echo "ABORT: $p owned by $owner"; return 1; }
+    mode=$(stat -f '%Lp' "$p") || { echo "INCIDENT: stat $p"; return 2; }
+    [ $(( 8#$mode & 8#022 )) -eq 0 ] || { echo "ABORT: $p is group/other-writable (mode $mode)"; return 1; }
   done
 }
-# Every listed file is a regular, non-symlink file whose realpath is exactly itself, with link count 1.
+# Every listed file is a regular, non-symlink file whose realpath is exactly itself, with link count 1,
+# owned by the Owner, and not group/other-writable.
 assert_real_files() { # usage: assert_real_files <file>...
-  local p
+  local p mode
   for p in "$@"; do
     test ! -L "$p" && test -f "$p" || { echo "ABORT: $p is not a regular non-symlink file"; return 1; }
     test "$(realpath "$p")" = "$p" || { echo "ABORT: $p resolves elsewhere"; return 1; }
     test "$(stat -f '%l' "$p")" = 1 || { echo "ABORT: $p has link count != 1"; return 1; }
+    test "$(stat -f '%Su' "$p")" = "$(id -un)" || { echo "ABORT: $p not owned by the Owner"; return 1; }
+    mode=$(stat -f '%Lp' "$p") || { echo "INCIDENT: stat $p"; return 2; }
+    [ $(( 8#$mode & 8#022 )) -eq 0 ] || { echo "ABORT: $p is group/other-writable (mode $mode)"; return 1; }
   done
 }
 # Binding and plugin session file name exactly the expected journal for this session.
@@ -197,7 +207,7 @@ test "$(ls /Users/joseph/.proofmeter/sessions | grep -cx "$SES.json")" = 1 || { 
 shasum -a 256 ~/.codex/config.toml                 > $M2/01-codex-config.sha || exit 1
 cat > $M2/01-tooling.expected <<EOF
 33975aaa79a2b6eeb4511b50ee8513a63d1fd87efa79bde39da92d4c9e010521  $AUD/m2-prep/inv-m2.mjs
-1038255811c078e2be71af3b7af8e2f245bc8b9cfc4c9be4afc03c725101bca4  $AUD/m2-prep/parity.py
+f5542f395f05d868bc239dd5af0560940e238786f8c40eb1e683cf48939e1e31  $AUD/m2-prep/parity.py
 66d62070d035979031bea7c1f8dbcbdc122a8cc13e03750a89ca862cae286b9f  $AUD/m2-prep/baseline-full.json
 da99c325f47f5521e69e24aa70d253fe0f03c71a2526162543d29d8626166136  $AUD/m2-prep/codex-owner-live.sh
 EOF
@@ -338,15 +348,12 @@ echo PATHS_FINAL_OK >> $M2/09-paths.txt || exit 1
 - **Abort if** any of these: the realpath differs; any symlink or non-directory ancestor; the main or WAL file is not a regular file; a link count is not 1; the evidence can't be written.
 
 ### Step 10: cutover (Owner, a single edit window, no process running)
-1. Rewrite the **one** binding, keeping mode 0600:
-   ```json
-   {"session":"0xebe5ce4c139262cc6743cf0ed686744d9edac33f","journal":"/Users/joseph/.proofmeter/plugin-data/codex/mcp-codex.sqlite"}
-   ```
-2. Rewrite `$PSESS`, and optionally `chmod 600`:
-   ```json
-   {"runtime":"codex","sessionAddress":"0xebe5ce4c139262cc6743cf0ed686744d9edac33f","mcpDb":"/Users/joseph/.proofmeter/plugin-data/codex/mcp-codex.sqlite","opsDb":"/Users/joseph/.proofmeter/plugin-data/codex/ops-codex.sqlite"}
-   ```
-3. Install the Owner Live per-run launch, **from the pinned template only**. The Owner does this during M2. Nothing is created during documentation preparation.
+**Order matters.** The launch files are inert, because nothing runs them in M2, so they are installed **first**:
+- If either launch target already exists, or the install fails, step 10 stops **before** the binding or the plugin session file is touched. There is no partial cutover.
+- Only when 10.1 has fully succeeded (both files written, modes set, and `--dry-run` returns rc 0) are the binding (10.2) and the plugin session file (10.3) rewritten.
+- If 10.2 or 10.3 fails, the run stops and goes to the rollback **Rule 0**. Never leave it half-done without classifying.
+
+1. Install the Owner Live per-run launch, **from the pinned template only**. The Owner does this during M2. Nothing is created during documentation preparation.
    - It consists of two files in `$L/run/`:
      - `codex-owner-live.sh` is a **byte-for-byte copy of the pinned template** (Appendix B; SHA-256 checked at step 1 and step 11). It has no settings of its own: it reads only the JSON file next to it, validates it, and builds the per-invocation `codex -c` overrides from it. **`~/.codex/config.toml` and global Codex configuration are never modified.**
      - `codex-owner-live.env.json` is the **only** place the settings live, as strict JSON with exactly these keys. No comments are possible, and no key can be overridden.
@@ -377,7 +384,20 @@ echo PATHS_FINAL_OK >> $M2/09-paths.txt || exit 1
    ( set -C; umask 077; cat > $L/run/codex-owner-live.env.json ) || exit 1
    chmod 600 $L/run/codex-owner-live.env.json || exit 1
    ```
-   - **Do not run `--run`.** Starting Codex belongs to a separately approved run, after M3. Only `--dry-run` (step 11) is allowed in M2. It prints the effective environment and starts nothing.
+   - **Do not run `--run`.** Starting Codex belongs to a separately approved run, after M3. Only `--dry-run` (steps 10.1 and 11) is allowed in M2. It prints the effective environment and starts nothing.
+   ```bash
+   "$L/run/codex-owner-live.sh" --dry-run > $M2/10-dry-run.json 2> $M2/10-dry-run.err || { echo "ABORT: dry-run failed; binding NOT changed"; exit 1; }
+   test ! -s $M2/10-dry-run.err || { echo "ABORT: dry-run diagnostics; binding NOT changed"; exit 1; }
+   ```
+
+2. Only after step 10.1 succeeded: rewrite the **one** binding, keeping mode 0600:
+   ```json
+   {"session":"0xebe5ce4c139262cc6743cf0ed686744d9edac33f","journal":"/Users/joseph/.proofmeter/plugin-data/codex/mcp-codex.sqlite"}
+   ```
+3. Rewrite `$PSESS`, and optionally `chmod 600`:
+   ```json
+   {"runtime":"codex","sessionAddress":"0xebe5ce4c139262cc6743cf0ed686744d9edac33f","mcpDb":"/Users/joseph/.proofmeter/plugin-data/codex/mcp-codex.sqlite","opsDb":"/Users/joseph/.proofmeter/plugin-data/codex/ops-codex.sqlite"}
+   ```
 
 ### Step 11: post-cutover verification, read-only (Agent)
 Every check aborts with a non-zero exit. The evidence uses its own `11-*` names, so nothing from step 7 is overwritten.
@@ -483,7 +503,9 @@ mkdir -m 700 $R0 || { echo "INCIDENT: cannot create rollback evidence folder"; e
 # 1. nothing may hold O or N
 assert_quiet $R0/01 $SRC $SRC-wal $SRC-shm $DST $DST-wal; QUIET=$?
 assert_real_dirs /Users/joseph/.proofmeter $L $DST_DIR && assert_real_files $SRC $SRC-wal $SRC-shm $DST $DST-wal || QUIET=2
-echo "quiet=$QUIET" > $R0/01-quiet.txt
+echo "quiet=$QUIET" > $R0/01-quiet.txt || exit 2
+# stop HERE if anything holds O or N, or any path check failed: never copy or classify in that state
+if [ "$QUIET" -ne 0 ]; then echo "SCENARIO=HOLD quiet=$QUIET (stop holders / fix paths, then rerun Rule 0 in a NEW folder)" | tee $R0/05-class.txt; exit 2; fi
 # 2. fresh cold copy of N's main + WAL (taken now, never an older snapshot)
 RS=$(mktemp -d "${TMPDIR%/}/proofmeter-rollback-XXXXXX") || exit 2
 test -f $DST && test -f $DST-wal || { echo "INCIDENT: N main or WAL missing"; exit 2; }
@@ -503,7 +525,7 @@ elif [ "$PARITY" -eq 1 ] && [ "$SRC_RC" -eq 0 ] && [ "$QUIET" -eq 0 ]; then echo
 else echo "SCENARIO=INCIDENT quiet=$QUIET parity=$PARITY src=$SRC_RC" | tee $R0/05-class.txt; fi
 ```
 - Never use N's file hashes to decide. An Owner Live startup changes the WAL even when no payment is made, so only logical parity counts.
-- If `QUIET` isn't 0, stop the holders first and run Rule 0 again, in a new folder. Never classify while anything is open.
+- If `QUIET` isn't 0, Rule 0 stops **before** copying N and records `SCENARIO=HOLD`. Stop the holders or fix the paths, then run Rule 0 again in a new folder. Nothing is ever copied or classified while a file is open or a path check fails.
 
 | Condition | Scenario | Action |
 |---|---|---|
@@ -534,7 +556,9 @@ else echo "SCENARIO=INCIDENT quiet=$QUIET parity=$PARITY src=$SRC_RC" | tee $R0/
 | 12 | Helper script SHA-256 differs from Appendix A | 1 |
 | 13 | `~/.codex/config.toml` changed; the launcher isn't the pinned template; the launcher or env file has the wrong mode, owner or link count; or the launcher's **effective** `--dry-run` environment differs in any key or value (including any extra key, such as live signing) | 1, 11 |
 | 15 | Any evidence file can't be created, already exists, or a command status wasn't recorded (incident) | all |
-| 16 | A symlinked or non-canonical ancestor (including `$L` and `$L/run`), or a source, destination, binding or launch file that isn't a regular non-symlink file with link count 1 | 1, 3, 6, 11, rollback |
+| 19 | Duplicate JSON key anywhere in a parity input (incident) | 7, 11, rollback |
+| 20 | A launch target exists, or the launch install or dry-run fails at 10.1. The binding is then **not** touched. | 10 |
+| 16 | A symlinked or non-canonical ancestor (including `$L` and `$L/run`), a directory not owned by the Owner (or root) or one that is group/other-writable, or a source, destination, binding or launch file that isn't a regular non-symlink file with link count 1 | 1, 3, 6, 11, rollback |
 | 17 | A launcher or env-file target already exists before step 10 | 10 |
 | 18 | Wrong origin, dirty worktree, or HEAD not the Owner-approved commit containing `769b6d9` | 1 |
 | 14 | A configuration backup is missing, differs from the original, or `BACKUP_OK` wasn't recorded | 8 |
@@ -546,7 +570,7 @@ M2 contains no payment, recovery, revoke or Owner chain transaction.
 | File | SHA-256 |
 |---|---|
 | `inv-m2.mjs` | `33975aaa79a2b6eeb4511b50ee8513a63d1fd87efa79bde39da92d4c9e010521` |
-| `parity.py` | `1038255811c078e2be71af3b7af8e2f245bc8b9cfc4c9be4afc03c725101bca4` |
+| `parity.py` | `f5542f395f05d868bc239dd5af0560940e238786f8c40eb1e683cf48939e1e31` |
 | `baseline-full.json` | `66d62070d035979031bea7c1f8dbcbdc122a8cc13e03750a89ca862cae286b9f` |
 
 **What the scripts do and don't do**
@@ -689,6 +713,18 @@ def validate(d, path):
             incident(f"count for {name} does not match its rows in {path}")
     return d
 
+class DuplicateKey(ValueError):
+    pass
+
+def reject_duplicates(pairs):
+    """object_pairs_hook: json calls it for every object at every depth; any repeated key is an incident."""
+    seen = set()
+    for k, _ in pairs:
+        if k in seen:
+            raise DuplicateKey(repr(k))
+        seen.add(k)
+    return dict(pairs)
+
 def load(path):
     try:
         with open(path) as fh:
@@ -698,7 +734,9 @@ def load(path):
     if not text.strip():
         incident(f"empty inventory {path}")
     try:
-        d = json.loads(text)
+        d = json.loads(text, object_pairs_hook=reject_duplicates)   # applies to EVERY nested object
+    except DuplicateKey as e:
+        incident(f"duplicate JSON key {e} in {path}")
     except Exception:
         incident(f"malformed JSON {path}")
     return validate(d, path)

@@ -404,6 +404,7 @@ This runs **before** any binding change.
    check_pinned $M2/07 tooling || exit $?                 # re-verify the tools right before using them
    node $AUD/m2-prep/inv-m2.mjs $S/n.sqlite > $M2/07-inv-dst.json || { echo "INCIDENT: inventory failed"; exit 2; }
    test -s $M2/07-inv-dst.json || { echo "INCIDENT: empty inventory"; exit 2; }
+   check_pinned $M2/07p tooling || exit $?                # again, right before parity (parity.py + baseline)
    python3 -I $AUD/m2-prep/parity.py $AUD/m2-prep/baseline-full.json $M2/07-inv-dst.json > $M2/07-parity.txt
    PARITY_EXIT=$?
    echo "exit=$PARITY_EXIT" >> $M2/07-parity.txt
@@ -520,6 +521,7 @@ cp -p $DST $S11/n.sqlite && cp -p $DST-wal $S11/n.sqlite-wal || { echo "INCIDENT
 check_pinned $M2/11t tooling || exit $?
 node $AUD/m2-prep/inv-m2.mjs $S11/n.sqlite > $M2/11-inv-dst.json || { echo "INCIDENT: inventory failed"; exit 2; }
 test -s $M2/11-inv-dst.json || { echo "INCIDENT: empty inventory"; exit 2; }
+check_pinned $M2/11p tooling || exit $?
 python3 -I $AUD/m2-prep/parity.py $AUD/m2-prep/baseline-full.json $M2/11-inv-dst.json > $M2/11-parity.txt
 PARITY_EXIT=$?
 echo "exit=$PARITY_EXIT" >> $M2/11-parity.txt
@@ -566,6 +568,7 @@ echo STEP11_OK > $M2/11-ok.txt
   check_pinned $M3/03t tooling || exit $?
   node $AUD/m2-prep/inv-m2.mjs $S3/n.sqlite > $M3/03-inv-n.json || { echo "INCIDENT: inventory failed"; exit 2; }
   test -s $M3/03-inv-n.json || { echo "INCIDENT: empty inventory"; exit 2; }
+  check_pinned $M3/03p tooling || exit $?
   python3 -I $AUD/m2-prep/parity.py $AUD/m2-prep/baseline-full.json $M3/03-inv-n.json > $M3/03-parity.txt
   PARITY_EXIT=$?
   echo "exit=$PARITY_EXIT" >> $M3/03-parity.txt
@@ -575,14 +578,23 @@ echo STEP11_OK > $M2/11-ok.txt
   assert_launch $M3/03 || exit $?
   shasum -a 256 -c $M2/01-codex-config.sha > $M3/03-codex-config.check || { echo "ABORT: ~/.codex/config.toml changed"; exit 1; }
   # (4) final window checks, immediately before M3_GATE_OK (nothing may have changed since the parity check)
-  assert_quiet $M3/04q $SRC $SRC-wal $SRC-shm $DST $DST-wal || exit $?   # nothing opened O or N during the gate
+  assert_real_dirs /Users /Users/joseph /Users/joseph/.proofmeter $L /Users/joseph/.proofmeter/plugin-data $DST_DIR || exit 1
+  assert_real_files $SRC $SRC-wal $SRC-shm $DST $DST-wal || exit 1   # identity: regular, no symlink, canonical, link count 1
   same_bytes $DST $S3/n.sqlite || exit 2                         # N main is still exactly the copy that passed parity
   same_bytes $DST-wal $S3/n.sqlite-wal || exit 2                 # N WAL likewise
   assert_no_rollback_journal $DST $SRC || exit 1                 # still no -journal
-  check_pinned $M3/04o m0 || exit $?                             # last check: O still equals M0
+  check_pinned $M3/04o m0 || exit $?                             # O still equals M0
+  assert_real_files $SRC $SRC-wal $SRC-shm $DST $DST-wal || exit 1   # identity again after the content checks
+  assert_quiet $M3/04q $SRC $SRC-wal $SRC-shm $DST $DST-wal || exit $?   # LAST check: nothing holds O or N
   echo M3_GATE_OK > $M3/04-gate.txt || exit 1
   ```
-  - `--run` may start **only** if `$M3/04-gate.txt` contains `M3_GATE_OK`, and **no other command runs between this block and `--run`**. The final section (4) runs after all other checks. It rechecks that nothing holds O or N, that N's main and WAL are still byte-identical to the scratch copy that passed parity, that there is no `-journal`, and that O still equals M0.
+  - `--run` may start **only** if `$M3/04-gate.txt` contains `M3_GATE_OK`, and **no other command runs between this block and `--run`**. The final section (4) runs after all other checks, in this order:
+    1. Path identity: real directories, and O and N are regular non-symlink files with canonical paths and link count 1. This means a symlink or hardlink to identical content can't pass.
+    2. N's main and WAL are byte-identical to the scratch copy that passed parity.
+    3. There is no `-journal`.
+    4. O still equals M0.
+    5. Path identity again.
+    6. **Last of all, immediately before `M3_GATE_OK`:** `assert_quiet` on O and N.
   - `M3_APPROVED_COMMIT` is the full SHA named in the separate M3 approval.
   - The gate keeps all three Scenario A conditions true right up to `--run`: N has parity `CLASS=A`, O still matches the pinned M0 hashes (checked before and after the N copy), and nothing holds O or N. So if anything goes wrong after `--run`, the old journal is still a valid Scenario A target.
   - Before the first `--run`, nothing has written to N, so integrity `ok` and parity `CLASS=A` against `baseline-full.json` are required. Any other result means the journal changed or broke after M2. Do not start: classify with rollback Rule 0.
@@ -614,6 +626,7 @@ same_bytes $DST-wal $RS/n.sqlite-wal || exit 2
 check_pinned $R0/03t tooling || { echo "SCENARIO=INCIDENT tooling hashes" | tee $R0/05-class.txt; exit 2; }
 node $AUD/m2-prep/inv-m2.mjs $RS/n.sqlite > $R0/03-inv-n.json || { echo "INCIDENT: inventory failed"; exit 2; }
 test -s $R0/03-inv-n.json || { echo "INCIDENT: empty inventory"; exit 2; }
+check_pinned $R0/03p tooling || { echo "SCENARIO=INCIDENT tooling hashes" | tee $R0/05-class.txt; exit 2; }
 python3 -I $AUD/m2-prep/parity.py $AUD/m2-prep/baseline-full.json $R0/03-inv-n.json > $R0/03-parity.txt; PARITY=$?
 echo "exit=$PARITY" >> $R0/03-parity.txt
 # 4. O must still equal M0

@@ -36,6 +36,10 @@ DST_DIR=/Users/joseph/.proofmeter/plugin-data/codex
 DST=$DST_DIR/mcp-codex.sqlite                        # new journal N
 BIND=/Users/joseph/.proofmeter/sessions/$SES.json
 PSESS=/Users/joseph/.proofmeter/plugin-sessions/codex.json
+NEWJ=/Users/joseph/.proofmeter/plugin-data/codex/mcp-codex.sqlite   # = DST
+LAUNCH=$L/run/codex-owner-live.sh
+LAUNCH_ENV=$L/run/codex-owner-live.env.json
+LAUNCHER_SHA=da99c325f47f5521e69e24aa70d253fe0f03c71a2526162543d29d8626166136   # Appendix B
 AUD=/Users/joseph/proofmeter-audit/codex-migration
 M2=$AUD/m2/attempt-$(date -u +%Y%m%dT%H%M%SZ)   # a new evidence folder per attempt; set ONCE and reuse the same value
 M0_SHA=$M2/00-m0-source.sha                      # pinned M0 source hashes (written at step 1)
@@ -178,6 +182,67 @@ elif p.get("mcpDb") != want: errs.append(f"plugin mcpDb != {want}")
 if errs: print("ABORT: " + "; ".join(errs)); sys.exit(1)
 print("CONFIGS_OK")
 PY
+}
+# The Owner Live launch is exactly the pinned launcher plus the strict env file, in real Owner-only
+# directories, and the launcher's OWN --dry-run output is exactly the required environment.
+# Used at step 10.1 (BEFORE the binding changes), step 11, and the M3 pre-start gate.
+assert_launch() { # usage: assert_launch <evidence-prefix>
+  local pfx=$1 x
+  for x in effective-env.json effective-env.err effective-env.check env-raw.check; do
+    test ! -e "$pfx-$x" && test ! -L "$pfx-$x" || { echo "INCIDENT: evidence $pfx-$x already exists"; return 2; }
+  done
+  assert_real_dirs /Users/joseph/.proofmeter "$L" "$L/run" || return 1
+  assert_real_files "$LAUNCH" "$LAUNCH_ENV" || return 1
+for f in "$LAUNCH" "$LAUNCH_ENV"; do
+  test -f "$f" && test ! -L "$f" || { echo "ABORT: $f missing, not a regular file, or a symlink"; return 1; }
+  test "$(stat -f '%Su' "$f")" = "$(id -un)" || { echo "ABORT: owner of $f"; return 1; }
+  test "$(stat -f '%l' "$f")" = 1 || { echo "ABORT: link count of $f"; return 1; }
+done
+test "$(stat -f '%Lp' "$LAUNCH")" = 700 || { echo "ABORT: launcher mode must be 700"; return 1; }
+test "$(stat -f '%Lp' "$LAUNCH_ENV")" = 600 || { echo "ABORT: env file mode must be 600"; return 1; }
+test "$(shasum -a 256 < "$LAUNCH")" = "$LAUNCHER_SHA  -" || { echo "ABORT: launcher differs from the pinned template"; return 1; }
+"$LAUNCH" --dry-run > $pfx-effective-env.json 2> $pfx-effective-env.err || { echo "ABORT: launcher dry-run failed"; return 1; }
+test ! -s $pfx-effective-env.err || { echo "INCIDENT: launcher dry-run diagnostics"; return 2; }
+python3 -I - $pfx-effective-env.json "$NEWJ" "$REPO" <<'PYCHECK' > $pfx-effective-env.check || { cat $pfx-effective-env.check; return 1; }
+import json, re, sys
+path, newj, repo = sys.argv[1:4]
+try:
+    d = json.load(open(path))
+except Exception as e:
+    print(f"INCIDENT: unreadable dry-run output: {type(e).__name__}"); sys.exit(2)
+want = {"PROOFMETER_RUNTIME": "codex", "PROOFMETER_SESSION_ADDRESS": "0xEbE5ce4C139262CC6743cF0ed686744d9EDAC33F",
+        "PROOFMETER_SIGNER": "keystore", "PROOFMETER_KEYSTORE_PATH": "/Users/joseph/.foundry/keystores/pm-codex",
+        "PROOFMETER_KEYSTORE_PASSWORD_FILE": "/Users/joseph/.proofmeter/secrets/pm-codex.password",
+        "PROOFMETER_PROVIDER_URL": "http://127.0.0.1:8402", "MCP_DB": newj,
+        "OPS_DB": "/Users/joseph/.proofmeter/live/ops-aevum.sqlite",
+        "PROOFMETER_DISAGREEMENT_DB": "/Users/joseph/.proofmeter/live/disagreements-codex.sqlite",
+        "PROOFMETER_CAPABILITY": "owner_live"}
+if not isinstance(d, dict) or set(d) != {"repo", "env"} or d["repo"] != repo or d["env"] != want:
+    print("ABORT: effective Owner Live environment differs from the required values"); sys.exit(1)
+if any(re.search(r"0x[0-9a-fA-F]{64}", v) for v in d["env"].values()):
+    print("ABORT: 32-byte hex value in the environment"); sys.exit(1)
+print("EFFECTIVE_ENV_OK")
+PYCHECK
+grep -qx EFFECTIVE_ENV_OK $pfx-effective-env.check || { echo "ABORT: effective env not confirmed"; return 1; }
+# raw env file: duplicate keys are rejected (a hidden earlier duplicate could carry a secret)
+python3 -I - "$LAUNCH_ENV" <<'PYRAW' > $pfx-env-raw.check || { cat $pfx-env-raw.check; return 1; }
+import json, re, sys
+def no_dupes(pairs):
+    keys = [k for k, _ in pairs]
+    if len(keys) != len(set(keys)):
+        raise ValueError("duplicate key")
+    return dict(pairs)
+try:
+    raw = open(sys.argv[1]).read()
+    d = json.loads(raw, object_pairs_hook=no_dupes)
+except Exception as e:
+    print(f"ABORT: env file rejected: {e}"); sys.exit(1)
+if re.search(r"0x[0-9a-fA-F]{64}", raw):
+    print("ABORT: 32-byte hex value in env file"); sys.exit(1)
+print("ENV_RAW_OK")
+PYRAW
+grep -qx ENV_RAW_OK $pfx-env-raw.check || { echo "ABORT: raw env file not confirmed"; return 1; }
+  return 0
 }
 ```
 
@@ -350,7 +415,7 @@ echo PATHS_FINAL_OK >> $M2/09-paths.txt || exit 1
 ### Step 10: cutover (Owner, a single edit window, no process running)
 **Order matters.** The launch files are inert, because nothing runs them in M2, so they are installed **first**:
 - If either launch target already exists, or the install fails, step 10 stops **before** the binding or the plugin session file is touched. There is no partial cutover.
-- Only when 10.1 has fully succeeded (both files written, modes set, and `--dry-run` returns rc 0) are the binding (10.2) and the plugin session file (10.3) rewritten.
+- Only when 10.1 has fully succeeded are the binding (10.2) and the plugin session file (10.3) rewritten. Success means both files are written and `assert_launch` passes: the launcher hash equals the pinned template, paths, owner, modes and link counts are correct, the raw env file has no duplicates, and the effective `--dry-run` environment is exactly the required one.
 - If 10.2 or 10.3 fails, the run stops and goes to the rollback **Rule 0**. Never leave it half-done without classifying.
 
 1. Install the Owner Live per-run launch, **from the pinned template only**. The Owner does this during M2. Nothing is created during documentation preparation.
@@ -386,8 +451,9 @@ echo PATHS_FINAL_OK >> $M2/09-paths.txt || exit 1
    ```
    - **Do not run `--run`.** Starting Codex belongs to a separately approved run, after M3. Only `--dry-run` (steps 10.1 and 11) is allowed in M2. It prints the effective environment and starts nothing.
    ```bash
-   "$L/run/codex-owner-live.sh" --dry-run > $M2/10-dry-run.json 2> $M2/10-dry-run.err || { echo "ABORT: dry-run failed; binding NOT changed"; exit 1; }
-   test ! -s $M2/10-dry-run.err || { echo "ABORT: dry-run diagnostics; binding NOT changed"; exit 1; }
+   # launcher SHA-256 == pinned, real Owner-only paths, modes 700/600, link count 1,
+   # raw env file without duplicate keys, and the launcher's own --dry-run == the exact required environment
+   assert_launch $M2/10 || { echo "ABORT: launch verification failed; binding NOT changed"; exit 1; }
    ```
 
 2. Only after step 10.1 succeeded: rewrite the **one** binding, keeping mode 0600:
@@ -402,10 +468,6 @@ echo PATHS_FINAL_OK >> $M2/09-paths.txt || exit 1
 ### Step 11: post-cutover verification, read-only (Agent)
 Every check aborts with a non-zero exit. The evidence uses its own `11-*` names, so nothing from step 7 is overwritten.
 ```bash
-NEWJ=/Users/joseph/.proofmeter/plugin-data/codex/mcp-codex.sqlite
-LAUNCH=$L/run/codex-owner-live.sh
-LAUNCH_ENV=$L/run/codex-owner-live.env.json
-LAUNCHER_SHA=da99c325f47f5521e69e24aa70d253fe0f03c71a2526162543d29d8626166136   # Appendix B
 assert_real_dirs /Users/joseph/.proofmeter /Users/joseph/.proofmeter/sessions /Users/joseph/.proofmeter/plugin-sessions $L $L/run $DST_DIR || exit 1
 assert_real_files $SRC $SRC-wal $SRC-shm $DST $DST-wal $BIND $PSESS $LAUNCH $LAUNCH_ENV || exit 1
 cp -p $BIND $M2/11-binding.after.json && cp -p $PSESS $M2/11-plugin-session.after.json || exit 1
@@ -413,56 +475,8 @@ cp -p $BIND $M2/11-binding.after.json && cp -p $PSESS $M2/11-plugin-session.afte
 test "$(ls /Users/joseph/.proofmeter/sessions | grep -cx "$SES.json")" = 1 || { echo "ABORT: binding count"; exit 1; }
 assert_configs "$NEWJ" > $M2/11-configs-check.txt || { cat $M2/11-configs-check.txt; exit 1; }
 test "$(realpath "$(dirname "$NEWJ")")/$(basename "$NEWJ")" = "$NEWJ" || { echo "ABORT: journal path not canonical"; exit 1; }
-# (b) Owner Live launch: the EFFECTIVE environment, as produced by the pinned launcher itself
-for f in "$LAUNCH" "$LAUNCH_ENV"; do
-  test -f "$f" && test ! -L "$f" || { echo "ABORT: $f missing, not a regular file, or a symlink"; exit 1; }
-  test "$(stat -f '%Su' "$f")" = "$(id -un)" || { echo "ABORT: owner of $f"; exit 1; }
-  test "$(stat -f '%l' "$f")" = 1 || { echo "ABORT: link count of $f"; exit 1; }
-done
-test "$(stat -f '%Lp' "$LAUNCH")" = 700 || { echo "ABORT: launcher mode must be 700"; exit 1; }
-test "$(stat -f '%Lp' "$LAUNCH_ENV")" = 600 || { echo "ABORT: env file mode must be 600"; exit 1; }
-test "$(shasum -a 256 < "$LAUNCH")" = "$LAUNCHER_SHA  -" || { echo "ABORT: launcher differs from the pinned template"; exit 1; }
-"$LAUNCH" --dry-run > $M2/11-effective-env.json 2> $M2/11-effective-env.err || { echo "ABORT: launcher dry-run failed"; exit 1; }
-test ! -s $M2/11-effective-env.err || { echo "INCIDENT: launcher dry-run diagnostics"; exit 2; }
-python3 -I - $M2/11-effective-env.json "$NEWJ" "$REPO" <<'PYCHECK' > $M2/11-effective-env.check || { cat $M2/11-effective-env.check; exit 1; }
-import json, re, sys
-path, newj, repo = sys.argv[1:4]
-try:
-    d = json.load(open(path))
-except Exception as e:
-    print(f"INCIDENT: unreadable dry-run output: {type(e).__name__}"); sys.exit(2)
-want = {"PROOFMETER_RUNTIME": "codex", "PROOFMETER_SESSION_ADDRESS": "0xEbE5ce4C139262CC6743cF0ed686744d9EDAC33F",
-        "PROOFMETER_SIGNER": "keystore", "PROOFMETER_KEYSTORE_PATH": "/Users/joseph/.foundry/keystores/pm-codex",
-        "PROOFMETER_KEYSTORE_PASSWORD_FILE": "/Users/joseph/.proofmeter/secrets/pm-codex.password",
-        "PROOFMETER_PROVIDER_URL": "http://127.0.0.1:8402", "MCP_DB": newj,
-        "OPS_DB": "/Users/joseph/.proofmeter/live/ops-aevum.sqlite",
-        "PROOFMETER_DISAGREEMENT_DB": "/Users/joseph/.proofmeter/live/disagreements-codex.sqlite",
-        "PROOFMETER_CAPABILITY": "owner_live"}
-if not isinstance(d, dict) or set(d) != {"repo", "env"} or d["repo"] != repo or d["env"] != want:
-    print("ABORT: effective Owner Live environment differs from the required values"); sys.exit(1)
-if any(re.search(r"0x[0-9a-fA-F]{64}", v) for v in d["env"].values()):
-    print("ABORT: 32-byte hex value in the environment"); sys.exit(1)
-print("EFFECTIVE_ENV_OK")
-PYCHECK
-grep -qx EFFECTIVE_ENV_OK $M2/11-effective-env.check || { echo "ABORT: effective env not confirmed"; exit 1; }
-# raw env file: duplicate keys are rejected (a hidden earlier duplicate could carry a secret)
-python3 -I - "$LAUNCH_ENV" <<'PYRAW' > $M2/11-env-raw.check || { cat $M2/11-env-raw.check; exit 1; }
-import json, re, sys
-def no_dupes(pairs):
-    keys = [k for k, _ in pairs]
-    if len(keys) != len(set(keys)):
-        raise ValueError("duplicate key")
-    return dict(pairs)
-try:
-    raw = open(sys.argv[1]).read()
-    d = json.loads(raw, object_pairs_hook=no_dupes)
-except Exception as e:
-    print(f"ABORT: env file rejected: {e}"); sys.exit(1)
-if re.search(r"0x[0-9a-fA-F]{64}", raw):
-    print("ABORT: 32-byte hex value in env file"); sys.exit(1)
-print("ENV_RAW_OK")
-PYRAW
-grep -qx ENV_RAW_OK $M2/11-env-raw.check || { echo "ABORT: raw env file not confirmed"; exit 1; }
+# (b) Owner Live launch, second verification (first was step 10.1, before the binding changed)
+assert_launch $M2/11 || exit $?
 shasum -a 256 -c $M2/01-codex-config.sha > $M2/11-codex-config.check || { echo "ABORT: ~/.codex/config.toml changed"; exit 1; }
 # (c) source still equals M0; nothing running; nothing holds O or N
 shasum -a 256 -c $M0_SHA > $M2/11-src-vs-m0.txt || { echo "INCIDENT: source differs from M0"; exit 2; }
@@ -486,6 +500,7 @@ echo STEP11_OK > $M2/11-ok.txt
 
 ### Step 12: hand-off
 - **M3 pre-start gate (required before any `--run`; not part of M2).** M2 never executes `dist/main.js`, so build provenance is enforced at the start of M3:
+  0. Re-verify the launch, because time may have passed since M2. In a new M3 evidence folder `$M3` (created with `mkdir`, no `-p`), run `assert_launch $M3/00 || exit $?` and `shasum -a 256 -c $M2/01-codex-config.sha || exit 1`. This rechecks `$L` and `$L/run` (real, Owner-owned, not group/other-writable), the launcher and env file (regular, Owner-owned, modes 700/600, link count 1), the launcher hash against Appendix B, the raw env file and the exact effective environment. It also reruns `assert_configs "$NEWJ"` and the binding count.
   1. In `$REPO`: the origin is `egpivo/proofmeter`, the worktree is clean (`git status --porcelain` is empty), and `HEAD` equals the commit named in the M3 approval and contains `769b6d9`.
   2. Rebuild from that commit (`pnpm install --frozen-lockfile && pnpm -r build`). Record `shasum -a 256 packages/mcp-server/dist/main.js` and `git -C "$REPO" rev-parse HEAD` in the M3 evidence.
   3. Abort if the build fails, or the worktree is dirty after the build.
@@ -557,7 +572,8 @@ else echo "SCENARIO=INCIDENT quiet=$QUIET parity=$PARITY src=$SRC_RC" | tee $R0/
 | 13 | `~/.codex/config.toml` changed; the launcher isn't the pinned template; the launcher or env file has the wrong mode, owner or link count; or the launcher's **effective** `--dry-run` environment differs in any key or value (including any extra key, such as live signing) | 1, 11 |
 | 15 | Any evidence file can't be created, already exists, or a command status wasn't recorded (incident) | all |
 | 19 | Duplicate JSON key anywhere in a parity input (incident) | 7, 11, rollback |
-| 20 | A launch target exists, or the launch install or dry-run fails at 10.1. The binding is then **not** touched. | 10 |
+| 20 | A launch target exists, or the launch install or `assert_launch` fails at 10.1 (launcher hash, paths, owner, modes, link count, raw env or effective environment). The binding is then **not** touched. | 10 |
+| 21 | `assert_launch`, the `config.toml` hash or `assert_configs` fails at the M3 pre-start gate | M3 gate |
 | 16 | A symlinked or non-canonical ancestor (including `$L` and `$L/run`), a directory not owned by the Owner (or root) or one that is group/other-writable, or a source, destination, binding or launch file that isn't a regular non-symlink file with link count 1 | 1, 3, 6, 11, rollback |
 | 17 | A launcher or env-file target already exists before step 10 | 10 |
 | 18 | Wrong origin, dirty worktree, or HEAD not the Owner-approved commit containing `769b6d9` | 1 |

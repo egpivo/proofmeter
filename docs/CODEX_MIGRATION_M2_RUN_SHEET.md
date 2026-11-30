@@ -28,6 +28,7 @@
 ```bash
 SES=0xebe5ce4c139262cc6743cf0ed686744d9edac33f
 REPO=/Users/joseph/workspaces/github/spatprca/proofmeter   # the checkout that holds this run sheet
+APPROVED_COMMIT=REPLACE_WITH_APPROVED_FULL_SHA   # set at step 0 to the full SHA named in the written approval; step 1 aborts if HEAD differs
 L=/Users/joseph/.proofmeter/live
 SRC=$L/mcp-codex-aevum.sqlite                        # old journal O (never written, never opened by SQLite)
 DST_DIR=/Users/joseph/.proofmeter/plugin-data/codex
@@ -102,23 +103,51 @@ Every step must produce the evidence named for it, saved under `$M2/`. **Any abo
 Every command block below fails closed. A check never just records a failure; it ends the block with a non-zero exit (`exit 1`, or `exit 2` for an incident), and the next step must not start.
 
 ### Shell helpers (define once, in the same shell, before step 1)
-These functions are used by steps 1, 2, 6, 11 and rollback Rule 0. Each one returns `0` only when its exact success condition holds, `1` for a precondition failure, and `2` for anything it can't interpret (an incident). Callers must stop on any non-zero result: `helper … || exit $?`.
+These functions are used by steps 1, 2, 3, 6, 9, 11 and rollback Rule 0. `assert_quiet` writes six evidence files per call. It requires that they don't exist yet and can be created, and that the status of each command is recorded, so any evidence I/O failure is an incident (2). Each one returns `0` only when its exact success condition holds, `1` for a precondition failure, and `2` for anything it can't interpret (an incident). Callers must stop on any non-zero result: `helper … || exit $?`.
 ```bash
 # No ProofMeter process and no holder of the given files.
 # pgrep and lsof: only status 1 with EMPTY stdout and EMPTY stderr means "none". Any byte on stderr
 # (with or without a trailing newline) is an incident. Statuses are written to separate *.status files.
 assert_quiet() {   # usage: assert_quiet <evidence-prefix> <file>...
   local pfx=$1; shift
-  pgrep -fl 'mcp-server/dist/main.js|server/launch.mjs|mcp-server.mjs' > "$pfx-pgrep.out" 2> "$pfx-pgrep.err"; local prc=$?
-  echo "$prc" > "$pfx-pgrep.status"
-  if [ $prc -eq 0 ]; then echo "ABORT: ProofMeter process running"; return 1; fi
-  if [ $prc -ne 1 ] || [ -s "$pfx-pgrep.out" ] || [ -s "$pfx-pgrep.err" ]; then echo "INCIDENT: pgrep status $prc or diagnostics"; return 2; fi
-  for f in "$@"; do test -e "$f" || { echo "INCIDENT: missing $f"; return 2; }; done
-  lsof -- "$@" > "$pfx-lsof.out" 2> "$pfx-lsof.err"; local lrc=$?
-  echo "$lrc" > "$pfx-lsof.status"
-  if [ $lrc -eq 0 ] || [ -s "$pfx-lsof.out" ]; then echo "ABORT: file held open"; return 1; fi
-  if [ $lrc -ne 1 ] || [ -s "$pfx-lsof.err" ]; then echo "INCIDENT: lsof status $lrc or diagnostics"; return 2; fi
+  local d; d=$(dirname "$pfx")
+  test -d "$d" && test ! -L "$d" && test -w "$d" || { echo "INCIDENT: evidence folder $d unusable"; return 2; }
+  local x
+  for x in pgrep.out pgrep.err pgrep.status lsof.out lsof.err lsof.status; do
+    test ! -e "$pfx-$x" && test ! -L "$pfx-$x" || { echo "INCIDENT: evidence $pfx-$x already exists"; return 2; }
+    : > "$pfx-$x" || { echo "INCIDENT: cannot create $pfx-$x"; return 2; }
+  done
+  # the status is written INSIDE the redirected group: if a redirection fails, the group never runs,
+  # the status file stays empty, and that is detected below as an incident
+  { pgrep -fl 'mcp-server/dist/main.js|server/launch.mjs|mcp-server.mjs'; echo $? > "$pfx-pgrep.status"; } > "$pfx-pgrep.out" 2> "$pfx-pgrep.err"
+  local prc; prc=$(cat "$pfx-pgrep.status" 2>/dev/null) || { echo "INCIDENT: pgrep status unreadable"; return 2; }
+  case "$prc" in 0|1) ;; *) echo "INCIDENT: pgrep status '$prc'"; return 2 ;; esac
+  if [ "$prc" = 0 ]; then echo "ABORT: ProofMeter process running"; return 1; fi
+  if [ -s "$pfx-pgrep.out" ] || [ -s "$pfx-pgrep.err" ]; then echo "INCIDENT: pgrep output or diagnostics"; return 2; fi
+  for x in "$@"; do test -e "$x" || { echo "INCIDENT: missing $x"; return 2; }; done
+  { lsof -- "$@"; echo $? > "$pfx-lsof.status"; } > "$pfx-lsof.out" 2> "$pfx-lsof.err"
+  local lrc; lrc=$(cat "$pfx-lsof.status" 2>/dev/null) || { echo "INCIDENT: lsof status unreadable"; return 2; }
+  case "$lrc" in 0|1) ;; *) echo "INCIDENT: lsof status '$lrc'"; return 2 ;; esac
+  if [ "$lrc" = 0 ] || [ -s "$pfx-lsof.out" ]; then echo "ABORT: file held open"; return 1; fi
+  if [ -s "$pfx-lsof.err" ]; then echo "INCIDENT: lsof diagnostics"; return 2; fi
   return 0
+}
+# Every listed directory exists, is not a symlink, and its realpath is exactly itself (no symlinked parent).
+assert_real_dirs() { # usage: assert_real_dirs <dir>...
+  local p
+  for p in "$@"; do
+    test ! -L "$p" && test -d "$p" || { echo "ABORT: $p is not a real directory"; return 1; }
+    test "$(realpath "$p")" = "$p" || { echo "ABORT: $p resolves elsewhere"; return 1; }
+  done
+}
+# Every listed file is a regular, non-symlink file whose realpath is exactly itself, with link count 1.
+assert_real_files() { # usage: assert_real_files <file>...
+  local p
+  for p in "$@"; do
+    test ! -L "$p" && test -f "$p" || { echo "ABORT: $p is not a regular non-symlink file"; return 1; }
+    test "$(realpath "$p")" = "$p" || { echo "ABORT: $p resolves elsewhere"; return 1; }
+    test "$(stat -f '%l' "$p")" = 1 || { echo "ABORT: $p has link count != 1"; return 1; }
+  done
 }
 # Binding and plugin session file name exactly the expected journal for this session.
 assert_configs() { # usage: assert_configs <expected-journal-path>
@@ -154,6 +183,11 @@ test -z "$(ls -A $M2)" || { echo "ABORT: evidence folder not empty"; exit 1; }
 # pinned M0 source hashes (absolute paths), used by steps 3, 6 and 11
 printf '%s  %s\n' f1c1d714b195aa1795c50ed2db1795613d868a07340cbf0b1a563384fdfebdcf "$SRC" aa60cb7cadd310d3860845962c70a0aa4c1a8a4e35b0f00f78fcc40644dfa78c "$SRC-wal" efd842898fb681c6f16fbce70bbc89c2615905f88abf9fd65886df4e5278f6ce "$SRC-shm" > $M2/00-m0-source.sha || exit 1
 git -C "$REPO" rev-parse HEAD                    > $M2/01-repo-head.txt || exit 1
+test "$(git -C "$REPO" remote get-url origin)" = "https://github.com/egpivo/proofmeter.git" \
+  || test "$(git -C "$REPO" remote get-url origin)" = "git@github.com:egpivo/proofmeter.git" || { echo "ABORT: unexpected origin"; exit 1; }
+test -z "$(git -C "$REPO" status --porcelain)" || { echo "ABORT: dirty worktree"; exit 1; }
+git -C "$REPO" merge-base --is-ancestor 769b6d9d538e66599c35edd49ed3968965817e34 HEAD || { echo "ABORT: HEAD does not contain main 769b6d9"; exit 1; }
+test "$(git -C "$REPO" rev-parse HEAD)" = "$APPROVED_COMMIT" || { echo "ABORT: HEAD is not the Owner-approved commit"; exit 1; }
 ls -la /Users/joseph/.proofmeter                   > $M2/01-proofmeter-ls.txt
 test ! -e /Users/joseph/.proofmeter/plugin-data && echo ABSENT > $M2/01-plugin-data.txt
 cp -p $BIND  $M2/01-binding.json  || exit 1
@@ -165,7 +199,7 @@ cat > $M2/01-tooling.expected <<EOF
 33975aaa79a2b6eeb4511b50ee8513a63d1fd87efa79bde39da92d4c9e010521  $AUD/m2-prep/inv-m2.mjs
 1038255811c078e2be71af3b7af8e2f245bc8b9cfc4c9be4afc03c725101bca4  $AUD/m2-prep/parity.py
 66d62070d035979031bea7c1f8dbcbdc122a8cc13e03750a89ca862cae286b9f  $AUD/m2-prep/baseline-full.json
-6881eeffea30b457bcfd9094952f829c32181b9667aac7b87030c51225423048  $AUD/m2-prep/codex-owner-live.sh
+da99c325f47f5521e69e24aa70d253fe0f03c71a2526162543d29d8626166136  $AUD/m2-prep/codex-owner-live.sh
 EOF
 shasum -a 256 -c $M2/01-tooling.expected > $M2/01-tooling.check || { echo "ABORT: tooling hash mismatch"; exit 1; }
 ```
@@ -174,11 +208,9 @@ shasum -a 256 -c $M2/01-tooling.expected > $M2/01-tooling.check || { echo "ABORT
 
 **Path safety before anything is created** (Agent). The intended destination and every ancestor that already exists must be real directories, not symlinks, and owned by the Owner:
 ```bash
-for p in /Users /Users/joseph /Users/joseph/.proofmeter /Users/joseph/.proofmeter/sessions /Users/joseph/.proofmeter/plugin-sessions; do
-  test -L "$p" && { echo "ABORT: symlink $p"; exit 1; }
-  test -d "$p" || { echo "ABORT: not a directory $p"; exit 1; }
-done
-test "$(realpath /Users/joseph/.proofmeter)" = /Users/joseph/.proofmeter || { echo "ABORT: realpath"; exit 1; }
+assert_real_dirs /Users /Users/joseph /Users/joseph/.proofmeter /Users/joseph/.proofmeter/sessions \
+  /Users/joseph/.proofmeter/plugin-sessions $L $L/run || exit 1
+assert_real_files $SRC $SRC-wal $SRC-shm $BIND $PSESS || exit 1
 test ! -e /Users/joseph/.proofmeter/plugin-data && test ! -L /Users/joseph/.proofmeter/plugin-data || { echo "ABORT: plugin-data exists"; exit 1; }
 stat -f '%N %Su %Sp' /Users/joseph/.proofmeter > $M2/01-paths.txt
 ```
@@ -196,6 +228,8 @@ stat -f '%N %Su %Sp' /Users/joseph/.proofmeter > $M2/01-paths.txt
 ```bash
 shasum -a 256 $SRC $SRC-wal $SRC-shm | sort -k2 > $M2/03-src-before.sha || exit 1
 shasum -a 256 -c $M0_SHA > $M2/03-src-vs-m0.txt || { echo "ABORT: source differs from M0"; exit 1; }
+assert_real_dirs /Users/joseph/.proofmeter $L || exit 1
+assert_real_files $SRC $SRC-wal $SRC-shm || exit 1
 stat -f '%N|%z|%Sm|%Sp' $SRC $SRC-wal $SRC-shm > $M2/03-src-meta.txt || exit 1
 test ! -e $SRC-journal || { echo "ABORT: rollback journal present"; exit 1; }
 ```
@@ -238,6 +272,8 @@ cp -p $SRC-wal $DST-wal      # WAL. Required: all 7 payments live only in the WA
 ### Step 6: source hashes after, and copy integrity (Agent)
 ```bash
 assert_quiet $M2/06 $SRC $SRC-wal $SRC-shm $DST $DST-wal || exit $?
+assert_real_dirs /Users/joseph/.proofmeter $L $DST_DIR || exit 1
+assert_real_files $SRC $SRC-wal $SRC-shm $DST $DST-wal || exit 1
 shasum -a 256 $SRC $SRC-wal $SRC-shm | sort -k2 > $M2/06-src-after.sha || exit 1
 cmp -s $M2/03-src-before.sha $M2/06-src-after.sha || { echo "ABORT: source changed during copy"; exit 1; }
 shasum -a 256 -c $M0_SHA > $M2/06-src-vs-m0.txt || { echo "ABORT: source differs from M0"; exit 1; }
@@ -327,11 +363,18 @@ echo PATHS_FINAL_OK >> $M2/09-paths.txt || exit 1
         "PROOFMETER_DISAGREEMENT_DB":"/Users/joseph/.proofmeter/live/disagreements-codex.sqlite",
         "PROOFMETER_CAPABILITY":"owner_live"}
        ```
+   - **Never overwrite.** Both target paths, symlinks included, must be absent. If either exists (from an earlier attempt or an existing Owner Live setup), stop. The Owner backs it up into `$M2` and removes it only under a separate decision, outside this procedure.
    - **No credentials.** The JSON holds the keystore **path** and the password-file **path** only.
    - **Live signing is not stored.** `PROOFMETER_ENABLE_LIVE_SIGNING` is added only when an approved run passes `--run --enable-live-signing 44005` on the command line.
    ```bash
-   install -m 700 $AUD/m2-prep/codex-owner-live.sh $L/run/codex-owner-live.sh || exit 1
-   # the Owner writes codex-owner-live.env.json with exactly the JSON above, then:
+   assert_real_dirs $L $L/run || exit 1
+   for p in $L/run/codex-owner-live.sh $L/run/codex-owner-live.env.json; do
+     test ! -e "$p" && test ! -L "$p" || { echo "ABORT: $p already exists; back it up and stop, never overwrite"; exit 1; }
+   done
+   ( set -C; umask 077; cat $AUD/m2-prep/codex-owner-live.sh > $L/run/codex-owner-live.sh ) || exit 1   # noclobber: fails if it exists
+   chmod 700 $L/run/codex-owner-live.sh || exit 1
+   # the Owner writes the env file with noclobber, pasting exactly the JSON above:
+   ( set -C; umask 077; cat > $L/run/codex-owner-live.env.json ) || exit 1
    chmod 600 $L/run/codex-owner-live.env.json || exit 1
    ```
    - **Do not run `--run`.** Starting Codex belongs to a separately approved run, after M3. Only `--dry-run` (step 11) is allowed in M2. It prints the effective environment and starts nothing.
@@ -342,7 +385,9 @@ Every check aborts with a non-zero exit. The evidence uses its own `11-*` names,
 NEWJ=/Users/joseph/.proofmeter/plugin-data/codex/mcp-codex.sqlite
 LAUNCH=$L/run/codex-owner-live.sh
 LAUNCH_ENV=$L/run/codex-owner-live.env.json
-LAUNCHER_SHA=6881eeffea30b457bcfd9094952f829c32181b9667aac7b87030c51225423048   # Appendix B
+LAUNCHER_SHA=da99c325f47f5521e69e24aa70d253fe0f03c71a2526162543d29d8626166136   # Appendix B
+assert_real_dirs /Users/joseph/.proofmeter /Users/joseph/.proofmeter/sessions /Users/joseph/.proofmeter/plugin-sessions $L $L/run $DST_DIR || exit 1
+assert_real_files $SRC $SRC-wal $SRC-shm $DST $DST-wal $BIND $PSESS $LAUNCH $LAUNCH_ENV || exit 1
 cp -p $BIND $M2/11-binding.after.json && cp -p $PSESS $M2/11-plugin-session.after.json || exit 1
 # (a) exactly one binding, and binding == plugin mcpDb == NEWJ, session == SES
 test "$(ls /Users/joseph/.proofmeter/sessions | grep -cx "$SES.json")" = 1 || { echo "ABORT: binding count"; exit 1; }
@@ -380,6 +425,24 @@ if any(re.search(r"0x[0-9a-fA-F]{64}", v) for v in d["env"].values()):
 print("EFFECTIVE_ENV_OK")
 PYCHECK
 grep -qx EFFECTIVE_ENV_OK $M2/11-effective-env.check || { echo "ABORT: effective env not confirmed"; exit 1; }
+# raw env file: duplicate keys are rejected (a hidden earlier duplicate could carry a secret)
+python3 -I - "$LAUNCH_ENV" <<'PYRAW' > $M2/11-env-raw.check || { cat $M2/11-env-raw.check; exit 1; }
+import json, re, sys
+def no_dupes(pairs):
+    keys = [k for k, _ in pairs]
+    if len(keys) != len(set(keys)):
+        raise ValueError("duplicate key")
+    return dict(pairs)
+try:
+    raw = open(sys.argv[1]).read()
+    d = json.loads(raw, object_pairs_hook=no_dupes)
+except Exception as e:
+    print(f"ABORT: env file rejected: {e}"); sys.exit(1)
+if re.search(r"0x[0-9a-fA-F]{64}", raw):
+    print("ABORT: 32-byte hex value in env file"); sys.exit(1)
+print("ENV_RAW_OK")
+PYRAW
+grep -qx ENV_RAW_OK $M2/11-env-raw.check || { echo "ABORT: raw env file not confirmed"; exit 1; }
 shasum -a 256 -c $M2/01-codex-config.sha > $M2/11-codex-config.check || { echo "ABORT: ~/.codex/config.toml changed"; exit 1; }
 # (c) source still equals M0; nothing running; nothing holds O or N
 shasum -a 256 -c $M0_SHA > $M2/11-src-vs-m0.txt || { echo "INCIDENT: source differs from M0"; exit 2; }
@@ -402,6 +465,10 @@ echo STEP11_OK > $M2/11-ok.txt
   - Parity `CLASS=INCIDENT` (exit 2), or N unreadable: **incident. Do not rebind anything.**
 
 ### Step 12: hand-off
+- **M3 pre-start gate (required before any `--run`; not part of M2).** M2 never executes `dist/main.js`, so build provenance is enforced at the start of M3:
+  1. In `$REPO`: the origin is `egpivo/proofmeter`, the worktree is clean (`git status --porcelain` is empty), and `HEAD` equals the commit named in the M3 approval and contains `769b6d9`.
+  2. Rebuild from that commit (`pnpm install --frozen-lockfile && pnpm -r build`). Record `shasum -a 256 packages/mcp-server/dist/main.js` and `git -C "$REPO" rev-parse HEAD` in the M3 evidence.
+  3. Abort if the build fails, or the worktree is dirty after the build.
 - M2 ends here, with no process started. Native startup and sandbox acceptance are **M3**, which needs a separate approval.
 - Record `$M2/12-summary.md` with every step's result.
 
@@ -415,6 +482,7 @@ R0=$AUD/m2/rollback-$(date -u +%Y%m%dT%H%M%SZ)
 mkdir -m 700 $R0 || { echo "INCIDENT: cannot create rollback evidence folder"; exit 2; }
 # 1. nothing may hold O or N
 assert_quiet $R0/01 $SRC $SRC-wal $SRC-shm $DST $DST-wal; QUIET=$?
+assert_real_dirs /Users/joseph/.proofmeter $L $DST_DIR && assert_real_files $SRC $SRC-wal $SRC-shm $DST $DST-wal || QUIET=2
 echo "quiet=$QUIET" > $R0/01-quiet.txt
 # 2. fresh cold copy of N's main + WAL (taken now, never an older snapshot)
 RS=$(mktemp -d "${TMPDIR%/}/proofmeter-rollback-XXXXXX") || exit 2
@@ -465,6 +533,10 @@ else echo "SCENARIO=INCIDENT quiet=$QUIET parity=$PARITY src=$SRC_RC" | tee $R0/
 | 11 | The Owner Live launch is missing any of the four fixed values | 11 |
 | 12 | Helper script SHA-256 differs from Appendix A | 1 |
 | 13 | `~/.codex/config.toml` changed; the launcher isn't the pinned template; the launcher or env file has the wrong mode, owner or link count; or the launcher's **effective** `--dry-run` environment differs in any key or value (including any extra key, such as live signing) | 1, 11 |
+| 15 | Any evidence file can't be created, already exists, or a command status wasn't recorded (incident) | all |
+| 16 | A symlinked or non-canonical ancestor (including `$L` and `$L/run`), or a source, destination, binding or launch file that isn't a regular non-symlink file with link count 1 | 1, 3, 6, 11, rollback |
+| 17 | A launcher or env-file target already exists before step 10 | 10 |
+| 18 | Wrong origin, dirty worktree, or HEAD not the Owner-approved commit containing `769b6d9` | 1 |
 | 14 | A configuration backup is missing, differs from the original, or `BACKUP_OK` wasn't recorded | 8 |
 
 M2 contains no payment, recovery, revoke or Owner chain transaction.
@@ -663,46 +735,63 @@ except BaseException as e:
 
 | File | SHA-256 |
 |---|---|
-| `codex-owner-live.sh` | `6881eeffea30b457bcfd9094952f829c32181b9667aac7b87030c51225423048` |
+| `codex-owner-live.sh` | `da99c325f47f5521e69e24aa70d253fe0f03c71a2526162543d29d8626166136` |
 
 **Design**
 - The launcher holds no settings. All values come from `codex-owner-live.env.json`, which must have exactly the 11 keys from step 10.3. Every value must match `[A-Za-z0-9_./:@-]+`, so there are no quotes, spaces or shell metacharacters.
 - `--dry-run` prints the effective repo and MCP environment as JSON, which step 11 checks, and starts nothing.
 - `--run` passes the environment only as per-invocation `codex -c` overrides.
-- Live signing is added only with `--enable-live-signing 44005`, and is never stored.
+- Live signing is added only with `--run --enable-live-signing 44005`, and is never stored. The CLI accepts exactly three forms: `--dry-run`, `--run`, and `--run --enable-live-signing 44005`. Anything else, including `--dry-run --enable-live-signing` or trailing arguments, exits 2.
+- Duplicate JSON keys are rejected (`object_pairs_hook`), so a hidden earlier duplicate can't carry a value past validation.
 - An invalid env file exits 2 before anything starts.
 
 **Tested in scratch:**
 - A valid env file → dry-run prints exactly those values, rc 0.
 - With `--enable-live-signing 44005` → `PROOFMETER_ENABLE_LIVE_SIGNING` appears only in that invocation.
 - A malformed env file → rc 2.
+- A duplicate `MCP_DB` key whose first value is a 64-hex string → rc 2.
+- `--dry-run --enable-live-signing 44005`, `--run --enable-live-signing 1`, `--run extra` and no arguments → rc 2 each.
 
 ```bash
 #!/bin/bash
 # ProofMeter Owner Live launcher for Codex (pinned template; see M2 run sheet Appendix B).
 # Reads ONLY codex-owner-live.env.json next to this file. Contains no secrets and no settings of its own.
-# Usage: codex-owner-live.sh --dry-run                      print the effective MCP env as JSON, start nothing
-#        codex-owner-live.sh --run [--enable-live-signing 44005]   start Codex with a per-invocation MCP server
+# Usage (exactly one of):
+#   codex-owner-live.sh --dry-run                               print the effective MCP env as JSON; start nothing
+#   codex-owner-live.sh --run                                   start Codex (live signing OFF)
+#   codex-owner-live.sh --run --enable-live-signing 44005       start Codex with live signing for this invocation only
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
 CFG="$HERE/codex-owner-live.env.json"
-MODE="${1:-}"; shift || true
 LIVE=""
-if [ "${1:-}" = "--enable-live-signing" ]; then LIVE="${2:-}"; [ "$LIVE" = 44005 ] || { echo "only 44005" >&2; exit 2; }; fi
-[ "$MODE" = --dry-run ] || [ "$MODE" = --run ] || { echo "usage: --dry-run | --run [--enable-live-signing 44005]" >&2; exit 2; }
+case "$#:${1:-}:${2:-}:${3:-}" in
+  "1:--dry-run::") MODE=--dry-run ;;
+  "1:--run::") MODE=--run ;;
+  "3:--run:--enable-live-signing:44005") MODE=--run; LIVE=44005 ;;
+  *) echo "usage: --dry-run | --run [--enable-live-signing 44005]" >&2; exit 2 ;;
+esac
 ENV_TOML="$(python3 -I - "$CFG" "$LIVE" "$MODE" <<'PY'
 import json, re, sys
 cfg, live, mode = sys.argv[1:4]
-d = json.load(open(cfg))
+def no_dupes(pairs):
+    keys = [k for k, _ in pairs]
+    if len(keys) != len(set(keys)):
+        raise ValueError("duplicate key")
+    return dict(pairs)
+try:
+    d = json.load(open(cfg), object_pairs_hook=no_dupes)
+except Exception:
+    print("invalid env file", file=sys.stderr); sys.exit(2)
 KEYS = {"REPO", "PROOFMETER_RUNTIME", "PROOFMETER_SESSION_ADDRESS", "PROOFMETER_SIGNER", "PROOFMETER_KEYSTORE_PATH",
         "PROOFMETER_KEYSTORE_PASSWORD_FILE", "PROOFMETER_PROVIDER_URL", "MCP_DB", "OPS_DB",
         "PROOFMETER_DISAGREEMENT_DB", "PROOFMETER_CAPABILITY"}
 if not isinstance(d, dict) or set(d) != KEYS or not all(isinstance(v, str) and v and re.fullmatch(r'[A-Za-z0-9_./:@-]+', v) for v in d.values()):
     print("invalid env file", file=sys.stderr); sys.exit(2)
 env = {k: v for k, v in d.items() if k != "REPO"}
-if live: env["PROOFMETER_ENABLE_LIVE_SIGNING"] = live
 if mode == "--dry-run":
     print(json.dumps({"repo": d["REPO"], "env": env}, sort_keys=True)); sys.exit(0)
+if live:
+    env["PROOFMETER_ENABLE_LIVE_SIGNING"] = live
 print(d["REPO"]); print("{" + ",".join(f'{k}="{v}"' for k, v in sorted(env.items())) + "}")
 PY
 )"

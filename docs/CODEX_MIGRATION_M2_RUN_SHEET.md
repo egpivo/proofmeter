@@ -138,14 +138,18 @@ assert_quiet() {   # usage: assert_quiet <evidence-prefix> <file>...
   return 0
 }
 # Every listed directory exists, is not a symlink, its realpath is exactly itself (no symlinked parent),
-# it is owned by the Owner (or root, for system parents such as /Users), and no group/other write bit is set.
+# and no group/other write bit is set. It must be owned by the Owner. The ONLY exception is the system
+# parent /Users, which may be owned by root. $HOME, ~/.proofmeter, $L, $L/run and everything below are Owner-only.
 assert_real_dirs() { # usage: assert_real_dirs <dir>...
   local p owner mode
   for p in "$@"; do
     test ! -L "$p" && test -d "$p" || { echo "ABORT: $p is not a real directory"; return 1; }
     test "$(realpath "$p")" = "$p" || { echo "ABORT: $p resolves elsewhere"; return 1; }
     owner=$(stat -f '%Su' "$p") || { echo "INCIDENT: stat $p"; return 2; }
-    [ "$owner" = "$(id -un)" ] || [ "$owner" = root ] || { echo "ABORT: $p owned by $owner"; return 1; }
+    case "$p" in
+      /Users) [ "$owner" = root ] || [ "$owner" = "$(id -un)" ] || { echo "ABORT: $p owned by $owner"; return 1; } ;;
+      *)      [ "$owner" = "$(id -un)" ] || { echo "ABORT: $p owned by $owner (must be the Owner)"; return 1; } ;;
+    esac
     mode=$(stat -f '%Lp' "$p") || { echo "INCIDENT: stat $p"; return 2; }
     [ $(( 8#$mode & 8#022 )) -eq 0 ] || { echo "ABORT: $p is group/other-writable (mode $mode)"; return 1; }
   done
@@ -499,11 +503,33 @@ echo STEP11_OK > $M2/11-ok.txt
   - Parity `CLASS=INCIDENT` (exit 2), or N unreadable: **incident. Do not rebind anything.**
 
 ### Step 12: hand-off
-- **M3 pre-start gate (required before any `--run`; not part of M2).** M2 never executes `dist/main.js`, so build provenance is enforced at the start of M3:
-  0. Re-verify the launch, because time may have passed since M2. In a new M3 evidence folder `$M3` (created with `mkdir`, no `-p`), run `assert_launch $M3/00 || exit $?` and `shasum -a 256 -c $M2/01-codex-config.sha || exit 1`. This rechecks `$L` and `$L/run` (real, Owner-owned, not group/other-writable), the launcher and env file (regular, Owner-owned, modes 700/600, link count 1), the launcher hash against Appendix B, the raw env file and the exact effective environment. It also reruns `assert_configs "$NEWJ"` and the binding count.
-  1. In `$REPO`: the origin is `egpivo/proofmeter`, the worktree is clean (`git status --porcelain` is empty), and `HEAD` equals the commit named in the M3 approval and contains `769b6d9`.
-  2. Rebuild from that commit (`pnpm install --frozen-lockfile && pnpm -r build`). Record `shasum -a 256 packages/mcp-server/dist/main.js` and `git -C "$REPO" rev-parse HEAD` in the M3 evidence.
-  3. Abort if the build fails, or the worktree is dirty after the build.
+- **M3 pre-start gate (required before any `--run`; not part of M2).** M2 never executes `dist/main.js`, so M3 must first prove the build provenance and then re-verify the whole cutover **after the build and immediately before `--run`**, because time may have passed since M2. Every command fails closed. Run it in a shell where the helpers and fixed values are defined.
+  ```bash
+  M3=$AUD/m3/attempt-$(date -u +%Y%m%dT%H%M%SZ)
+  mkdir -m 700 -p $AUD/m3 || exit 1
+  mkdir -m 700 $M3 || { echo "ABORT: M3 evidence folder exists"; exit 1; }
+  # (1) provenance: origin, clean worktree, approved HEAD containing 769b6d9
+  test "$(git -C "$REPO" remote get-url origin)" = "https://github.com/egpivo/proofmeter.git" \
+    || test "$(git -C "$REPO" remote get-url origin)" = "git@github.com:egpivo/proofmeter.git" || { echo "ABORT: origin"; exit 1; }
+  test -z "$(git -C "$REPO" status --porcelain)" || { echo "ABORT: dirty worktree"; exit 1; }
+  test "$(git -C "$REPO" rev-parse HEAD)" = "$M3_APPROVED_COMMIT" || { echo "ABORT: HEAD is not the M3-approved commit"; exit 1; }
+  git -C "$REPO" merge-base --is-ancestor 769b6d9d538e66599c35edd49ed3968965817e34 HEAD || { echo "ABORT: HEAD lacks 769b6d9"; exit 1; }
+  # (2) build from that commit, then require the worktree to still be clean
+  ( cd "$REPO" && pnpm install --frozen-lockfile && pnpm -r build ) > $M3/02-build.log 2>&1 || { echo "ABORT: build failed"; exit 1; }
+  test -z "$(git -C "$REPO" status --porcelain)" || { echo "ABORT: worktree dirty after build"; exit 1; }
+  assert_real_files "$REPO/packages/mcp-server/dist/main.js" || exit 1
+  { git -C "$REPO" rev-parse HEAD; shasum -a 256 "$REPO/packages/mcp-server/dist/main.js"; } > $M3/02-provenance.txt || exit 1
+  # (3) AFTER the build, immediately before --run: re-verify the binding, plugin session file and launch
+  assert_real_dirs /Users/joseph/.proofmeter /Users/joseph/.proofmeter/sessions /Users/joseph/.proofmeter/plugin-sessions $DST_DIR || exit 1
+  assert_real_files $BIND $PSESS $DST || exit 1
+  test "$(ls /Users/joseph/.proofmeter/sessions | grep -cx "$SES.json")" = 1 || { echo "ABORT: binding count"; exit 1; }
+  assert_configs "$NEWJ" > $M3/03-configs-check.txt || { cat $M3/03-configs-check.txt; exit 1; }
+  assert_launch $M3/03 || exit $?
+  shasum -a 256 -c $M2/01-codex-config.sha > $M3/03-codex-config.check || { echo "ABORT: ~/.codex/config.toml changed"; exit 1; }
+  echo M3_GATE_OK > $M3/03-gate.txt || exit 1
+  ```
+  - `--run` may start **only** if `$M3/03-gate.txt` contains `M3_GATE_OK`, and **no other command runs between this block and `--run`**.
+  - `M3_APPROVED_COMMIT` is the full SHA named in the separate M3 approval.
 - M2 ends here, with no process started. Native startup and sandbox acceptance are **M3**, which needs a separate approval.
 - Record `$M2/12-summary.md` with every step's result.
 
@@ -573,7 +599,8 @@ else echo "SCENARIO=INCIDENT quiet=$QUIET parity=$PARITY src=$SRC_RC" | tee $R0/
 | 15 | Any evidence file can't be created, already exists, or a command status wasn't recorded (incident) | all |
 | 19 | Duplicate JSON key anywhere in a parity input (incident) | 7, 11, rollback |
 | 20 | A launch target exists, or the launch install or `assert_launch` fails at 10.1 (launcher hash, paths, owner, modes, link count, raw env or effective environment). The binding is then **not** touched. | 10 |
-| 21 | `assert_launch`, the `config.toml` hash or `assert_configs` fails at the M3 pre-start gate | M3 gate |
+| 21 | At the M3 pre-start gate: wrong origin, dirty worktree (before or after the build), HEAD not the M3-approved commit, build failure, or (after the build) `assert_configs "$NEWJ"`, the binding count, `assert_launch` or the `config.toml` hash fails | M3 gate |
+| 22 | A directory other than `/Users` is not owned by the Owner (root ownership is accepted only for `/Users`) | 1, 3, 6, 9, 10, 11, rollback, M3 gate |
 | 16 | A symlinked or non-canonical ancestor (including `$L` and `$L/run`), a directory not owned by the Owner (or root) or one that is group/other-writable, or a source, destination, binding or launch file that isn't a regular non-symlink file with link count 1 | 1, 3, 6, 11, rollback |
 | 17 | A launcher or env-file target already exists before step 10 | 10 |
 | 18 | Wrong origin, dirty worktree, or HEAD not the Owner-approved commit containing `769b6d9` | 1 |

@@ -7,6 +7,8 @@
 **Audit date:** 2026-11-28  
 **Machine:** Owner Mac (`/Users/joseph`)
 
+> **Current procedure:** [CODEX_MIGRATION_M2_RUN_SHEET.md](CODEX_MIGRATION_M2_RUN_SHEET.md) is the only executable M2 procedure. §§4–5 below are superseded and kept as history. The SQLite findings in §2 are current.
+
 **Recommendation: `BLOCKED_ON_OWNER`**
 
 Architecture after PR #28 already supports one session → one journal, `plugin_readonly` coexistence, and receipts `readOnly: true`. The machine is not ready: the Codex canonical journal is still under `~/.proofmeter/live/`, `plugin-data/codex/` does not exist, the plugin env will refuse the live path, the Owner Live `codex-p2.sh` / `--mcp-config` file is not on disk, and the live journal has a large uncheckpointed WAL. Those are Owner actions, not code changes.
@@ -131,7 +133,13 @@ Dashboard does not depend on MCP_DB path.
 
 ---
 
-## 4. WAL-aware migration procedure (proposal only — do not run)
+## 4. WAL-aware migration procedure (SUPERSEDED: historical, do not run)
+
+> **SUPERSEDED. Do not execute.** This section is the pre-M0 proposal, kept only as a historical record.
+> The **only** current procedure is [CODEX_MIGRATION_M2_RUN_SHEET.md](CODEX_MIGRATION_M2_RUN_SHEET.md). Where the two conflict, the run sheet wins.
+> In particular, M2 ends with **no process started**: starting Owner Live or the plugin belongs to M3, which needs separate approval.
+> Rollback is allowed **only** after `parity.py` returns `CLASS=A`. Any `CLASS=B` result (new or changed rows) forbids rebinding to the old journal.
+
 
 **Preconditions (Owner):**
 
@@ -167,7 +175,13 @@ Dashboard does not depend on MCP_DB path.
 
 ---
 
-## 5. Rollback
+## 5. Rollback (SUPERSEDED: historical, do not run)
+
+> **SUPERSEDED. Do not execute.** This section is the pre-M0 proposal, kept only as a historical record.
+> The **only** current procedure is [CODEX_MIGRATION_M2_RUN_SHEET.md](CODEX_MIGRATION_M2_RUN_SHEET.md). Where the two conflict, the run sheet wins.
+> In particular, M2 ends with **no process started**: starting Owner Live or the plugin belongs to M3, which needs separate approval.
+> Rollback is allowed **only** after `parity.py` returns `CLASS=A`. Any `CLASS=B` result (new or changed rows) forbids rebinding to the old journal.
+
 
 1. Stop both MCP processes.
 2. Restore binding `journal` to `/Users/joseph/.proofmeter/live/mcp-codex-aevum.sqlite` (or `live/archive/…` if renamed; move archive back first).
@@ -177,6 +191,8 @@ Dashboard does not depend on MCP_DB path.
 6. If cutover wrote new rows only on the destination, rolling back **loses** those rows unless they are copied back with the same WAL-aware backup. Prefer rollback **before** any Owner Live payment on the new file.
 
 ---
+
+
 
 ## 6. Restricted sandbox acceptance checklist
 

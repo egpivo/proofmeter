@@ -7,14 +7,17 @@
 | Document | Role |
 |---|---|
 | M1 closeout review (`~/proofmeter-audit/codex-migration/m1/M1_CLOSEOUT_REVIEW.md`) | **Authoritative** for prerequisites (§4) and rollback rules (§5) |
-| M0 forensic inventory (`…/m0/CODEX_JOURNAL_FORENSIC_M0.md`, `inv-normal.json`) | Baseline |
+| M0 forensic inventory (`…/m0/CODEX_JOURNAL_FORENSIC_M0.md`) | Baseline facts. Its `inv-normal.json` held only a subset of columns, so it is **superseded for parity** by `m2-prep/baseline-full.json`. |
 | M1 rehearsal (`…/m1/CODEX_MIGRATION_M1_REHEARSAL.md`, `rehearse-out.json`) | Rehearsed procedure |
 | [CODEX_MIGRATION_READINESS.md](CODEX_MIGRATION_READINESS.md) | Context. WAL rules corrected after M0. |
 | Code | `main` `769b6d9`: `packages/mcp-server/src/{main,session-binding,capability,audit-store}.ts`, `plugins/shared/plugin-env.mjs` |
 
 **Helper scripts** (in `~/proofmeter-audit/codex-migration/m2-prep/`, mode 0600):
-- `inv-m2.mjs`: the M0 inventory with the `wal_checkpoint` line removed (`grep -c checkpoint` returns 0). It opens read-only through `node:sqlite`.
-- `parity.py`: compares an inventory against `m0/inv-normal.json` key by key. It exits 0 only when every key matches and integrity is `ok`, leases are empty, and there are 0 unresolved and 0 pre-sign rows. Running it on the M1 inventory gives `PARITY_PASS`.
+- `inv-m2.mjs`: a **full** read-only inventory. It covers the schema with its SQL, and **every column of every row of every table** (`payment_journal`, `payment_attempts`, `payment_journal_transitions`, `audits`, `session_leases`, `sqlite_sequence`) in a deterministic order (`ORDER BY` every column). It also computes the derived consistency checks.
+- `parity.py`: compares **every key** of a candidate inventory with the baseline, including schema and full tables. It prints a classification and exits with `0` = `CLASS=A` (`PARITY_PASS`), `1` = `CLASS=B` (any logical difference, lease, unresolved or pre-sign row) or `2` = `CLASS=INCIDENT` (integrity not `ok`).
+- `baseline-full.json`: the pinned full baseline. It was built with `inv-m2.mjs` from a cold copy of the source whose main and WAL hashes equal M0 (`f1c1d714…`, `aa60cb7c…`).
+- **Sensitivity was tested on scratch copies.** Changing any single one of these was classified `CLASS=B`: journal `reason`, attempt `receipt_block_hash`, transition `note`, audit `audit_json`, or inserting a lease row. An unchanged copy gives `CLASS=A`.
+- The SHA-256 of all three files is pinned in Appendix A, and step 1 checks it, failing closed.
 
 ## Fixed values
 
@@ -49,7 +52,7 @@ efd842898fb681c6f16fbce70bbc89c2615905f88abf9fd65886df4e5278f6ce  mcp-codex-aevu
 | Source immutability | `$SRC` main, WAL, SHM | SHA-256 equals M0 before the copy (step 3), after the copy (step 6) and after cutover (step 11). The source SHM is hashed only to prove nothing opened the source. |
 | Copy fidelity | `$DST` main, WAL | Byte-identical to the source main and WAL (step 6). **Main + WAL are both required.** The main file is a 4096-byte header with no tables; all payments are in the WAL. |
 | SHM | destination | **Not copied, and optional.** SQLite rebuilds it on first open. It is never hashed or compared. |
-| Logical validity | `$DST`, via a scratch copy | `integrity_check` = `ok` **and** `parity.py` = `PARITY_PASS` against M0 (step 7, again at step 11). **Both are mandatory even when the hashes match.** Matching hashes don't prove SQLite can read the WAL, and after any open the destination WAL may legitimately change. |
+| Logical validity | `$DST`, via a scratch copy | `integrity_check` = `ok` **and** `parity.py` = `PARITY_PASS` (exit 0) against `baseline-full.json` (step 7, again at step 11). **Both are mandatory even when the hashes match.** Matching hashes don't prove SQLite can read the WAL, and after any open the destination WAL may legitimately change. |
 
 **Owner Live database configuration after cutover.** All three must be set explicitly, plus the capability:
 ```bash
@@ -99,10 +102,26 @@ ls -la /Users/joseph/.proofmeter                   > $M2/01-proofmeter-ls.txt
 test ! -e /Users/joseph/.proofmeter/plugin-data && echo ABSENT > $M2/01-plugin-data.txt
 cat $BIND $PSESS                                   > $M2/01-configs.txt
 shasum -a 256 ~/.codex/config.toml                 > $M2/01-codex-config.sha
-shasum -a 256 $AUD/m2-prep/inv-m2.mjs $AUD/m2-prep/parity.py > $M2/01-tooling.sha   # must equal Appendix A
+cat > $M2/01-tooling.expected <<EOF
+33975aaa79a2b6eeb4511b50ee8513a63d1fd87efa79bde39da92d4c9e010521  $AUD/m2-prep/inv-m2.mjs
+a1115ebaa668031359d8dcf836c1cc20c71300302f8b2659409e1afeda4dbed5  $AUD/m2-prep/parity.py
+66d62070d035979031bea7c1f8dbcbdc122a8cc13e03750a89ca862cae286b9f  $AUD/m2-prep/baseline-full.json
+EOF
+shasum -a 256 -c $M2/01-tooling.expected > $M2/01-tooling.check || { echo "ABORT: tooling hash mismatch"; exit 1; }
 ```
 - Expected: the binding's `journal` equals `$SRC`, and `plugin-sessions` `mcpDb` equals `$SRC`.
-- **Abort if** `plugin-data` exists, or the binding points anywhere else.
+- **Abort if** `plugin-data` exists, the binding points anywhere else, or `shasum -c` reports any mismatch. (It fails closed: a non-zero exit stops the run.)
+
+**Path safety before anything is created** (Agent). The intended destination and every ancestor that already exists must be real directories, not symlinks, and owned by the Owner:
+```bash
+for p in /Users /Users/joseph /Users/joseph/.proofmeter /Users/joseph/.proofmeter/sessions /Users/joseph/.proofmeter/plugin-sessions; do
+  test -L "$p" && { echo "ABORT: symlink $p"; exit 1; }
+  test -d "$p" || { echo "ABORT: not a directory $p"; exit 1; }
+done
+test "$(realpath /Users/joseph/.proofmeter)" = /Users/joseph/.proofmeter || { echo "ABORT: realpath"; exit 1; }
+test ! -e /Users/joseph/.proofmeter/plugin-data && test ! -L /Users/joseph/.proofmeter/plugin-data || { echo "ABORT: plugin-data exists"; exit 1; }
+stat -f '%N %Su %Sp' /Users/joseph/.proofmeter > $M2/01-paths.txt
+```
 
 ### Step 2: freeze (Owner), then verify (Agent)
 1. Owner: quit Codex Desktop (including any Codex app-server it owns), any Codex CLI with a `proofmeter-codex` server, and any Owner Live session. Do not open a terminal that runs a launch script.
@@ -163,9 +182,9 @@ This runs **before** any binding change.
    S=$(mktemp -d "${TMPDIR%/}/proofmeter-m2-XXXXXX")
    cp -p $DST $S/n.sqlite; cp -p $DST-wal $S/n.sqlite-wal
    node $AUD/m2-prep/inv-m2.mjs $S/n.sqlite > $M2/07-inv-dst.json
-   python3 -I $AUD/m2-prep/parity.py $AUD/m0/inv-normal.json $M2/07-inv-dst.json | tee $M2/07-parity.txt
+   python3 -I $AUD/m2-prep/parity.py $AUD/m2-prep/baseline-full.json $M2/07-inv-dst.json > $M2/07-parity.txt; echo "exit=$?" >> $M2/07-parity.txt
    ```
-2. Expected: every key `MATCH`, then `PARITY_PASS` (exit 0).
+2. Expected: every key and every table `MATCH`, then `CLASS=A`, `PARITY_PASS`, `exit=0`.
 - **Abort if** integrity is not `ok`, any key is `DIFF`, there is any unresolved row or lease, or the script exits non-zero.
 
 ### Step 8: back up the configuration (Agent writes to `$M2` only)
@@ -175,7 +194,8 @@ cp -p $PSESS $M2/08-plugin-session.before.json
 shasum -a 256 $BIND $PSESS > $M2/08-configs-before.sha
 ```
 
-### Step 9: path and realpath checks (Agent)
+### Step 9: path and realpath checks, repeated after creation (Agent)
+The same checks ran before step 4 (step 1). They are repeated here because the folder now exists.
 ```bash
 realpath $DST_DIR                         # must be exactly /Users/joseph/.proofmeter/plugin-data/codex
 for p in /Users /Users/joseph /Users/joseph/.proofmeter /Users/joseph/.proofmeter/plugin-data $DST_DIR; do
@@ -214,13 +234,12 @@ node -e 'const j=require(process.argv[1]);const fs=require("fs");console.log(j.j
 ```
 - Check that the binding's `journal`, the plugin session file's `mcpDb` and the Owner Live `MCP_DB` are **byte-identical** strings.
 - Check that `$L/run/codex-owner-live.sh` has all four fixed values, and that it contains no secret material: `grep -Ei 'password=|private|secret_key' $L/run/codex-owner-live.sh` must find nothing other than the `PROOFMETER_KEYSTORE_PASSWORD_FILE` path. Check also that `~/.codex/config.toml` is unchanged (record its hash at step 1 and compare).
-- Rerun the step 7 inventory and parity on a fresh scratch copy: it must still be `PARITY_PASS`.
+- Rerun the step 7 inventory and parity on a fresh scratch copy of N. It must still be `CLASS=A` (`exit=0`).
 - Re-hash the source: it must still equal the M0 baseline.
-- **Abort and roll back (Scenario A) if** any of these:
-  - the binding and `MCP_DB` disagree;
-  - a second binding exists;
-  - the launch configuration is incomplete;
-  - parity fails.
+- **If any check fails, stop. Start no process, then classify using the rollback table. Never roll back unclassified.**
+  - Configuration failure (the binding and `MCP_DB` disagree, a second binding exists, or the launch file is incomplete) **with** parity `CLASS=A` (exit 0): Scenario A rollback is allowed.
+  - Parity `CLASS=B` (exit 1): **Scenario B. Do not rebind to O**, even if the cause looks like a configuration error.
+  - Parity `CLASS=INCIDENT` (exit 2), or N unreadable: **incident. Do not rebind anything.**
 
 ### Step 12: hand-off
 - M2 ends here, with no process started. Native startup and sandbox acceptance are **M3**, which needs a separate approval.
@@ -228,19 +247,19 @@ node -e 'const j=require(process.argv[1]);const fs=require("fs");console.log(j.j
 
 ## Rollback (M1 closeout review §5)
 
-**N** = `$DST` (new journal). **O** = `$SRC` (old journal). Baseline = `$AUD/m0/inv-normal.json`.
+**N** = `$DST` (new journal). **O** = `$SRC` (old journal). Baseline = `$AUD/m2-prep/baseline-full.json` (full rows, pinned in Appendix A).
 
 **Rule 0: the objective test, always run first**
 1. Stop every process that could open N. Confirm with `pgrep` and `lsof` (both rc=1).
 2. Cold-copy N's main + WAL into a new scratch folder.
 3. Run `inv-m2.mjs`, then `parity.py` against the baseline.
-4. The decision depends only on that exit code. Never use N's file hashes, because an Owner Live startup changes the WAL even when no payment is made.
+4. The decision depends only on that exit code: `0` → A, `1` → B, `2` → incident. Never use N's file hashes, because an Owner Live startup changes the WAL even when no payment is made.
 
 | Parity result | Scenario | Action |
 |---|---|---|
-| `PARITY_PASS` (exit 0) | **A**: no logical change | Restoring O is safe. (1) Restore `$M2/08-binding.before.json` to `$BIND`, and `$M2/08-plugin-session.before.json` to `$PSESS`. (2) Set Owner Live `MCP_DB` back to `$SRC`. (3) Check the source hashes still equal M0. (4) Leave N in place, **unbound**. Delete nothing. |
-| `PARITY_FAIL` with any new journal, attempt, transition or audit row, or any lease | **B**: new logical rows | **Never rebind to O.** Keep N canonical and fix forward (configuration, launch or sandbox). Resolve unresolved rows only with Owner Live on N (startup reconciliation or `recover_payment`). If N must move: stop everything, cold-copy main + WAL to a **new** path (never over O), require full parity between the copy and N with the same scripts (N's inventory is the new baseline), then change the single binding and both `MCP_DB` settings in one edit window. |
-| `PARITY_FAIL` with only integrity failure, or N unreadable | Incident | Stop. Do not rebind anything. Escalate to the Owner with the evidence. |
+| `CLASS=A`, `PARITY_PASS` (exit 0) | **A**: no logical change | Restoring O is safe. (1) Restore `$M2/08-binding.before.json` to `$BIND`, and `$M2/08-plugin-session.before.json` to `$PSESS`. (2) Set Owner Live `MCP_DB` back to `$SRC`. (3) Check the source hashes still equal M0. (4) Leave N in place, **unbound**. Delete nothing. |
+| `CLASS=B` (exit 1): any new or changed row in any table (any column), a schema change, a lease, or an unresolved or pre-sign row | **B**: logical change | **Never rebind to O.** Keep N canonical and fix forward (configuration, launch or sandbox). Resolve unresolved rows only with Owner Live on N (startup reconciliation or `recover_payment`). If N must move: stop everything, cold-copy main + WAL to a **new** path (never over O), require full parity between the copy and N with the same scripts (N's inventory is the new baseline), then change the single binding and both `MCP_DB` settings in one edit window. |
+| `CLASS=INCIDENT` (exit 2), or N unreadable (the inventory fails) | Incident | Stop. Do not rebind anything. Escalate to the Owner with the evidence. |
 
 **Never two active journals:**
 - The binding file is the only pointer. It changes only while every process is stopped, and only to a file that passed parity.
@@ -257,9 +276,9 @@ node -e 'const j=require(process.argv[1]);const fs=require("fs");console.log(j.j
 | 4 | A source hash differs from M0, or a `-journal` file exists | 3, 6, 11 |
 | 5 | The WAL-aware copy is not established (WAL missing, or hash mismatch) | 6 |
 | 6 | Integrity not `ok` | 7 |
-| 7 | Any row-level mismatch with M0 | 7, 11 |
+| 7 | Any full-row mismatch with `baseline-full.json` (any column, schema or table) | 7, 11 |
 | 8 | Unresolved payment or active lease | 7, 11 |
-| 9 | Symlink, wrong realpath, or link count > 1 | 9 |
+| 9 | Symlink or non-directory ancestor, wrong realpath, or link count > 1 (checked before step 4 and again at step 9) | 1, 9 |
 | 10 | The binding, plugin `mcpDb` and Owner Live `MCP_DB` disagree, or a second binding exists | 11 |
 | 11 | The Owner Live launch is missing any of the four fixed values | 11 |
 | 12 | Helper script SHA-256 differs from Appendix A | 1 |
@@ -267,48 +286,62 @@ node -e 'const j=require(process.argv[1]);const fs=require("fs");console.log(j.j
 
 M2 contains no payment, recovery, revoke or Owner chain transaction.
 
-## Appendix A: parity tooling (verbatim)
-
-The exact helper scripts are reproduced below. Recreate them with these contents and confirm the SHA-256 before use (`shasum -a 256`). Each script opens one database **read-only** (`node:sqlite` `{ readOnly: true }`), and it runs only `SELECT` statements, `pragma integrity_check` and the read-only `pragma journal_mode` query. Neither script writes, checkpoints, sets a pragma or creates a schema. They are run only against scratch copies (step 7, step 11, rollback Rule 0), never against `$SRC` or `$DST` directly. A read-only open creates a `-shm` file next to the scratch copy; that is SQLite's shared-memory index, not database content.
+## Appendix A: parity tooling (verbatim and pinned)
 
 | File | SHA-256 |
 |---|---|
-| `inv-m2.mjs` | `a5be03061906963017d5507df053ed37fadbd04cce6d3e639f52b829a9410b02` |
-| `parity.py` | `42d6cfe24d3c3b18d5c1fac9fb635a75b6e15b5c0c6284ed9071461309138fec` |
+| `inv-m2.mjs` | `33975aaa79a2b6eeb4511b50ee8513a63d1fd87efa79bde39da92d4c9e010521` |
+| `parity.py` | `a1115ebaa668031359d8dcf836c1cc20c71300302f8b2659409e1afeda4dbed5` |
+| `baseline-full.json` | `66d62070d035979031bea7c1f8dbcbdc122a8cc13e03750a89ca862cae286b9f` |
 
-`parity.py` compares every logical key of the inventory with `m0/inv-normal.json`: integrity, counts, states by session, unresolved, pre-sign, **every journal row**, leases, **every attempt row**, every transition path, last transition vs state, the orphan sets, audit-vs-journal mismatches, delivered rows without an audit, and distinct sessions. It reports `PARITY_PASS` and exits 0 only if all of them match **and** integrity is `ok`, leases are empty, and there are 0 unresolved and 0 pre-sign rows. Run against the M1 rehearsal inventory, it returned `PARITY_PASS`.
+**What the scripts do and don't do**
+- Each script opens one database **read-only** (`node:sqlite` `{ readOnly: true }`).
+- They run only `SELECT`, `pragma integrity_check` and `pragma table_info`.
+- No writes, no checkpoint, no pragma assignment, no schema creation.
+- They run only on **scratch copies**: step 7, step 11 and rollback Rule 0. Never on `$SRC` or `$DST` directly.
+- A read-only open creates `-shm` next to the scratch copy only.
+
+**Reproducing `baseline-full.json`**
+- It isn't reproduced here because it contains full audit payloads.
+- To rebuild it: cold-copy the source main + WAL into scratch (their hashes must equal the M0 values), then run `node inv-m2.mjs <copy>`.
+- With an unchanged source, the output's SHA-256 must equal the pinned value. If it doesn't, abort and repeat M0.
 
 ### A.1 `inv-m2.mjs`
 
 ```js
+// Read-only full inventory of a ProofMeter MCP journal (scratch copies only).
+// Opens with node:sqlite { readOnly: true }; runs only SELECT, pragma integrity_check and pragma table_info.
+// No writes, no checkpoint, no pragma assignment, no schema creation.
 import { DatabaseSync } from "node:sqlite";
 const db = new DatabaseSync(process.argv[2], { readOnly: true });
-const q = (s, ...a) => db.prepare(s).all(...a);
+const q = (s, ...a) => db.prepare(s).all(...a).map((r) => ({ ...r }));
 const out = {};
-out.sqlite = process.versions.sqlite; out.node = process.version;
-out.schema = q("select type,name,tbl_name from sqlite_schema order by type,name");
 out.integrity = q("pragma integrity_check");
-out.journal_mode = q("pragma journal_mode");
-const tables = q("select name from sqlite_schema where type='table' and name not like 'sqlite_%'").map(r=>r.name);
-out.counts = Object.fromEntries(tables.map(t => [t, q(`select count(*) c from "${t}"`)[0].c]));
-out.statesBySession = q("select session, runtime, state, count(*) c from payment_journal group by 1,2,3");
+out.schema = q("select type, name, tbl_name, sql from sqlite_schema order by type, name");
+const tables = q("select name from sqlite_schema where type='table' order by name").map((r) => r.name);
+out.tables = {};
+for (const t of tables) {
+  const cols = q(`pragma table_info("${t}")`).map((c) => c.name);
+  const order = cols.map((_, i) => i + 1).join(",");
+  out.tables[t] = { columns: cols, rows: q(`select * from "${t}" order by ${order}`) };
+}
+out.counts = Object.fromEntries(tables.map((t) => [t, out.tables[t].rows.length]));
 const UNRES = ["signed","broadcast_unknown","pending","confirmed","rpc_verified","cross_verified","reverted","retry_ready","reconciliation_required"];
 const PRE = ["quoted","validated","simulated"];
-const ph = a => a.map(()=>"?").join(",");
-out.unresolved = q(`select request_id,state,tx_hash,reason,attempt from payment_journal where state in (${ph(UNRES)})`, ...UNRES);
-out.preSign = q(`select request_id,state,reason from payment_journal where state in (${ph(PRE)})`, ...PRE);
-out.journal = q("select request_id,session,state,tx_hash,nonce,attempt,amount_raw,resource,created_at,updated_at from payment_journal order by created_at");
-out.leases = q("select * from session_leases");
-out.orphanAttempts = q("select a.request_id,a.attempt from payment_attempts a left join payment_journal j using(request_id) where j.request_id is null");
-out.attemptMismatch = q("select j.request_id, j.tx_hash jt, a.tx_hash at, j.attempt ja, (select max(attempt) from payment_attempts x where x.request_id=j.request_id) amax, (select count(*) from payment_attempts x where x.request_id=j.request_id) acount from payment_journal j left join payment_attempts a on a.request_id=j.request_id and a.attempt=j.attempt");
-out.attempts = q("select request_id,attempt,tx_hash,nonce,receipt_status,outcome from payment_attempts order by created_at");
-out.orphanTransitions = q("select t.request_id,count(*) c from payment_journal_transitions t left join payment_journal j using(request_id) where j.request_id is null group by 1");
-out.transitionPaths = q("select request_id, group_concat(coalesce(from_state,'∅')||'>'||to_state, ' ') path, count(*) n from (select * from payment_journal_transitions order by id) group by request_id");
-out.lastTransitionVsState = q("select j.request_id,j.state,(select to_state from payment_journal_transitions t where t.request_id=j.request_id order by id desc limit 1) last from payment_journal j");
-out.orphanAudits = q("select a.request_id from audits a left join payment_journal j using(request_id) where j.request_id is null");
-out.auditMismatch = q("select a.request_id,a.tx_hash,j.tx_hash jt,a.session,j.session js,j.state from audits a join payment_journal j using(request_id) where lower(a.tx_hash)<>lower(j.tx_hash) or a.session<>j.session or j.state<>'delivered'");
-out.deliveredWithoutAudit = q("select j.request_id from payment_journal j left join audits a using(request_id) where j.state='delivered' and a.request_id is null");
-out.otherSessions = q("select distinct session from payment_journal union select distinct session from audits union select distinct session from session_leases");
+const ph = (a) => a.map(() => "?").join(",");
+out.statesBySession = q("select session, runtime, state, count(*) c from payment_journal group by 1,2,3 order by 1,2,3");
+out.unresolved = q(`select request_id, state from payment_journal where state in (${ph(UNRES)}) order by 1`, ...UNRES);
+out.preSign = q(`select request_id, state from payment_journal where state in (${ph(PRE)}) order by 1`, ...PRE);
+out.leases = q("select * from session_leases order by session");
+out.orphanAttempts = q("select a.request_id, a.attempt from payment_attempts a left join payment_journal j using(request_id) where j.request_id is null order by 1,2");
+out.attemptMismatch = q("select j.request_id from payment_journal j where j.tx_hash is not null and not exists (select 1 from payment_attempts a where a.request_id=j.request_id and a.attempt=j.attempt and a.tx_hash=j.tx_hash) order by 1");
+out.orphanTransitions = q("select t.request_id, count(*) c from payment_journal_transitions t left join payment_journal j using(request_id) where j.request_id is null group by 1 order by 1");
+out.lastTransitionVsState = q("select j.request_id, j.state, (select to_state from payment_journal_transitions t where t.request_id=j.request_id order by id desc limit 1) last from payment_journal j where j.state is not (select to_state from payment_journal_transitions t where t.request_id=j.request_id order by id desc limit 1) order by 1");
+out.orphanAudits = q("select a.request_id from audits a left join payment_journal j using(request_id) where j.request_id is null order by 1");
+out.auditMismatch = q("select a.request_id from audits a join payment_journal j using(request_id) where lower(a.tx_hash)<>lower(j.tx_hash) or a.session<>j.session or j.state<>'delivered' order by 1");
+out.deliveredWithoutAudit = q("select j.request_id from payment_journal j left join audits a using(request_id) where j.state='delivered' and a.request_id is null order by 1");
+out.otherSessions = q("select session from payment_journal union select session from audits union select session from session_leases order by 1");
+db.close();
 console.log(JSON.stringify(out, null, 1));
 ```
 
@@ -316,15 +349,24 @@ console.log(JSON.stringify(out, null, 1));
 
 ```python
 #!/usr/bin/env python3
-"""Logical parity of an inventory JSON against the M0 baseline. Exit 0 only on full parity."""
+"""Full logical parity: candidate inventory vs baseline inventory (both from inv-m2.mjs).
+Compares every key, including schema SQL and every column of every row of every table.
+Exit 0 only on exact equality AND integrity ok, no leases, no unresolved, no pre-sign rows.
+Prints a classification for the M2 rollback matrix."""
 import json, sys
 base, cand = (json.load(open(p)) for p in sys.argv[1:3])
-KEYS = ["integrity","counts","statesBySession","unresolved","preSign","journal","leases","attempts",
-        "transitionPaths","lastTransitionVsState","orphanAttempts","orphanTransitions","orphanAudits",
-        "auditMismatch","deliveredWithoutAudit","otherSessions"]
-bad = [k for k in KEYS if base.get(k) != cand.get(k)]
-for k in KEYS: print(f"{k}: {'MATCH' if k not in bad else 'DIFF'}")
-ok = not bad and cand["integrity"] == [{"integrity_check": "ok"}] and cand["leases"] == [] and cand["unresolved"] == [] and cand["preSign"] == []
-print("PARITY_PASS" if ok else "PARITY_FAIL")
-sys.exit(0 if ok else 1)
+keys = sorted(set(base) | set(cand))
+diff = [k for k in keys if base.get(k) != cand.get(k)]
+for k in keys:
+    print(f"{k}: {'DIFF' if k in diff else 'MATCH'}")
+for t in sorted(set(base.get("tables", {})) | set(cand.get("tables", {}))):
+    same = base.get("tables", {}).get(t) == cand.get("tables", {}).get(t)
+    print(f"  table {t}: {'MATCH' if same else 'DIFF'}")
+integrity_ok = cand.get("integrity") == [{"integrity_check": "ok"}]
+clean = cand.get("leases") == [] and cand.get("unresolved") == [] and cand.get("preSign") == []
+if not integrity_ok:
+    print("CLASS=INCIDENT (integrity not ok)"); print("PARITY_FAIL"); sys.exit(2)
+if not diff and clean:
+    print("CLASS=A (no logical change)"); print("PARITY_PASS"); sys.exit(0)
+print("CLASS=B (logical change, lease or unresolved row)"); print("PARITY_FAIL"); sys.exit(1)
 ```

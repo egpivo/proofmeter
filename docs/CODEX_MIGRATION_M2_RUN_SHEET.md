@@ -42,7 +42,7 @@ LAUNCH_ENV=$L/run/codex-owner-live.env.json
 # launcher hash: PIN_LAUNCHER in the shell helpers (Appendix B)
 AUD=/Users/joseph/proofmeter-audit/codex-migration
 M2=$AUD/m2/attempt-$(date -u +%Y%m%dT%H%M%SZ)   # a new evidence folder per attempt; set ONCE and reuse the same value
-M0_SHA=$M2/00-m0-source.sha                      # pinned M0 source hashes (written at step 1)
+# M0 source hashes: PIN_M0_* in the shell helpers; checked only via check_pinned (fresh manifest per check)
 ```
 
 **M0 baseline hashes.** The source must still have these exact values.
@@ -293,8 +293,6 @@ assert_no_rollback_journal() { # usage: assert_no_rollback_journal <db>...
 mkdir -m 700 -p $AUD/m2 || exit 1                                    # parent may already hold earlier attempts
 mkdir -m 700 $M2 || { echo "ABORT: evidence folder $M2 exists or cannot be created"; exit 1; }   # no -p: never reuse
 test -z "$(ls -A $M2)" || { echo "ABORT: evidence folder not empty"; exit 1; }
-# pinned M0 source hashes (absolute paths), used by steps 3, 6 and 11
-printf '%s  %s\n' "$PIN_M0_MAIN" "$SRC" "$PIN_M0_WAL" "$SRC-wal" "$PIN_M0_SHM" "$SRC-shm" > $M2/00-m0-source.sha || exit 1
 git -C "$REPO" rev-parse HEAD                    > $M2/01-repo-head.txt || exit 1
 test "$(git -C "$REPO" remote get-url origin)" = "https://github.com/egpivo/proofmeter.git" \
   || test "$(git -C "$REPO" remote get-url origin)" = "git@github.com:egpivo/proofmeter.git" || { echo "ABORT: unexpected origin"; exit 1; }
@@ -334,7 +332,7 @@ stat -f '%N %Su %Sp' /Users/joseph/.proofmeter > $M2/01-paths.txt
 ### Step 3: source hashes, before (Agent)
 ```bash
 shasum -a 256 $SRC $SRC-wal $SRC-shm | sort -k2 > $M2/03-src-before.sha || exit 1
-shasum -a 256 -c $M0_SHA > $M2/03-src-vs-m0.txt || { echo "ABORT: source differs from M0"; exit 1; }
+check_pinned $M2/03 m0 || exit $?                      # fresh manifest from PIN_M0_*
 assert_real_dirs /Users/joseph/.proofmeter $L || exit 1
 assert_real_files $SRC $SRC-wal $SRC-shm || exit 1
 stat -f '%N|%z|%Sm|%Sp' $SRC $SRC-wal $SRC-shm > $M2/03-src-meta.txt || exit 1
@@ -383,7 +381,7 @@ assert_real_dirs /Users/joseph/.proofmeter $L $DST_DIR || exit 1
 assert_real_files $SRC $SRC-wal $SRC-shm $DST $DST-wal || exit 1
 shasum -a 256 $SRC $SRC-wal $SRC-shm | sort -k2 > $M2/06-src-after.sha || exit 1
 cmp -s $M2/03-src-before.sha $M2/06-src-after.sha || { echo "ABORT: source changed during copy"; exit 1; }
-shasum -a 256 -c $M0_SHA > $M2/06-src-vs-m0.txt || { echo "ABORT: source differs from M0"; exit 1; }
+check_pinned $M2/06 m0 || exit $?
 test -f $DST-wal || { echo "ABORT: WAL not copied"; exit 1; }
 same_bytes $SRC $DST || exit $?
 same_bytes $SRC-wal $DST-wal || exit $?
@@ -403,6 +401,7 @@ This runs **before** any binding change.
    ```bash
    S=$(mktemp -d "${TMPDIR%/}/proofmeter-m2-XXXXXX")
    cp -p $DST $S/n.sqlite; cp -p $DST-wal $S/n.sqlite-wal
+   check_pinned $M2/07 tooling || exit $?                 # re-verify the tools right before using them
    node $AUD/m2-prep/inv-m2.mjs $S/n.sqlite > $M2/07-inv-dst.json || { echo "INCIDENT: inventory failed"; exit 2; }
    test -s $M2/07-inv-dst.json || { echo "INCIDENT: empty inventory"; exit 2; }
    python3 -I $AUD/m2-prep/parity.py $AUD/m2-prep/baseline-full.json $M2/07-inv-dst.json > $M2/07-parity.txt
@@ -512,12 +511,13 @@ test "$(realpath "$(dirname "$NEWJ")")/$(basename "$NEWJ")" = "$NEWJ" || { echo 
 assert_launch $M2/11 || exit $?
 shasum -a 256 -c $M2/01-codex-config.sha > $M2/11-codex-config.check || { echo "ABORT: ~/.codex/config.toml changed"; exit 1; }
 # (c) source still equals M0; nothing running; nothing holds O or N
-shasum -a 256 -c $M0_SHA > $M2/11-src-vs-m0.txt || { echo "INCIDENT: source differs from M0"; exit 2; }
+check_pinned $M2/11 m0 || { echo "INCIDENT: source differs from M0 (or check failed)"; exit 2; }
 assert_quiet $M2/11 $SRC $SRC-wal $SRC-shm $DST $DST-wal || exit $?
 assert_no_rollback_journal $SRC $DST || exit 1
 # (d) parity rerun on a NEW scratch copy of N, with its own evidence names and the same enforced gate
 S11=$(mktemp -d "${TMPDIR%/}/proofmeter-m2-s11-XXXXXX") || exit 2
 cp -p $DST $S11/n.sqlite && cp -p $DST-wal $S11/n.sqlite-wal || { echo "INCIDENT: scratch copy failed"; exit 2; }
+check_pinned $M2/11t tooling || exit $?
 node $AUD/m2-prep/inv-m2.mjs $S11/n.sqlite > $M2/11-inv-dst.json || { echo "INCIDENT: inventory failed"; exit 2; }
 test -s $M2/11-inv-dst.json || { echo "INCIDENT: empty inventory"; exit 2; }
 python3 -I $AUD/m2-prep/parity.py $AUD/m2-prep/baseline-full.json $M2/11-inv-dst.json > $M2/11-parity.txt
@@ -563,6 +563,7 @@ echo STEP11_OK > $M2/11-ok.txt
   cp -p $DST $S3/n.sqlite && cp -p $DST-wal $S3/n.sqlite-wal || { echo "INCIDENT: scratch copy failed"; exit 2; }
   same_bytes $DST $S3/n.sqlite || exit 2
   same_bytes $DST-wal $S3/n.sqlite-wal || exit 2
+  check_pinned $M3/03t tooling || exit $?
   node $AUD/m2-prep/inv-m2.mjs $S3/n.sqlite > $M3/03-inv-n.json || { echo "INCIDENT: inventory failed"; exit 2; }
   test -s $M3/03-inv-n.json || { echo "INCIDENT: empty inventory"; exit 2; }
   python3 -I $AUD/m2-prep/parity.py $AUD/m2-prep/baseline-full.json $M3/03-inv-n.json > $M3/03-parity.txt
@@ -573,11 +574,15 @@ echo STEP11_OK > $M2/11-ok.txt
   assert_configs "$NEWJ" > $M3/03-configs-check.txt || { cat $M3/03-configs-check.txt; exit 1; }
   assert_launch $M3/03 || exit $?
   shasum -a 256 -c $M2/01-codex-config.sha > $M3/03-codex-config.check || { echo "ABORT: ~/.codex/config.toml changed"; exit 1; }
-  assert_no_rollback_journal $DST $SRC || exit 1                 # still none after the copy
-  check_pinned $M3/03o2 m0 || exit $?                            # O unchanged during the gate
-  echo M3_GATE_OK > $M3/03-gate.txt || exit 1
+  # (4) final window checks, immediately before M3_GATE_OK (nothing may have changed since the parity check)
+  assert_quiet $M3/04q $SRC $SRC-wal $SRC-shm $DST $DST-wal || exit $?   # nothing opened O or N during the gate
+  same_bytes $DST $S3/n.sqlite || exit 2                         # N main is still exactly the copy that passed parity
+  same_bytes $DST-wal $S3/n.sqlite-wal || exit 2                 # N WAL likewise
+  assert_no_rollback_journal $DST $SRC || exit 1                 # still no -journal
+  check_pinned $M3/04o m0 || exit $?                             # last check: O still equals M0
+  echo M3_GATE_OK > $M3/04-gate.txt || exit 1
   ```
-  - `--run` may start **only** if `$M3/03-gate.txt` contains `M3_GATE_OK`, and **no other command runs between this block and `--run`**.
+  - `--run` may start **only** if `$M3/04-gate.txt` contains `M3_GATE_OK`, and **no other command runs between this block and `--run`**. The final section (4) runs after all other checks. It rechecks that nothing holds O or N, that N's main and WAL are still byte-identical to the scratch copy that passed parity, that there is no `-journal`, and that O still equals M0.
   - `M3_APPROVED_COMMIT` is the full SHA named in the separate M3 approval.
   - The gate keeps all three Scenario A conditions true right up to `--run`: N has parity `CLASS=A`, O still matches the pinned M0 hashes (checked before and after the N copy), and nothing holds O or N. So if anything goes wrong after `--run`, the old journal is still a valid Scenario A target.
   - Before the first `--run`, nothing has written to N, so integrity `ok` and parity `CLASS=A` against `baseline-full.json` are required. Any other result means the journal changed or broke after M2. Do not start: classify with rollback Rule 0.
@@ -606,6 +611,7 @@ cp -p $DST $RS/n.sqlite && cp -p $DST-wal $RS/n.sqlite-wal || { echo "INCIDENT: 
 same_bytes $DST $RS/n.sqlite || exit 2
 same_bytes $DST-wal $RS/n.sqlite-wal || exit 2
 # 3. inventory (failure or empty output = incident), then parity
+check_pinned $R0/03t tooling || { echo "SCENARIO=INCIDENT tooling hashes" | tee $R0/05-class.txt; exit 2; }
 node $AUD/m2-prep/inv-m2.mjs $RS/n.sqlite > $R0/03-inv-n.json || { echo "INCIDENT: inventory failed"; exit 2; }
 test -s $R0/03-inv-n.json || { echo "INCIDENT: empty inventory"; exit 2; }
 python3 -I $AUD/m2-prep/parity.py $AUD/m2-prep/baseline-full.json $R0/03-inv-n.json > $R0/03-parity.txt; PARITY=$?

@@ -12,14 +12,28 @@ The MVP remains frozen around the existing PR #11 contracts and PR #12 applicati
 | 2 | Aevum Testnet deployment and contract-level on-chain smoke test | ✅ within its documented scope ([DEPLOYMENT](DEPLOYMENT.md)); no application-level live payment yet |
 | 3 | Application layer: Provider API (x402-style HTTP 402), MCP server (Claude/Codex), ops indexer, Owner Dashboard | ✅ on local Anvil; live Aevum integration is the current delivery priority |
 | 4 | Harness H1, H3, H4 (outcome envelope, payment journal, no-double-pay reconciliation) | ✅ implemented and locally validated (PR #14) |
-| 5 | Compatibility M1/M2 (component manifest, Impact engine) | ✅ merged (PR #15); M3 Replay pending |
+| 5 | Compatibility M1/M2 (component manifest, Impact engine) | ✅ merged (PR #15); **Compatibility M3 Replay** pending (separate from Codex Migration M3) |
 | 6 | M1: H2 signing boundary → read-only preflight → Owner-approved setup → first limited live Claude purchase | ✅ **PASS** 2026-11-27 (tx `0xc50573fd…4ee9`, block 4,220,308). Scripted MCP client (route a), RPC-only verification; no velocity enforcement shown. [AEVUM_LIVE_MILESTONE1 §6](AEVUM_LIVE_MILESTONE1.md) |
 | 7 | H5: Provider RPC-vs-explorer settlement cross-verification | ✅ implemented and locally validated (#20). Historical M1 explorer corroboration PASS (read-only). A live H5-gated delivery is still pending |
 | 8 | H6: disagreement ledger and lost-acknowledgement recovery (`recover_payment`) | ✅ implemented and locally validated (#22). **H1–H6 are now implemented and locally validated**; historical M1 explorer corroboration PASS. A live H5-gated delivery and a live H6 recovery are still pending |
 | now | Full-demo Owner setup (ten-payment budget proposal) and the five demo scenarios (velocity 30,000 raw / 120 s), including a Claude Code-driven payment | Required for the full demo and to close #13. Funding after M1: faucet 0.10 tUSD8 to `pm-owner`, `approve`+`deposit(90000)`, `setOwnerCap(140000)`, `setVelocity(30000, 120)`; 7 setup + 3 in-demo Owner transactions ([DEMO_RUNBOOK Part B](DEMO_RUNBOOK.md)); a proposal, not authorization |
+| 9 | Codex journal migration: M0 forensic inspection, M1 rehearsal, M2 cutover | M0 ✅ PASS; M1 ✅ PASS (closeout review conditional, caveats recorded); M2 ✅ **PASS** 2026-11-30 (`abad927`, [run sheet](CODEX_MIGRATION_M2_RUN_SHEET.md)). The old journal is kept as the rollback reference |
+| 10 | **Codex Migration M3**: plugin checklist B1 approved build, B2 session file, B3 security boundary | Pending Owner authorization; timebox 2026-11-30 → 2026-12-01 ([plugins/ACCEPTANCE §C](../plugins/ACCEPTANCE.md)). Then **stop all plugin work** |
 | conditional stretch | Quorum-gated Risk Attestation using 2-of-3 role-specific Guardian evaluations | Only after #13 and all five Aevum demo scenarios pass; timebox 2026-12-05 to 2026-12-06 (maximum ~12 engineering hours); otherwise defer |
 | post-MVP | Standalone Evidence CLI | Not required for the hackathon demo; audit JSON and receipt verification already exist in the application flow |
 | later | On-chain M-of-N Guardian verification / threshold authorization | Requires a separate contract or smart-account design; not part of this hackathon |
+
+## Hackathon critical path (Owner-approved order, 2026-11-30)
+
+After the plugin checklist (row 10) passes, the remaining work runs in exactly this order:
+
+1. **Vault/tUSD8 top-up plan.** Prepare a proposal only. No funding without Owner approval.
+2. **Attack scenario runner.**
+3. **Dashboard polish.**
+4. **README.**
+5. **Stranger install test.**
+
+Nothing may be reordered, and no new security gates or verification layers may be added to this path. Hardening items are tracked in [KNOWN_LIMITATIONS](KNOWN_LIMITATIONS.md) as post-hackathon work.
 
 ## Conditional stretch: 2-of-3 Guardian Approval Gate
 
@@ -71,7 +85,7 @@ The required harness architecture, transaction state machine, evidence cross-che
 | Reference | https://github.com/google-research/harness2 |
 | Priority | Low |
 | Status | Deferred |
-| Target | After ProofMeter M3 acceptance (native Codex Desktop plugin under a restricted sandbox) |
+| Target | Post-hackathon, after Codex Migration M3 acceptance ([KNOWN_LIMITATIONS](KNOWN_LIMITATIONS.md) L4) |
 
 **Question:** can Harness² improve the reliability and consistency of the Claude Code and Codex agents through systematic optimization of their harness (instructions and skills)?
 

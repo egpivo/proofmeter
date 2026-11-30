@@ -16,8 +16,9 @@
 - `inv-m2.mjs`: a **full** read-only inventory. It covers the schema with its SQL, and **every column of every row of every table** (`payment_journal`, `payment_attempts`, `payment_journal_transitions`, `audits`, `session_leases`, `sqlite_sequence`) in a deterministic order (`ORDER BY` every column). It also computes the derived consistency checks.
 - `parity.py`: compares **every key** of a candidate inventory with the baseline, including schema and full tables. It prints a classification and exits with `0` = `CLASS=A` (`PARITY_PASS`), `1` = `CLASS=B` or `2` = `CLASS=INCIDENT`. **It fails closed:**
   - `1` is returned **only** when both inventories were read, parsed and structurally validated, and a logical difference was found (any column, schema, lease, unresolved or pre-sign row).
-  - **Everything else is `2`**: missing arguments, an unreadable, empty or malformed file, missing inventory keys or tables, integrity not `ok`, or any unexpected error.
-  - All exit paths were tested: same → 0, changed row → 1; missing file, empty, malformed JSON, wrong structure, no arguments and bad integrity → 2.
+  - **Everything else is `2`**: missing arguments; an unreadable, empty or malformed file; any structural deviation; integrity not `ok`; or any unexpected error.
+  - Structural deviations include: a required key missing or of the wrong type; `schema` not a non-empty list of `{type,name,tbl_name,sql}`; the table set differing from the schema's tables; `counts` not a dict that matches each table's row count; any derived check that isn't a list of objects; a table without unique string `columns`; any row whose keys don't exactly match its table's `columns`.
+  - All exit paths were tested: same → 0, changed row → 1; missing file, empty, malformed JSON, wrong structure, `schema: null`, `counts: null`, a derived check given as a string, a row with a missing or extra column, a count mismatch, empty schema, tables differing from schema, empty integrity, no arguments and bad integrity → 2; an added row → 1.
 - `baseline-full.json`: the pinned full baseline. It was built with `inv-m2.mjs` from a cold copy of the source whose main and WAL hashes equal M0 (`f1c1d714…`, `aa60cb7c…`).
 - **Sensitivity was tested on scratch copies.** Changing any single one of these was classified `CLASS=B`: journal `reason`, attempt `receipt_block_hash`, transition `note`, audit `audit_json`, or inserting a lease row. An unchanged copy gives `CLASS=A`.
 - The SHA-256 of all three files is pinned in Appendix A, and step 1 checks it, failing closed.
@@ -107,7 +108,7 @@ cat $BIND $PSESS                                   > $M2/01-configs.txt
 shasum -a 256 ~/.codex/config.toml                 > $M2/01-codex-config.sha
 cat > $M2/01-tooling.expected <<EOF
 33975aaa79a2b6eeb4511b50ee8513a63d1fd87efa79bde39da92d4c9e010521  $AUD/m2-prep/inv-m2.mjs
-79a1621bdbbe3732ff828d5fcdfa8d2eaad7854d99a03d26eb501eb84e0eb9b6  $AUD/m2-prep/parity.py
+f5990ce0d2b9a7fa47bfea55d073937b6e06e232b222dbc40815836c93bdbc52  $AUD/m2-prep/parity.py
 66d62070d035979031bea7c1f8dbcbdc122a8cc13e03750a89ca862cae286b9f  $AUD/m2-prep/baseline-full.json
 EOF
 shasum -a 256 -c $M2/01-tooling.expected > $M2/01-tooling.check || { echo "ABORT: tooling hash mismatch"; exit 1; }
@@ -144,12 +145,13 @@ stat -f '%N|%z|%Sm|%Sp' $SRC $SRC-wal $SRC-shm > $M2/03-src-meta.txt
 ```
 - **Abort if** any hash differs from the M0 baseline, or a `-journal` file exists. In that case, repeat M0 before going further.
 
-### Step 4: create the destination folder (Owner)
+### Step 4: create the destination folder (Owner), then gate (Agent)
+Run each command on its own line. **Every command fails closed**: a non-zero exit stops the run before step 5. `mkdir` without `-p` fails if the folder already exists, which proves this run created it.
 ```bash
-mkdir -m 700 /Users/joseph/.proofmeter/plugin-data      # must not exist yet
-mkdir -m 700 $DST_DIR
+rm -f $M2/04-dst-dir.txt                                                    # no stale PATHS_OK
+mkdir -m 700 /Users/joseph/.proofmeter/plugin-data || { echo "ABORT: mkdir plugin-data failed or already exists"; exit 1; }
+mkdir -m 700 $DST_DIR                             || { echo "ABORT: mkdir $DST_DIR failed or already exists"; exit 1; }
 ```
-Agent then checks:
 **Immediately after `mkdir`, before step 5 copies anything** (Agent). Each check uses `lstat` semantics (`test -L`, `stat` without `-L`) and the realpath. Any failure stops the run:
 ```bash
 for p in /Users/joseph/.proofmeter /Users/joseph/.proofmeter/plugin-data $DST_DIR; do
@@ -162,10 +164,13 @@ for p in /Users/joseph/.proofmeter/plugin-data $DST_DIR; do
 done
 test "$(realpath $DST_DIR)" = /Users/joseph/.proofmeter/plugin-data/codex || { echo "ABORT: realpath"; exit 1; }
 test -z "$(ls -A $DST_DIR)" || { echo "ABORT: destination not empty"; exit 1; }
-stat -f '%N %Sp %Su' /Users/joseph/.proofmeter/plugin-data $DST_DIR > $M2/04-dst-dir.txt; echo PATHS_OK >> $M2/04-dst-dir.txt
+# evidence first; PATHS_OK is written only if the evidence write itself succeeded
+stat -f '%N %Sp %Su' /Users/joseph/.proofmeter/plugin-data $DST_DIR > $M2/04-dst-dir.txt || { echo "ABORT: evidence write failed"; exit 1; }
+test -s $M2/04-dst-dir.txt || { echo "ABORT: evidence empty"; exit 1; }
+echo PATHS_OK >> $M2/04-dst-dir.txt || { echo "ABORT: cannot record PATHS_OK"; exit 1; }
 ```
-- Step 5 may start **only** when `04-dst-dir.txt` ends with `PATHS_OK`.
-- **Abort if** either folder already existed, or any check above fails.
+- Step 5 may start **only** when the last line of `04-dst-dir.txt` is exactly `PATHS_OK`: `test "$(tail -n 1 $M2/04-dst-dir.txt)" = PATHS_OK || exit 1`.
+- **Abort if** either `mkdir` fails (including because the folder already existed), any check fails, or the evidence can't be written.
 
 ### Step 5: cold WAL-aware copy (Owner)
 ```bash
@@ -209,15 +214,24 @@ cp -p $PSESS $M2/08-plugin-session.before.json
 shasum -a 256 $BIND $PSESS > $M2/08-configs-before.sha
 ```
 
-### Step 9: path and realpath checks, repeated after creation (Agent)
-This is the final repeat. The same checks ran before step 4 (step 1), and again immediately after `mkdir` (step 4), before the copy.
+### Step 9: path and realpath checks, final repeat (Agent)
+This is the final repeat. The same checks ran before step 4 (step 1), and again immediately after `mkdir` (step 4), before the copy. **Every check aborts the run on failure.** None of them is a warning.
 ```bash
-realpath $DST_DIR                         # must be exactly /Users/joseph/.proofmeter/plugin-data/codex
+test "$(realpath $DST_DIR)" = /Users/joseph/.proofmeter/plugin-data/codex || { echo "ABORT: realpath $DST_DIR"; exit 1; }
 for p in /Users /Users/joseph /Users/joseph/.proofmeter /Users/joseph/.proofmeter/plugin-data $DST_DIR; do
-  test -L "$p" && echo "SYMLINK $p"; done  # expect no output
-stat -f '%l %N' $DST $DST-wal             # link count 1 each
+  test -L "$p" && { echo "ABORT: symlink $p"; exit 1; }
+  test -d "$p" || { echo "ABORT: not a directory $p"; exit 1; }
+done
+for f in $DST $DST-wal; do
+  test -L "$f" && { echo "ABORT: symlink $f"; exit 1; }
+  test -f "$f" || { echo "ABORT: not a regular file $f"; exit 1; }
+  test "$(stat -f '%l' "$f")" = 1 || { echo "ABORT: link count != 1 for $f"; exit 1; }
+  test "$(realpath "$f")" = "$DST_DIR/$(basename "$f")" || { echo "ABORT: realpath $f"; exit 1; }
+done
+stat -f '%l %N' $DST $DST-wal > $M2/09-paths.txt || { echo "ABORT: evidence write failed"; exit 1; }
+echo PATHS_FINAL_OK >> $M2/09-paths.txt || exit 1
 ```
-- **Abort if** the realpath differs, any symlink is found, or a link count is greater than 1.
+- **Abort if** any of these: the realpath differs; any symlink or non-directory ancestor; the main or WAL file is not a regular file; a link count is not 1; the evidence can't be written.
 
 ### Step 10: cutover (Owner, a single edit window, no process running)
 1. Rewrite the **one** binding, keeping mode 0600:
@@ -313,7 +327,7 @@ M2 contains no payment, recovery, revoke or Owner chain transaction.
 | File | SHA-256 |
 |---|---|
 | `inv-m2.mjs` | `33975aaa79a2b6eeb4511b50ee8513a63d1fd87efa79bde39da92d4c9e010521` |
-| `parity.py` | `79a1621bdbbe3732ff828d5fcdfa8d2eaad7854d99a03d26eb501eb84e0eb9b6` |
+| `parity.py` | `f5990ce0d2b9a7fa47bfea55d073937b6e06e232b222dbc40815836c93bdbc52` |
 | `baseline-full.json` | `66d62070d035979031bea7c1f8dbcbdc122a8cc13e03750a89ca862cae286b9f` |
 
 **What the scripts do and don't do**
@@ -388,6 +402,45 @@ TABLES = {"payment_journal", "payment_attempts", "payment_journal_transitions", 
 def incident(msg):
     print(f"CLASS=INCIDENT ({msg})"); print("PARITY_FAIL"); sys.exit(2)
 
+LIST_KEYS = ["integrity", "schema", "statesBySession", "unresolved", "preSign", "leases", "orphanAttempts",
+             "attemptMismatch", "orphanTransitions", "lastTransitionVsState", "orphanAudits", "auditMismatch",
+             "deliveredWithoutAudit", "otherSessions"]
+SCHEMA_KEYS = {"type", "name", "tbl_name", "sql"}
+
+def validate(d, path):
+    """Full structural validation. Any deviation is an incident (exit 2), never a Scenario B."""
+    if not isinstance(d, dict) or not REQUIRED.issubset(d):
+        incident(f"missing inventory keys in {path}")
+    for k in LIST_KEYS:
+        v = d[k]
+        if not isinstance(v, list) or not all(isinstance(r, dict) for r in v):
+            incident(f"{k} is not a list of objects in {path}")
+    if len(d["integrity"]) < 1 or not all(set(r) == {"integrity_check"} and isinstance(r["integrity_check"], str) for r in d["integrity"]):
+        incident(f"malformed integrity in {path}")
+    if not d["schema"] or not all(set(r) == SCHEMA_KEYS and all(isinstance(r[x], str) for x in ("type", "name", "tbl_name"))
+                                  and (r["sql"] is None or isinstance(r["sql"], str)) for r in d["schema"]):
+        incident(f"malformed schema in {path}")
+    t = d["tables"]
+    if not isinstance(t, dict) or not TABLES.issubset(t):
+        incident(f"missing tables in {path}")
+    schema_tables = {r["name"] for r in d["schema"] if r["type"] == "table"}
+    if set(t) != schema_tables:
+        incident(f"tables do not match schema in {path}")
+    c = d["counts"]
+    if not isinstance(c, dict) or set(c) != set(t):
+        incident(f"malformed counts in {path}")
+    for name, tab in t.items():
+        if not isinstance(tab, dict) or set(tab) != {"columns", "rows"}:
+            incident(f"malformed table {name} in {path}")
+        cols, rows = tab["columns"], tab["rows"]
+        if not isinstance(cols, list) or not cols or not all(isinstance(x, str) for x in cols) or len(set(cols)) != len(cols):
+            incident(f"malformed columns for {name} in {path}")
+        if not isinstance(rows, list) or not all(isinstance(r, dict) and list(r) == cols for r in rows):
+            incident(f"rows of {name} do not match its columns in {path}")
+        if not isinstance(c[name], int) or isinstance(c[name], bool) or c[name] != len(rows):
+            incident(f"count for {name} does not match its rows in {path}")
+    return d
+
 def load(path):
     try:
         with open(path) as fh:
@@ -400,15 +453,7 @@ def load(path):
         d = json.loads(text)
     except Exception:
         incident(f"malformed JSON {path}")
-    if not isinstance(d, dict) or not REQUIRED.issubset(d):
-        incident(f"missing inventory keys in {path}")
-    t = d["tables"]
-    if not isinstance(t, dict) or not TABLES.issubset(t):
-        incident(f"missing tables in {path}")
-    for name in TABLES:
-        if not isinstance(t[name], dict) or not isinstance(t[name].get("rows"), list) or not isinstance(t[name].get("columns"), list):
-            incident(f"malformed table {name} in {path}")
-    return d
+    return validate(d, path)
 
 def main():
     if len(sys.argv) != 3:

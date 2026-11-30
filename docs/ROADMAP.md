@@ -64,6 +64,33 @@ The required harness architecture, transaction state machine, evidence cross-che
 - **Reputation and Accountability**
 - **On-chain M-of-N Guardian verification / threshold authorization**
 
+### Backlog: Evaluate Google Research Harness² for agent harness optimization
+
+| Field | Value |
+|---|---|
+| Reference | https://github.com/google-research/harness2 |
+| Priority | Low |
+| Status | Deferred |
+| Target | After ProofMeter M3 acceptance (native Codex Desktop plugin under a restricted sandbox) |
+
+**Question:** can Harness² improve the reliability and consistency of the Claude Code and Codex agents through systematic optimization of their harness (instructions and skills)?
+
+**Possible future scope:**
+- Proposer-based optimization of instructions and skills.
+- Evaluating candidate harnesses.
+- Comparing agent task success rate and execution cost.
+- ProofMeter's deterministic acceptance tests as hard selection gates.
+- Synthetic ProofMeter environments, such as local Anvil fixtures.
+- Human review of every proposed improvement.
+
+**Constraints:**
+- No production integration now, and no new runtime dependency.
+- No automatic changes to payment logic, Solidity, MCP security boundaries or signing configuration.
+- It does not replace any existing ProofMeter acceptance test.
+- Security acceptance never uses sandbox-bypass executors.
+
+Harness² is an optional future research direction, not a ProofMeter dependency. It needs no new architecture or security skill.
+
 ## Non-goals (remain non-goals)
 
 - Cross-border trade

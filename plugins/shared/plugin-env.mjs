@@ -222,10 +222,6 @@ export function readSessionFile(file, expectedRuntime) {
 
 /**
  * Mutates `env` in place. Returns the public session address.
- * Does not read keystore or password files. Does not create ~/.proofmeter or session bindings.
- */
-/**
- * Mutates `env` in place. Returns the public session address.
  * Does not read key material, create ~/.proofmeter, or create session bindings.
  */
 export function isolatePluginEnv(env, { runtime, home = osHomedir(), pluginRoot } = {}) {

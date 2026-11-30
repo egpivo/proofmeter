@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
   AEVUM_CHAIN_ID,
@@ -32,10 +32,10 @@ const FORBIDDEN_SIGNERS: Address[] = [
  *   PROOFMETER_SESSION_ADDRESS  public address of this runtime's session key
  *   PROOFMETER_NETWORK_JSON     NetworkConfig JSON path (defaults to Aevum Testnet, read-only)
  *   PROOFMETER_PROVIDER_URL     Provider API base URL (default http://127.0.0.1:8402)
- *   PROOFMETER_CAPABILITY       plugin_readonly | owner_live (execution policy; not inferred from
- *                               RUNTIME or SIGNER). Unset = owner_live. Unknown values fail closed.
- *                               PROOFMETER_SIGNER=readonly requires plugin_readonly (checked before
- *                               any journal, WAL or lease access).
+ *   PROOFMETER_CAPABILITY       plugin_readonly | plugin_session | owner_live (execution policy;
+ *                               not inferred from RUNTIME or SIGNER). Unset = owner_live.
+ *                               plugin_session is Codex-only and requires the keystore session signer
+ *                               plus the Aevum live-signing opt-in. Unknown values fail closed.
  *   MCP_DB / OPS_DB             SQLite paths. Every process of one session key MUST use the same MCP_DB:
  *                               the payment journal and session lease live there. Enforced at startup via
  *                               PROOFMETER_SESSION_REGISTRY_DIR (default ~/.proofmeter/sessions).
@@ -63,8 +63,11 @@ async function main() {
   const capability = assertSignerCapabilityConsistency(
     process.env.PROOFMETER_SIGNER,
     process.env.PROOFMETER_CAPABILITY,
+    runtime,
   );
   const pluginReadonly = capability === "plugin_readonly";
+  const pluginSession = capability === "plugin_session";
+  const pluginManaged = pluginReadonly || pluginSession;
   const cfgPath = process.env.PROOFMETER_NETWORK_JSON;
   const cfg: NetworkConfig = cfgPath
     ? (() => {
@@ -72,17 +75,28 @@ async function main() {
         return { ...j, deploymentBlock: BigInt(j.deploymentBlock) };
       })()
     : AEVUM_TESTNET;
+  if (pluginSession) {
+    if (cfg.chainId !== AEVUM_CHAIN_ID || process.env.PROOFMETER_ENABLE_LIVE_SIGNING !== String(AEVUM_CHAIN_ID)) {
+      throw new Error(
+        "proofmeter plugin: plugin_session requires Aevum chain 44005 and PROOFMETER_ENABLE_LIVE_SIGNING=44005",
+      );
+    }
+    if (!process.env.PLUGIN_ROOT || !isAbsolute(process.env.PLUGIN_ROOT)) {
+      throw new Error("proofmeter plugin: Codex PLUGIN_ROOT must be an absolute path");
+    }
+  }
   const mcpDb = process.env.MCP_DB ?? `.proofmeter/mcp-${runtime}.sqlite`;
   const opsDb = process.env.OPS_DB ?? ".proofmeter/ops.sqlite";
   const ledgerDb =
     process.env.PROOFMETER_DISAGREEMENT_DB ?? join(dirname(mcpDb), `disagreements-${runtime}.sqlite`);
-  if (!pluginReadonly) {
+  if (!pluginManaged) {
     for (const p of [mcpDb, opsDb, ledgerDb]) {
       const d = dirname(p);
       if (!existsSync(d)) mkdirSync(d, { recursive: true });
     }
   } else {
-    for (const p of [mcpDb]) {
+    const paths = pluginSession ? [mcpDb, opsDb, ledgerDb] : [mcpDb];
+    for (const p of paths) {
       const d = dirname(p);
       if (!existsSync(d)) {
         throw new Error(
@@ -90,19 +104,24 @@ async function main() {
         );
       }
     }
+    if (pluginSession && !existsSync(mcpDb)) {
+      throw new Error(
+        `proofmeter plugin: canonical M2 Codex journal is missing at ${mcpDb}; refusing to create a new payment journal`,
+      );
+    }
   }
   // fail closed: a second journal for the same session would bypass the session payment lease
   bindSessionDatabase(
     process.env.PROOFMETER_SESSION_REGISTRY_DIR ?? join(homedir(), ".proofmeter", "sessions"),
     addr,
     mcpDb,
-    { createIfMissing: !pluginReadonly },
+    { createIfMissing: !pluginManaged },
   );
   const publicClient = createPublicClient({
     chain: chainFor(cfg),
     transport: http(cfg.rpcUrl),
   }) as PublicClient;
-  const signer = await buildSigner(cfg, publicClient, addr as Address);
+  const signer = await buildSigner(cfg, publicClient, addr as Address, capability);
   const agent = pluginReadonly
     ? new ProofMeterAgent({
         cfg,
@@ -119,7 +138,7 @@ async function main() {
         signer,
         runtime,
         providerUrl: process.env.PROOFMETER_PROVIDER_URL ?? "http://127.0.0.1:8402",
-        capability: "owner_live",
+        capability: pluginSession ? "plugin_session" : "owner_live",
         audits: new AuditStore(mcpDb),
         telemetry: new TelemetryStore(opsDb),
         disagreements: new DisagreementLedger(ledgerDb, { mustNotAlias: [mcpDb, opsDb] }),
@@ -140,7 +159,12 @@ async function main() {
   await createMcpServer(agent).connect(new StdioServerTransport());
 }
 
-async function buildSigner(cfg: NetworkConfig, client: PublicClient, addr: Address): Promise<SessionSigner> {
+async function buildSigner(
+  cfg: NetworkConfig,
+  client: PublicClient,
+  addr: Address,
+  capability: "plugin_readonly" | "plugin_session" | "owner_live",
+): Promise<SessionSigner> {
   const mode = process.env.PROOFMETER_SIGNER ?? "anvil-unlocked";
   if (mode === "readonly") return readOnlyPluginSigner(addr);
   if (mode === "anvil-unlocked") return anvilUnlockedSigner(addr);
@@ -174,7 +198,10 @@ async function buildSigner(cfg: NetworkConfig, client: PublicClient, addr: Addre
     passwordFile,
     expectedAddress: addr,
     forbiddenAddresses: [...FORBIDDEN_SIGNERS, vaultOwner],
-    forbiddenDirs: [process.cwd()],
+    forbiddenDirs:
+      capability === "plugin_session"
+        ? [process.env.PLUGIN_ROOT as string]
+        : [process.cwd()],
     policy: {
       chainId: cfg.chainId,
       vault: cfg.vault,

@@ -4,8 +4,7 @@
  * Owner-approved live runs use packages/mcp-server/dist/main.js via --mcp-config, not this file.
  */
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
-import { chdir } from "node:process";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isolatePluginEnv, MIN_NODE, nodeMeetsMinimum } from "./plugin-env.mjs";
 
@@ -20,14 +19,16 @@ if (!nodeMeetsMinimum()) {
   process.exit(1);
 }
 
+const pluginRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 try {
-  isolatePluginEnv(process.env, { runtime, home: homedir() });
+  if (runtime === "codex" && resolve(process.cwd()) !== resolve(pluginRoot)) {
+    throw new Error("proofmeter plugin: Codex cwd must resolve to the installed plugin root for relative server/launch.mjs");
+  }
+  isolatePluginEnv(process.env, { runtime, home: homedir(), pluginRoot });
 } catch (e) {
   console.error(e instanceof Error ? e.message : String(e));
   process.exit(1);
 }
-
-chdir(homedir());
 
 const bundled = join(dirname(fileURLToPath(import.meta.url)), "mcp-server.mjs");
 await import(pathToFileURL(bundled).href);

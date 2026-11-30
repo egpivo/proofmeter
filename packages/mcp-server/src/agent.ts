@@ -65,8 +65,9 @@ export interface AgentOptions {
   /** Base URL of the Provider API, e.g. http://127.0.0.1:8402 */
   providerUrl: string;
   /**
-   * Execution policy. `plugin_readonly` never opens a writable journal, never takes the session
-   * lease, and never reconciles. Defaults to `owner_live`.
+   * Execution policy. `plugin_readonly` never opens a writable journal, takes a session lease,
+   * or reconciles. `plugin_session` is the bounded Codex Plugin payment capability. Defaults
+   * to `owner_live`.
    */
   capability?: ProofmeterCapability;
   /** Canonical MCP_DB path; opened read-only on demand for get_receipts in plugin_readonly. */
@@ -256,17 +257,17 @@ export class ProofMeterAgent {
       if (!o.mcpDbPath) throw new Error("plugin_readonly requires mcpDbPath");
       this.journalImpl = undefined;
     } else {
-      if (!o.audits) throw new Error("owner_live requires an AuditStore");
+      if (!o.audits) throw new Error("payment-capable mode requires an AuditStore");
       this.journalImpl = o.journal ?? new PaymentJournal(o.audits.db);
     }
   }
 
   private requireAudits(): AuditStore {
-    if (!this.o.audits) throw new Error("owner_live requires an AuditStore");
+    if (!this.o.audits) throw new Error("payment-capable mode requires an AuditStore");
     return this.o.audits;
   }
 
-  /** Owner-live payment journal. Unavailable in plugin_readonly (never opened). */
+  /** Payment journal. Unavailable in plugin_readonly (never opened). */
   get journal(): PaymentJournal {
     if (!this.journalImpl) {
       throw new PaymentRefused("plugin_readonly", "preflight", "plugin has no payment journal", {
@@ -1531,7 +1532,7 @@ export class ProofMeterAgent {
     const delivered = this.journal.tx(() => {
       if (!this.journal.transition(row.requestId, ["rpc_verified"], "delivered", { reason: null }))
         return false;
-      if (!this.o.audits) throw new Error("owner_live requires an AuditStore");
+      if (!this.o.audits) throw new Error("payment-capable mode requires an AuditStore");
       this.o.audits.put(audit);
       return true;
     });

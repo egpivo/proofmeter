@@ -1,10 +1,10 @@
 /**
  * Plugin-only environment isolation. Not used by Owner per-run MCP (`--mcp-config`).
- * Ordinary plugin launches are read-only: PROOFMETER_CAPABILITY=plugin_readonly and
- * PROOFMETER_SIGNER=readonly (no sign, lease, reconcile, or SQLite writes).
+ * Claude and fallback-A plugin launches are read-only. Codex may opt into plugin_session
+ * with its own keystore session signer; the Owner key is never configured or read.
  * Does not mkdir ~/.proofmeter and does not create session bindings.
- * SQLite files default under Owner-precreated ~/.proofmeter/plugin-data/<runtime>/ (mode 0700).
- * The canonical session registry is ~/.proofmeter/sessions (read-only for the plugin).
+ * SQLite files stay under Owner-precreated ~/.proofmeter/plugin-data/<runtime>/ (mode 0700).
+ * The canonical session registry is ~/.proofmeter/sessions (existing binding only).
  */
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { homedir as osHomedir } from "node:os";
@@ -224,14 +224,34 @@ export function readSessionFile(file, expectedRuntime) {
  * Mutates `env` in place. Returns the public session address.
  * Does not read keystore or password files. Does not create ~/.proofmeter or session bindings.
  */
-export function isolatePluginEnv(env, { runtime, home = osHomedir() }) {
+/**
+ * Mutates `env` in place. Returns the public session address.
+ * Does not read key material, create ~/.proofmeter, or create session bindings.
+ */
+export function isolatePluginEnv(env, { runtime, home = osHomedir(), pluginRoot } = {}) {
   if (runtime !== "claude" && runtime !== "codex") {
     throw new Error("proofmeter plugin: runtime must be claude or codex");
   }
+  const paymentFlag = env.PROOFMETER_PLUGIN_PAYMENT;
+  if (paymentFlag !== undefined && paymentFlag !== "0" && paymentFlag !== "1") {
+    throw new Error("proofmeter plugin: PROOFMETER_PLUGIN_PAYMENT must be 0 or 1");
+  }
+  if (runtime === "claude" && paymentFlag === "1") {
+    throw new Error("proofmeter plugin: Claude plugin is read-only; only Codex supports plugin_session");
+  }
+  const codexPayment = runtime === "codex" && paymentFlag === "1";
+  delete env.PROOFMETER_PLUGIN_PAYMENT;
+
+  if (pluginRoot !== undefined) {
+    if (!isAbsolute(pluginRoot)) throw new Error("proofmeter plugin: PLUGIN_ROOT must be absolute");
+    env.PLUGIN_ROOT = resolve(pluginRoot);
+  }
+  if (env.PLUGIN_ROOT && (!isAbsolute(env.PLUGIN_ROOT) || PLACEHOLDER.test(env.PLUGIN_ROOT))) {
+    throw new Error("proofmeter plugin: PLUGIN_ROOT must be an absolute resolved path");
+  }
+
   env.PROOFMETER_RUNTIME = runtime;
-
   for (const key of SIGNING_KEYS) delete env[key];
-
   const keep = [
     "PROOFMETER_SESSION_ADDRESS",
     "PROOFMETER_PLUGIN_SESSION_FILE",
@@ -246,15 +266,12 @@ export function isolatePluginEnv(env, { runtime, home = osHomedir() }) {
 
   const dataDir = pluginDataDir(home, runtime);
   const dataRootReal = requireExistingDir(dataDir, "plugin-data directory", { mode700: true, home });
-
   const registryLogical = canonicalSessionRegistry(home);
   if (env.PROOFMETER_SESSION_REGISTRY_DIR) {
     const given = env.PROOFMETER_SESSION_REGISTRY_DIR;
     const same = (() => {
       try {
-        if (existsSync(given) && existsSync(registryLogical)) {
-          return realpathSync(given) === realpathSync(registryLogical);
-        }
+        if (existsSync(given) && existsSync(registryLogical)) return realpathSync(given) === realpathSync(registryLogical);
       } catch {
         /* compare resolved paths */
       }
@@ -272,35 +289,40 @@ export function isolatePluginEnv(env, { runtime, home = osHomedir() }) {
   });
 
   let addr = env.PROOFMETER_SESSION_ADDRESS;
-  if (addr && !ADDR.test(addr)) {
-    throw new Error("proofmeter plugin: PROOFMETER_SESSION_ADDRESS must be a public 0x address");
-  }
   let fromFile;
-  if (!addr) {
-    const fromPluginData = env.PROOFMETER_PLUGIN_SESSION_FILE;
-    const fallback = join(home, ".proofmeter", "plugin-sessions", `${runtime}.json`);
-    const file = fromPluginData && isAbsolute(fromPluginData) ? fromPluginData : fallback;
-    fromFile = readSessionFile(file, runtime);
+  if (codexPayment) {
+    const file = env.PROOFMETER_PLUGIN_SESSION_FILE;
+    if (!file || !isAbsolute(file) || PLACEHOLDER.test(file) || basename(file) !== "session.json") {
+      throw new Error("proofmeter plugin: Codex payment mode requires the expanded ${PLUGIN_DATA}/session.json path");
+    }
+    fromFile = readSessionFile(file, "codex");
+    if (addr && (!ADDR.test(addr) || addr.toLowerCase() !== fromFile.addr.toLowerCase())) {
+      throw new Error("proofmeter plugin: environment session address does not match Plugin Data session.json");
+    }
+    if (fromFile.mcpDb || fromFile.opsDb) {
+      throw new Error("proofmeter plugin: Codex Plugin Data session.json must contain only runtime and public sessionAddress");
+    }
     addr = fromFile.addr;
+    env.MCP_DB = join(dataDir, "mcp-codex.sqlite");
+    env.OPS_DB = join(dataDir, "ops-codex.sqlite");
+    env.PROOFMETER_DISAGREEMENT_DB = join(dataDir, "disagreements-codex.sqlite");
+  } else {
+    if (addr && !ADDR.test(addr)) throw new Error("proofmeter plugin: PROOFMETER_SESSION_ADDRESS must be a public 0x address");
+    if (!addr) {
+      const fromPluginData = env.PROOFMETER_PLUGIN_SESSION_FILE;
+      const fallback = join(home, ".proofmeter", "plugin-sessions", `${runtime}.json`);
+      const file = fromPluginData && isAbsolute(fromPluginData) ? fromPluginData : fallback;
+      fromFile = readSessionFile(file, runtime);
+      addr = fromFile.addr;
+    }
+    if (!env.MCP_DB && fromFile?.mcpDb) env.MCP_DB = fromFile.mcpDb;
+    if (!env.OPS_DB && fromFile?.opsDb) env.OPS_DB = fromFile.opsDb;
   }
-  env.PROOFMETER_SESSION_ADDRESS = addr;
-  if (!env.MCP_DB && fromFile?.mcpDb) env.MCP_DB = fromFile.mcpDb;
-  if (!env.OPS_DB && fromFile?.opsDb) env.OPS_DB = fromFile.opsDb;
 
-  env.MCP_DB = assertPluginStorePath(
-    "MCP_DB",
-    env.MCP_DB ?? join(dataDir, `mcp-${runtime}.sqlite`),
-    dataRootReal,
-    env,
-    home,
-  );
-  env.OPS_DB = assertPluginStorePath(
-    "OPS_DB",
-    env.OPS_DB ?? join(dataDir, `ops-${runtime}.sqlite`),
-    dataRootReal,
-    env,
-    home,
-  );
+  if (!addr) throw new Error("proofmeter plugin: no public session address was resolved");
+  env.PROOFMETER_SESSION_ADDRESS = addr;
+  env.MCP_DB = assertPluginStorePath("MCP_DB", env.MCP_DB ?? join(dataDir, `mcp-${runtime}.sqlite`), dataRootReal, env, home);
+  env.OPS_DB = assertPluginStorePath("OPS_DB", env.OPS_DB ?? join(dataDir, `ops-${runtime}.sqlite`), dataRootReal, env, home);
   env.PROOFMETER_DISAGREEMENT_DB = assertPluginStorePath(
     "PROOFMETER_DISAGREEMENT_DB",
     env.PROOFMETER_DISAGREEMENT_DB ?? join(dataDir, `disagreements-${runtime}.sqlite`),
@@ -308,13 +330,22 @@ export function isolatePluginEnv(env, { runtime, home = osHomedir() }) {
     env,
     home,
   );
-
   if (env.PROOFMETER_NETWORK_JSON && !isAbsolute(env.PROOFMETER_NETWORK_JSON)) {
     throw new Error("proofmeter plugin: PROOFMETER_NETWORK_JSON must be an absolute path");
   }
 
   for (const key of SIGNING_KEYS) delete env[key];
-  env.PROOFMETER_SIGNER = "readonly";
-  env.PROOFMETER_CAPABILITY = "plugin_readonly";
+  if (codexPayment) {
+    env.PROOFMETER_SIGNER = "keystore";
+    env.PROOFMETER_CAPABILITY = "plugin_session";
+    env.PROOFMETER_ENABLE_LIVE_SIGNING = "44005";
+    env.PROOFMETER_KEYSTORE_PATH = join(home, ".foundry", "keystores", "pm-codex");
+    env.PROOFMETER_KEYSTORE_PASSWORD_FILE = join(home, ".proofmeter", "secrets", "pm-codex.password");
+    env.PROOFMETER_MAX_PAYMENT_RAW = "10000";
+    env.PROOFMETER_MAX_FEE_WEI = "2000000000000000";
+  } else {
+    env.PROOFMETER_SIGNER = "readonly";
+    env.PROOFMETER_CAPABILITY = "plugin_readonly";
+  }
   return addr;
 }

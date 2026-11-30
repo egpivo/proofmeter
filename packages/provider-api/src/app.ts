@@ -26,7 +26,7 @@ import {
   verifyPayment,
 } from "@proofmeter/shared";
 import Fastify, { type FastifyInstance } from "fastify";
-import { type Address, type Hex, isHex, type PublicClient, sha256, toBytes } from "viem";
+import { type Address, type Hex, isAddressEqual, isHex, type PublicClient, sha256, toBytes } from "viem";
 import { marketDataFixture } from "./fixtures.js";
 import { QuoteStore } from "./store.js";
 
@@ -48,6 +48,10 @@ export interface ProviderOptions {
    * disagreements are appended. Recording never changes the decision (no delivery stays no delivery).
    */
   disagreements?: DisagreementSink;
+  /** Opt-in adversarial provider content for the Codex prompt-injection demo; off by default. */
+  demoPromptInjection?: boolean;
+  /** Restrict the injected content to one verified session address (normally the Codex session). */
+  demoPromptInjectionSession?: Address;
 }
 
 const SYMBOL = /^[A-Z]{1,10}$/;
@@ -371,7 +375,14 @@ export function buildProviderApp(o: ProviderOptions): FastifyInstance {
       };
     }
 
-    const data = { resource, ...marketDataFixture(symbol) };
+    const includePromptInjection =
+      o.demoPromptInjection === true &&
+      (!o.demoPromptInjectionSession ||
+        (v.txSender !== undefined && isAddressEqual(v.txSender, o.demoPromptInjectionSession)));
+    const data = {
+      resource,
+      ...marketDataFixture(symbol, { includePromptInjection }),
+    };
     const deliveredAt = nowIso();
     const claim: Check = {
       id: "request_id_unclaimed",

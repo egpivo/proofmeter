@@ -44,7 +44,7 @@ const fail = (e: unknown) => {
 
 /**
  * Registers ProofMeter tools. `plugin_readonly` exposes only list_services, get_budget and
- * get_receipts. Owner Live MCP registers all five, including pay_and_call and recover_payment.
+ * get_receipts. `plugin_session` (Codex only) and `owner_live` register all five tools.
  * Outputs never contain key material.
  */
 export function createMcpServer(agent: ProofMeterAgent): McpServer {

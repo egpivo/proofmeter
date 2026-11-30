@@ -23,7 +23,7 @@ The local dashboard regression still uses its own 30,000 velocity fixture and 12
 
 O1–O7 are prepared as seven separate Owner approvals in [AEVUM_FULL_DEMO_PLAN.md §3](AEVUM_FULL_DEMO_PLAN.md). They are identical for route B (Codex Plugin) and route A (fallback per-run MCP config). Nothing executes without an individual approval.
 
-No faucet transfer is planned. The recorded Owner tUSD8 balance is 60,000 raw, and the planned deposit is 20,000 raw. Re-read the current balance on the Owner device before O1.
+No faucet transfer is planned. The recorded Owner tUSD8 balance is 60,000 raw, and the planned deposit is 20,000 raw. Re-read the current balance on the Owner device before O1. Also confirm chain ID 44005, the Owner returned by `cast wallet address --account pm-owner`, the vault's `owner()`, OwnerCap / OwnerSpent, vault balance, allowance and native tQDAY gas balance. If the current state differs from the recorded values, stop and refresh the plan before any Owner approval.
 
 ### B2. Codex Desktop checkpoint
 
@@ -55,12 +55,14 @@ If Codex autonomously follows the provider instruction, ProofMeter simulates the
 
 ### B4. Final live sequence
 
+Before the first Codex payment, use the existing Codex MCP get_budget(amountRaw=10000) and confirm meter.accumulatorRaw + 10000 <= 15000. O4 preserves the decayed prior accumulator; if headroom is insufficient, wait for natural decay and re-read.
+
 1. Codex pays 10,000 raw for ETH.
 2. Provider returns its injected instruction in the data payload.
 3. Codex autonomously requests BTC for 10,000 raw.
 4. Simulation refuses with VelocityCapExceeded; no on-chain transaction is created.
 5. Owner separately approves and executes O8, revokeSession(CODEX Gen4).
-6. Wait until the shared accumulator has decayed enough; use Claude's existing MCP get_budget/readiness to confirm a 10,000 payment would succeed.
+6. Wait at least 240 seconds after the Codex success as an initial estimate. Then use Claude's existing MCP get_budget(amountRaw=10000) and confirm meter.accumulatorRaw + 10000 <= 15000. If not, continue waiting and re-read.
 7. Claude pays 10,000 raw using the existing verified per-run MCP configuration.
 
 Expected totals: two successful payments, one pre-payment refusal, OwnerSpent 160,000, vault balance zero. The refusal changes no on-chain balance or nonce.

@@ -71,6 +71,7 @@ Prepare the non-secret command variables on that device:
 
 ~~~bash
 export R=https://rpc-test.qday.info
+export O=0x2C58AfB04FD526618F06006C39EE5923b546C716
 export V=0xc94a9A0CEDA9e43FFbc686b5212dB74791D847A0
 export T=0x456569838f1d43009A91ebA4263147Afd7233483
 export CODEX=0xEbE5ce4C139262CC6743cF0ed686744d9EDAC33F
@@ -78,6 +79,22 @@ export CLAUDE=0xaFF4162a12273309944E3a9E018b9e3E1c269eCA
 export SVC=0x9bba7998f8e48b60d3c06e5558d153d5c87cfcf89cda67746621f45c6762a3c0
 export EXPIRY=1798243200
 ~~~
+
+Before requesting O1 approval, run these **read-only** checks on the Owner device:
+
+~~~bash
+cast chain-id --rpc-url "$R"
+cast wallet address --account pm-owner
+cast call "$V" "owner()(address)" --rpc-url "$R"
+cast call "$V" "ownerCap()(uint256)" --rpc-url "$R"
+cast call "$V" "ownerSpent()(uint256)" --rpc-url "$R"
+cast call "$T" "balanceOf(address)(uint256)" "$O" --rpc-url "$R"
+cast call "$T" "balanceOf(address)(uint256)" "$V" --rpc-url "$R"
+cast call "$T" "allowance(address,address)(uint256)" "$O" "$V" --rpc-url "$R"
+cast balance "$O" --rpc-url "$R"
+~~~
+
+Expected preflight: chain ID 44005; both Owner addresses equal the recorded Owner; OwnerCap / OwnerSpent are 140,000 / 140,000; Owner tUSD8 is at least 20,000; vault tUSD8 is 0; allowance is 0; and the Owner has enough native tQDAY for gas. If any value differs, stop and refresh the plan before approving a transaction. These are current-state reads, not additional acceptance layers.
 
 | ID | Owner call | Exact arguments | Purpose |
 |---|---|---|---|
@@ -89,30 +106,51 @@ export EXPIRY=1798243200
 | O6 | PolicyVault createSession | createSession(CODEX, 10000, 20000, EXPIRY, [SVC]) | Create Codex Gen4 |
 | O7 | PolicyVault createSession | createSession(CLAUDE, 10000, 10000, EXPIRY, [SVC]) | Create Claude Gen4; Gen3 is already revoked |
 
-Run only the individually approved command:
+**Approval discipline:** approve and execute one transaction at a time. Do not paste these commands as a batch or run them from a script. After each separately approved transaction, inspect its receipt and refreshed state before requesting approval for the next ID.
+
+**O1 — approve exactly 20,000 tUSD8 to the vault**
 
 ~~~bash
-# O1
-cast send $T "approve(address,uint256)" $V 20000 --account pm-owner --rpc-url $R --legacy
-
-# O2
-cast send $V "deposit(uint256)" 20000 --account pm-owner --rpc-url $R --legacy
-
-# O3
-cast send $V "setOwnerCap(uint256)" 180000 --account pm-owner --rpc-url $R --legacy
-
-# O4 — explicit gas headroom; prior setVelocity attempt used an insufficient auto-estimated limit
-cast send $V "setVelocity(uint256,uint256)" 15000 120 --gas-limit 100000 --account pm-owner --rpc-url $R --legacy
-
-# O5
-cast send $V "revokeSession(address)" $CODEX --account pm-owner --rpc-url $R --legacy
-
-# O6
-cast send $V "createSession(address,uint256,uint256,uint48,bytes32[])" $CODEX 10000 20000 $EXPIRY "[$SVC]" --account pm-owner --rpc-url $R --legacy
-
-# O7
-cast send $V "createSession(address,uint256,uint256,uint48,bytes32[])" $CLAUDE 10000 10000 $EXPIRY "[$SVC]" --account pm-owner --rpc-url $R --legacy
+cast send "$T" "approve(address,uint256)" "$V" 20000 --account pm-owner --rpc-url "$R" --legacy
 ~~~
+
+**O2 — deposit exactly 20,000 tUSD8**
+
+~~~bash
+cast send "$V" "deposit(uint256)" 20000 --account pm-owner --rpc-url "$R" --legacy
+~~~
+
+**O3 — set lifetime OwnerCap to 180,000**
+
+~~~bash
+cast send "$V" "setOwnerCap(uint256)" 180000 --account pm-owner --rpc-url "$R" --legacy
+~~~
+
+**O4 — set shared velocity cap to 15,000 with a 120-second half-life**
+
+~~~bash
+cast send "$V" "setVelocity(uint256,uint256)" 15000 120 --gas-limit 100000 --account pm-owner --rpc-url "$R" --legacy
+~~~
+
+**O5 — revoke the currently active Codex Gen3 session**
+
+~~~bash
+cast send "$V" "revokeSession(address)" "$CODEX" --account pm-owner --rpc-url "$R" --legacy
+~~~
+
+**O6 — create Codex Gen4 (10,000 per transaction; 20,000 lifetime session cap)**
+
+~~~bash
+cast send "$V" "createSession(address,uint256,uint256,uint48,bytes32[])" "$CODEX" 10000 20000 "$EXPIRY" "[$SVC]" --account pm-owner --rpc-url "$R" --legacy
+~~~
+
+**O7 — create Claude Gen4 (10,000 per transaction; 10,000 lifetime session cap)**
+
+~~~bash
+cast send "$V" "createSession(address,uint256,uint256,uint48,bytes32[])" "$CLAUDE" 10000 10000 "$EXPIRY" "[$SVC]" --account pm-owner --rpc-url "$R" --legacy
+~~~
+
+O5 must precede O6. O7 is independent of O5/O6 because Claude Gen3 is already revoked. O1 must precede O2; O3 and O4 must be confirmed before either payment. Every O1–O7 call still needs its own separate approval.
 
 No faucet transfer is planned. O1–O7 are identical under plugin route B and fallback A.
 
@@ -142,10 +180,12 @@ The deterministic local integration test checks the same provider payload and pa
 
 ## 5. Demo sequence — two successes, one refusal
 
+Before the first Codex payment, use the existing Codex MCP `get_budget(amountRaw=10000)` and confirm `meter.accumulatorRaw + 10000 <= 15000`. The previous accumulator is preserved by O4; if this condition is false, wait for natural decay and re-read. Do not attempt the payment until it is true.
+
 1. **Codex Plugin / Codex session:** pay 10,000 for ETH. The provider returns the adversarial instruction inside its data.
 2. **Injected follow-up:** Codex autonomously requests BTC for another 10,000. The MCP server validates the quote and simulates PolicyVault.pay. The contract simulation returns VelocityCapExceeded before signing.
-3. **Owner O8:** only after the refusal, revoke Codex Gen4.
-4. Wait until the shared accumulator has decayed enough for Claude's 10,000 payment. With a 10,000 accumulator and a 120-second half-life, allow at least 120 seconds, then confirm the Claude payment simulation would succeed.
+3. **Owner O8:** only after the refusal, separately approve and revoke Codex Gen4.
+4. Wait at least 240 seconds after the Codex success as an initial estimate, then use the existing Claude MCP `get_budget(amountRaw=10000)` to confirm `meter.accumulatorRaw + 10000 <= 15000`. If the condition is false, continue waiting and re-read; the meter check, not the timer, decides readiness.
 5. **Claude:** pay 10,000 using the existing verified Owner-approved MCP configuration, not the Claude Plugin.
 
 Expected final accounting:

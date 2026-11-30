@@ -109,6 +109,7 @@ async function withClient(
       join(ROOT, "plugins", runtime === "claude" ? "claude-code" : "codex", "server/launch.mjs"),
       runtime,
     ],
+    cwd: join(ROOT, "plugins", runtime === "claude" ? "claude-code" : "codex"),
     env: {
       PATH: process.env.PATH ?? "",
       ...extra,
@@ -273,6 +274,7 @@ describe("packaged plugin stdio MCP", () => {
     const sessions = join(home, ".proofmeter", "sessions");
     mkdirSync(sessions, { recursive: true, mode: 0o700 });
     const r = spawnSync(process.execPath, [join(ROOT, "plugins/codex/server/launch.mjs"), "codex"], {
+      cwd: join(ROOT, "plugins/codex"),
       encoding: "utf8",
       env: {
         PATH: process.env.PATH ?? "",
@@ -302,6 +304,7 @@ describe("packaged plugin stdio MCP", () => {
       join(home, ".proofmeter", "live", "mcp-codex-aevum.sqlite"),
     );
     const r = spawnSync(process.execPath, [join(ROOT, "plugins/codex/server/launch.mjs"), "codex"], {
+      cwd: join(ROOT, "plugins/codex"),
       encoding: "utf8",
       env: {
         PATH: process.env.PATH ?? "",

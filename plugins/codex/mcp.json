@@ -4,10 +4,7 @@
     "proofmeter-codex": {
       "type": "stdio",
       "command": "node",
-      "args": [
-        "server/launch.mjs",
-        "codex"
-      ],
+      "args": ["server/launch.mjs", "codex"],
       "cwd": "${PLUGIN_ROOT}",
       "env": {
         "PROOFMETER_PLUGIN_SESSION_FILE": "${PLUGIN_DATA}/session.json",

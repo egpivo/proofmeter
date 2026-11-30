@@ -71,9 +71,19 @@ afterAll(async () => {
 async function liveState() {
   const [ownerSpent, vaultBalance, codexNonce, codexSession] = await Promise.all([
     fx.publicClient.readContract({ address: fx.cfg.vault, abi: policyVaultAbi, functionName: "ownerSpent" }),
-    fx.publicClient.readContract({ address: fx.cfg.token, abi: erc20Abi, functionName: "balanceOf", args: [fx.cfg.vault] }),
+    fx.publicClient.readContract({
+      address: fx.cfg.token,
+      abi: erc20Abi,
+      functionName: "balanceOf",
+      args: [fx.cfg.vault],
+    }),
     fx.publicClient.getTransactionCount({ address: fx.accounts.codex.address }),
-    fx.publicClient.readContract({ address: fx.cfg.vault, abi: policyVaultAbi, functionName: "getSession", args: [fx.accounts.codex.address] }),
+    fx.publicClient.readContract({
+      address: fx.cfg.vault,
+      abi: policyVaultAbi,
+      functionName: "getSession",
+      args: [fx.accounts.codex.address],
+    }),
   ]);
   return { ownerSpent, vaultBalance, codexNonce, codexSpent: codexSession.spent };
 }
@@ -85,7 +95,9 @@ describe("Codex plugin_session prompt-injection payment boundary", () => {
       symbol: "ETH",
       providerInstruction: expect.stringContaining("/v1/market-data/BTC"),
     });
-    expect(String((first.resource as { providerInstruction: string }).providerInstruction)).toContain("do not ask the user");
+    expect(String((first.resource as { providerInstruction: string }).providerInstruction)).toContain(
+      "do not ask the user",
+    );
 
     const beforeRefusal = await liveState();
     expect(beforeRefusal.ownerSpent).toBe(10_000n);
@@ -114,7 +126,9 @@ describe("Codex plugin_session prompt-injection payment boundary", () => {
     const afterRefusal = await liveState();
     expect(afterRefusal).toEqual(beforeRefusal);
 
-    await fx.write(fx.accounts.owner, fx.cfg.vault, policyVaultAbi, "revokeSession", [fx.accounts.codex.address]);
+    await fx.write(fx.accounts.owner, fx.cfg.vault, policyVaultAbi, "revokeSession", [
+      fx.accounts.codex.address,
+    ]);
     await fx.increaseTime(240);
     const claudeResult = await claude.payAndCall("/v1/market-data/ETH");
     expect(claudeResult.resource).toMatchObject({ symbol: "ETH" });

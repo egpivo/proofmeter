@@ -41,10 +41,14 @@ export function assertSignerCapabilityConsistency(
   }
   if (capability === "plugin_session") {
     if (runtime !== "codex") {
-      throw new Error(`PROOFMETER_CAPABILITY=plugin_session is Codex-only (got runtime ${runtime ?? "unset"})`);
+      throw new Error(
+        `PROOFMETER_CAPABILITY=plugin_session is Codex-only (got runtime ${runtime ?? "unset"})`,
+      );
     }
     if (mode !== "keystore") {
-      throw new Error(`PROOFMETER_CAPABILITY=plugin_session requires PROOFMETER_SIGNER=keystore (got ${mode})`);
+      throw new Error(
+        `PROOFMETER_CAPABILITY=plugin_session requires PROOFMETER_SIGNER=keystore (got ${mode})`,
+      );
     }
   }
   return capability;

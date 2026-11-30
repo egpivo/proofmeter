@@ -76,7 +76,10 @@ async function main() {
       })()
     : AEVUM_TESTNET;
   if (pluginSession) {
-    if (cfg.chainId !== AEVUM_CHAIN_ID || process.env.PROOFMETER_ENABLE_LIVE_SIGNING !== String(AEVUM_CHAIN_ID)) {
+    if (
+      cfg.chainId !== AEVUM_CHAIN_ID ||
+      process.env.PROOFMETER_ENABLE_LIVE_SIGNING !== String(AEVUM_CHAIN_ID)
+    ) {
       throw new Error(
         "proofmeter plugin: plugin_session requires Aevum chain 44005 and PROOFMETER_ENABLE_LIVE_SIGNING=44005",
       );
@@ -198,10 +201,7 @@ async function buildSigner(
     passwordFile,
     expectedAddress: addr,
     forbiddenAddresses: [...FORBIDDEN_SIGNERS, vaultOwner],
-    forbiddenDirs:
-      capability === "plugin_session"
-        ? [process.env.PLUGIN_ROOT as string]
-        : [process.cwd()],
+    forbiddenDirs: capability === "plugin_session" ? [process.env.PLUGIN_ROOT as string] : [process.cwd()],
     policy: {
       chainId: cfg.chainId,
       vault: cfg.vault,

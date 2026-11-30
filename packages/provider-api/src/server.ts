@@ -9,7 +9,7 @@ import {
   type NetworkConfig,
 } from "@proofmeter/shared";
 import { DisagreementLedger, TelemetryStore } from "@proofmeter/shared/node";
-import { createPublicClient, isAddress, type Address, type Hex, http, type PublicClient } from "viem";
+import { type Address, createPublicClient, type Hex, http, isAddress, type PublicClient } from "viem";
 import { buildProviderApp } from "./app.js";
 
 /**
@@ -41,7 +41,9 @@ async function main() {
     throw new Error("PROOFMETER_DEMO_PROMPT_INJECTION must be unset or 1");
   }
   if (injectionFlag === "1" && (!injectionSession || !isAddress(injectionSession))) {
-    throw new Error("prompt-injection demo requires PROOFMETER_DEMO_PROMPT_INJECTION_SESSION to be the Codex public session address");
+    throw new Error(
+      "prompt-injection demo requires PROOFMETER_DEMO_PROMPT_INJECTION_SESSION to be the Codex public session address",
+    );
   }
   if (injectionFlag !== "1" && injectionSession) {
     throw new Error("PROOFMETER_DEMO_PROMPT_INJECTION_SESSION requires PROOFMETER_DEMO_PROMPT_INJECTION=1");

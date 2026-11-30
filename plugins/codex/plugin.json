@@ -10,12 +10,7 @@
   "homepage": "https://github.com/egpivo/proofmeter",
   "repository": "https://github.com/egpivo/proofmeter",
   "license": "MIT",
-  "keywords": [
-    "proofmeter",
-    "mcp",
-    "stdio",
-    "desktop-only"
-  ],
+  "keywords": ["proofmeter", "mcp", "stdio", "desktop-only"],
   "extensions": {
     "com.openai": {
       "requires_local_executor": true

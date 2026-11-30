@@ -267,7 +267,8 @@ export function isolatePluginEnv(env, { runtime, home = osHomedir(), pluginRoot 
     const given = env.PROOFMETER_SESSION_REGISTRY_DIR;
     const same = (() => {
       try {
-        if (existsSync(given) && existsSync(registryLogical)) return realpathSync(given) === realpathSync(registryLogical);
+        if (existsSync(given) && existsSync(registryLogical))
+          return realpathSync(given) === realpathSync(registryLogical);
       } catch {
         /* compare resolved paths */
       }
@@ -289,21 +290,28 @@ export function isolatePluginEnv(env, { runtime, home = osHomedir(), pluginRoot 
   if (codexPayment) {
     const file = env.PROOFMETER_PLUGIN_SESSION_FILE;
     if (!file || !isAbsolute(file) || PLACEHOLDER.test(file) || basename(file) !== "session.json") {
-      throw new Error("proofmeter plugin: Codex payment mode requires the expanded ${PLUGIN_DATA}/session.json path");
+      throw new Error(
+        "proofmeter plugin: Codex payment mode requires the expanded ${PLUGIN_DATA}/session.json path",
+      );
     }
     fromFile = readSessionFile(file, "codex");
     if (addr && (!ADDR.test(addr) || addr.toLowerCase() !== fromFile.addr.toLowerCase())) {
-      throw new Error("proofmeter plugin: environment session address does not match Plugin Data session.json");
+      throw new Error(
+        "proofmeter plugin: environment session address does not match Plugin Data session.json",
+      );
     }
     if (fromFile.mcpDb || fromFile.opsDb) {
-      throw new Error("proofmeter plugin: Codex Plugin Data session.json must contain only runtime and public sessionAddress");
+      throw new Error(
+        "proofmeter plugin: Codex Plugin Data session.json must contain only runtime and public sessionAddress",
+      );
     }
     addr = fromFile.addr;
     env.MCP_DB = join(dataDir, "mcp-codex.sqlite");
     env.OPS_DB = join(dataDir, "ops-codex.sqlite");
     env.PROOFMETER_DISAGREEMENT_DB = join(dataDir, "disagreements-codex.sqlite");
   } else {
-    if (addr && !ADDR.test(addr)) throw new Error("proofmeter plugin: PROOFMETER_SESSION_ADDRESS must be a public 0x address");
+    if (addr && !ADDR.test(addr))
+      throw new Error("proofmeter plugin: PROOFMETER_SESSION_ADDRESS must be a public 0x address");
     if (!addr) {
       const fromPluginData = env.PROOFMETER_PLUGIN_SESSION_FILE;
       const fallback = join(home, ".proofmeter", "plugin-sessions", `${runtime}.json`);
@@ -317,8 +325,20 @@ export function isolatePluginEnv(env, { runtime, home = osHomedir(), pluginRoot 
 
   if (!addr) throw new Error("proofmeter plugin: no public session address was resolved");
   env.PROOFMETER_SESSION_ADDRESS = addr;
-  env.MCP_DB = assertPluginStorePath("MCP_DB", env.MCP_DB ?? join(dataDir, `mcp-${runtime}.sqlite`), dataRootReal, env, home);
-  env.OPS_DB = assertPluginStorePath("OPS_DB", env.OPS_DB ?? join(dataDir, `ops-${runtime}.sqlite`), dataRootReal, env, home);
+  env.MCP_DB = assertPluginStorePath(
+    "MCP_DB",
+    env.MCP_DB ?? join(dataDir, `mcp-${runtime}.sqlite`),
+    dataRootReal,
+    env,
+    home,
+  );
+  env.OPS_DB = assertPluginStorePath(
+    "OPS_DB",
+    env.OPS_DB ?? join(dataDir, `ops-${runtime}.sqlite`),
+    dataRootReal,
+    env,
+    home,
+  );
   env.PROOFMETER_DISAGREEMENT_DB = assertPluginStorePath(
     "PROOFMETER_DISAGREEMENT_DB",
     env.PROOFMETER_DISAGREEMENT_DB ?? join(dataDir, `disagreements-${runtime}.sqlite`),

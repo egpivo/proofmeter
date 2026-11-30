@@ -22,7 +22,9 @@ if (!nodeMeetsMinimum()) {
 const pluginRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 try {
   if (runtime === "codex" && resolve(process.cwd()) !== resolve(pluginRoot)) {
-    throw new Error("proofmeter plugin: Codex cwd must resolve to the installed plugin root for relative server/launch.mjs");
+    throw new Error(
+      "proofmeter plugin: Codex cwd must resolve to the installed plugin root for relative server/launch.mjs",
+    );
   }
   isolatePluginEnv(process.env, { runtime, home: homedir(), pluginRoot });
 } catch (e) {

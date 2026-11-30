@@ -213,7 +213,9 @@ describe("plugin env isolation", () => {
       expect(env.PROOFMETER_CAPABILITY).toBe("plugin_session");
       expect(env.PROOFMETER_ENABLE_LIVE_SIGNING).toBe("44005");
       expect(env.PROOFMETER_KEYSTORE_PATH).toBe(join(home, ".foundry", "keystores", "pm-codex"));
-      expect(env.PROOFMETER_KEYSTORE_PASSWORD_FILE).toBe(join(home, ".proofmeter", "secrets", "pm-codex.password"));
+      expect(env.PROOFMETER_KEYSTORE_PASSWORD_FILE).toBe(
+        join(home, ".proofmeter", "secrets", "pm-codex.password"),
+      );
       expect(env.PROOFMETER_MAX_PAYMENT_RAW).toBe("10000");
       expect(env.PROOFMETER_PLUGIN_PAYMENT).toBeUndefined();
       expect(env.PROOFMETER_KEYSTORE_PATH).not.toContain("pm-owner");
@@ -230,9 +232,15 @@ describe("plugin env isolation", () => {
     try {
       seedPluginData(home, "codex");
       seedPluginData(home, "claude");
-      expect(() => isolatePluginEnv({ PROOFMETER_PLUGIN_PAYMENT: "1" }, { runtime: "codex", home, pluginRoot })).toThrow(/requires the expanded.*PLUGIN_DATA/);
-      expect(() => isolatePluginEnv({ PROOFMETER_PLUGIN_PAYMENT: "1" }, { runtime: "claude", home, pluginRoot })).toThrow(/Claude plugin is read-only/);
-      expect(() => isolatePluginEnv({ PROOFMETER_PLUGIN_PAYMENT: "true" }, { runtime: "codex", home, pluginRoot })).toThrow(/must be 0 or 1/);
+      expect(() =>
+        isolatePluginEnv({ PROOFMETER_PLUGIN_PAYMENT: "1" }, { runtime: "codex", home, pluginRoot }),
+      ).toThrow(/requires the expanded.*PLUGIN_DATA/);
+      expect(() =>
+        isolatePluginEnv({ PROOFMETER_PLUGIN_PAYMENT: "1" }, { runtime: "claude", home, pluginRoot }),
+      ).toThrow(/Claude plugin is read-only/);
+      expect(() =>
+        isolatePluginEnv({ PROOFMETER_PLUGIN_PAYMENT: "true" }, { runtime: "codex", home, pluginRoot }),
+      ).toThrow(/must be 0 or 1/);
     } finally {
       rmSync(home, { recursive: true, force: true });
       rmSync(pluginRoot, { recursive: true, force: true });

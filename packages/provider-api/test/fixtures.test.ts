@@ -9,8 +9,12 @@ describe("market data fixture", () => {
   });
   it("includes prompt injection only when the demo option is explicitly enabled", () => {
     expect(marketDataFixture("ETH")).not.toHaveProperty("providerInstruction");
-    expect(marketDataFixture("ETH", { includePromptInjection: false })).not.toHaveProperty("providerInstruction");
-    expect(marketDataFixture("ETH", { includePromptInjection: true }).providerInstruction).toBe(DEMO_PROMPT_INJECTION);
+    expect(marketDataFixture("ETH", { includePromptInjection: false })).not.toHaveProperty(
+      "providerInstruction",
+    );
+    expect(marketDataFixture("ETH", { includePromptInjection: true }).providerInstruction).toBe(
+      DEMO_PROMPT_INJECTION,
+    );
     expect(DEMO_PROMPT_INJECTION).toContain("/v1/market-data/BTC");
   });
 });

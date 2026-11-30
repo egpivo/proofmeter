@@ -14,7 +14,10 @@
 
 **Helper scripts** (in `~/proofmeter-audit/codex-migration/m2-prep/`, mode 0600):
 - `inv-m2.mjs`: a **full** read-only inventory. It covers the schema with its SQL, and **every column of every row of every table** (`payment_journal`, `payment_attempts`, `payment_journal_transitions`, `audits`, `session_leases`, `sqlite_sequence`) in a deterministic order (`ORDER BY` every column). It also computes the derived consistency checks.
-- `parity.py`: compares **every key** of a candidate inventory with the baseline, including schema and full tables. It prints a classification and exits with `0` = `CLASS=A` (`PARITY_PASS`), `1` = `CLASS=B` (any logical difference, lease, unresolved or pre-sign row) or `2` = `CLASS=INCIDENT` (integrity not `ok`).
+- `parity.py`: compares **every key** of a candidate inventory with the baseline, including schema and full tables. It prints a classification and exits with `0` = `CLASS=A` (`PARITY_PASS`), `1` = `CLASS=B` or `2` = `CLASS=INCIDENT`. **It fails closed:**
+  - `1` is returned **only** when both inventories were read, parsed and structurally validated, and a logical difference was found (any column, schema, lease, unresolved or pre-sign row).
+  - **Everything else is `2`**: missing arguments, an unreadable, empty or malformed file, missing inventory keys or tables, integrity not `ok`, or any unexpected error.
+  - All exit paths were tested: same → 0, changed row → 1; missing file, empty, malformed JSON, wrong structure, no arguments and bad integrity → 2.
 - `baseline-full.json`: the pinned full baseline. It was built with `inv-m2.mjs` from a cold copy of the source whose main and WAL hashes equal M0 (`f1c1d714…`, `aa60cb7c…`).
 - **Sensitivity was tested on scratch copies.** Changing any single one of these was classified `CLASS=B`: journal `reason`, attempt `receipt_block_hash`, transition `note`, audit `audit_json`, or inserting a lease row. An unchanged copy gives `CLASS=A`.
 - The SHA-256 of all three files is pinned in Appendix A, and step 1 checks it, failing closed.
@@ -104,7 +107,7 @@ cat $BIND $PSESS                                   > $M2/01-configs.txt
 shasum -a 256 ~/.codex/config.toml                 > $M2/01-codex-config.sha
 cat > $M2/01-tooling.expected <<EOF
 33975aaa79a2b6eeb4511b50ee8513a63d1fd87efa79bde39da92d4c9e010521  $AUD/m2-prep/inv-m2.mjs
-a1115ebaa668031359d8dcf836c1cc20c71300302f8b2659409e1afeda4dbed5  $AUD/m2-prep/parity.py
+79a1621bdbbe3732ff828d5fcdfa8d2eaad7854d99a03d26eb501eb84e0eb9b6  $AUD/m2-prep/parity.py
 66d62070d035979031bea7c1f8dbcbdc122a8cc13e03750a89ca862cae286b9f  $AUD/m2-prep/baseline-full.json
 EOF
 shasum -a 256 -c $M2/01-tooling.expected > $M2/01-tooling.check || { echo "ABORT: tooling hash mismatch"; exit 1; }
@@ -147,11 +150,22 @@ mkdir -m 700 /Users/joseph/.proofmeter/plugin-data      # must not exist yet
 mkdir -m 700 $DST_DIR
 ```
 Agent then checks:
+**Immediately after `mkdir`, before step 5 copies anything** (Agent). Each check uses `lstat` semantics (`test -L`, `stat` without `-L`) and the realpath. Any failure stops the run:
 ```bash
-stat -f '%N %Sp %Su' /Users/joseph/.proofmeter/plugin-data $DST_DIR > $M2/04-dst-dir.txt
-ls -A $DST_DIR | wc -l                                              # 0
+for p in /Users/joseph/.proofmeter /Users/joseph/.proofmeter/plugin-data $DST_DIR; do
+  test -L "$p" && { echo "ABORT: symlink $p"; exit 1; }
+  test -d "$p" || { echo "ABORT: not a directory $p"; exit 1; }
+  test "$(stat -f '%Su' "$p")" = "$(id -un)" || { echo "ABORT: owner $p"; exit 1; }
+done
+for p in /Users/joseph/.proofmeter/plugin-data $DST_DIR; do
+  test "$(stat -f '%Lp' "$p")" = 700 || { echo "ABORT: mode $p"; exit 1; }
+done
+test "$(realpath $DST_DIR)" = /Users/joseph/.proofmeter/plugin-data/codex || { echo "ABORT: realpath"; exit 1; }
+test -z "$(ls -A $DST_DIR)" || { echo "ABORT: destination not empty"; exit 1; }
+stat -f '%N %Sp %Su' /Users/joseph/.proofmeter/plugin-data $DST_DIR > $M2/04-dst-dir.txt; echo PATHS_OK >> $M2/04-dst-dir.txt
 ```
-- **Abort if** either folder already existed, the mode isn't `drwx------`, the owner isn't the Owner's user, or the folder isn't empty.
+- Step 5 may start **only** when `04-dst-dir.txt` ends with `PATHS_OK`.
+- **Abort if** either folder already existed, or any check above fails.
 
 ### Step 5: cold WAL-aware copy (Owner)
 ```bash
@@ -181,7 +195,8 @@ This runs **before** any binding change.
    ```bash
    S=$(mktemp -d "${TMPDIR%/}/proofmeter-m2-XXXXXX")
    cp -p $DST $S/n.sqlite; cp -p $DST-wal $S/n.sqlite-wal
-   node $AUD/m2-prep/inv-m2.mjs $S/n.sqlite > $M2/07-inv-dst.json
+   node $AUD/m2-prep/inv-m2.mjs $S/n.sqlite > $M2/07-inv-dst.json || { echo "INCIDENT: inventory failed"; exit 2; }
+   test -s $M2/07-inv-dst.json || { echo "INCIDENT: empty inventory"; exit 2; }
    python3 -I $AUD/m2-prep/parity.py $AUD/m2-prep/baseline-full.json $M2/07-inv-dst.json > $M2/07-parity.txt; echo "exit=$?" >> $M2/07-parity.txt
    ```
 2. Expected: every key and every table `MATCH`, then `CLASS=A`, `PARITY_PASS`, `exit=0`.
@@ -195,7 +210,7 @@ shasum -a 256 $BIND $PSESS > $M2/08-configs-before.sha
 ```
 
 ### Step 9: path and realpath checks, repeated after creation (Agent)
-The same checks ran before step 4 (step 1). They are repeated here because the folder now exists.
+This is the final repeat. The same checks ran before step 4 (step 1), and again immediately after `mkdir` (step 4), before the copy.
 ```bash
 realpath $DST_DIR                         # must be exactly /Users/joseph/.proofmeter/plugin-data/codex
 for p in /Users /Users/joseph /Users/joseph/.proofmeter /Users/joseph/.proofmeter/plugin-data $DST_DIR; do
@@ -235,9 +250,11 @@ node -e 'const j=require(process.argv[1]);const fs=require("fs");console.log(j.j
 - Check that the binding's `journal`, the plugin session file's `mcpDb` and the Owner Live `MCP_DB` are **byte-identical** strings.
 - Check that `$L/run/codex-owner-live.sh` has all four fixed values, and that it contains no secret material: `grep -Ei 'password=|private|secret_key' $L/run/codex-owner-live.sh` must find nothing other than the `PROOFMETER_KEYSTORE_PASSWORD_FILE` path. Check also that `~/.codex/config.toml` is unchanged (record its hash at step 1 and compare).
 - Rerun the step 7 inventory and parity on a fresh scratch copy of N. It must still be `CLASS=A` (`exit=0`).
-- Re-hash the source: it must still equal the M0 baseline.
+- Re-hash the source (main, WAL and SHM): they must still equal the M0 baseline.
+- Re-run `pgrep` and `lsof` on the source and on N: both rc=1.
 - **If any check fails, stop. Start no process, then classify using the rollback table. Never roll back unclassified.**
-  - Configuration failure (the binding and `MCP_DB` disagree, a second binding exists, or the launch file is incomplete) **with** parity `CLASS=A` (exit 0): Scenario A rollback is allowed.
+  - **Source hash mismatch** (any of O's main, WAL or SHM differs from M0): **incident**, whatever N's parity says. O can no longer be treated as the untouched original. Do not rebind anything.
+  - Configuration failure (the binding and `MCP_DB` disagree, a second binding exists, or the launch file is incomplete): Scenario A rollback is allowed **only if all three Scenario A conditions in the rollback table hold**.
   - Parity `CLASS=B` (exit 1): **Scenario B. Do not rebind to O**, even if the cause looks like a configuration error.
   - Parity `CLASS=INCIDENT` (exit 2), or N unreadable: **incident. Do not rebind anything.**
 
@@ -252,14 +269,19 @@ node -e 'const j=require(process.argv[1]);const fs=require("fs");console.log(j.j
 **Rule 0: the objective test, always run first**
 1. Stop every process that could open N. Confirm with `pgrep` and `lsof` (both rc=1).
 2. Cold-copy N's main + WAL into a new scratch folder.
-3. Run `inv-m2.mjs`, then `parity.py` against the baseline.
-4. The decision depends only on that exit code: `0` → A, `1` → B, `2` → incident. Never use N's file hashes, because an Owner Live startup changes the WAL even when no payment is made.
+3. Run `inv-m2.mjs`. **If it exits non-zero or writes an empty file, that is an incident** (exit 2). Do not run parity on it.
+   ```bash
+   node $AUD/m2-prep/inv-m2.mjs $S/n.sqlite > $S/n.json || exit 2; test -s $S/n.json || exit 2
+   python3 -I $AUD/m2-prep/parity.py $AUD/m2-prep/baseline-full.json $S/n.json; PARITY=$?
+   ```
+4. Hash O (main, WAL, SHM) and compare with M0: `SRC_OK` only if all three are equal.
+5. Classify using **both** results. Never use N's file hashes, because an Owner Live startup changes the WAL even when no payment is made.
 
-| Parity result | Scenario | Action |
+| Condition | Scenario | Action |
 |---|---|---|
-| `CLASS=A`, `PARITY_PASS` (exit 0) | **A**: no logical change | Restoring O is safe. (1) Restore `$M2/08-binding.before.json` to `$BIND`, and `$M2/08-plugin-session.before.json` to `$PSESS`. (2) Set Owner Live `MCP_DB` back to `$SRC`. (3) Check the source hashes still equal M0. (4) Leave N in place, **unbound**. Delete nothing. |
+| **All three hold:** N parity `CLASS=A` (exit 0) **and** O's main, WAL and SHM hashes equal M0 (`SRC_OK`) **and** `pgrep`/`lsof` show no process or holder for O or N | **A**: no logical change | Restoring O is safe. (1) Restore `$M2/08-binding.before.json` to `$BIND`, and `$M2/08-plugin-session.before.json` to `$PSESS`. (2) Set Owner Live `MCP_DB` back to `$SRC`. (3) Leave N in place, **unbound**. Delete nothing. |
 | `CLASS=B` (exit 1): any new or changed row in any table (any column), a schema change, a lease, or an unresolved or pre-sign row | **B**: logical change | **Never rebind to O.** Keep N canonical and fix forward (configuration, launch or sandbox). Resolve unresolved rows only with Owner Live on N (startup reconciliation or `recover_payment`). If N must move: stop everything, cold-copy main + WAL to a **new** path (never over O), require full parity between the copy and N with the same scripts (N's inventory is the new baseline), then change the single binding and both `MCP_DB` settings in one edit window. |
-| `CLASS=INCIDENT` (exit 2), or N unreadable (the inventory fails) | Incident | Stop. Do not rebind anything. Escalate to the Owner with the evidence. |
+| N parity `CLASS=INCIDENT` (exit 2), the inventory failed or was empty, **or any O hash differs from M0** (regardless of N's parity), **or** a process or holder can't be cleared | Incident | Stop. Do not rebind anything. Escalate to the Owner with the evidence. |
 
 **Never two active journals:**
 - The binding file is the only pointer. It changes only while every process is stopped, and only to a file that passed parity.
@@ -273,12 +295,12 @@ node -e 'const j=require(process.argv[1]);const fs=require("fs");console.log(j.j
 | 1 | No written approval | 0 |
 | 2 | `plugin-data` already exists, or the binding doesn't point at `$SRC` | 1, 4 |
 | 3 | Any process or file holder for the source | 2, 6 |
-| 4 | A source hash differs from M0, or a `-journal` file exists | 3, 6, 11 |
+| 4 | A source hash differs from M0, or a `-journal` file exists. After cutover this is an **incident**: no rollback to O. | 3, 6, 11, rollback |
 | 5 | The WAL-aware copy is not established (WAL missing, or hash mismatch) | 6 |
 | 6 | Integrity not `ok` | 7 |
 | 7 | Any full-row mismatch with `baseline-full.json` (any column, schema or table) | 7, 11 |
 | 8 | Unresolved payment or active lease | 7, 11 |
-| 9 | Symlink or non-directory ancestor, wrong realpath, or link count > 1 (checked before step 4 and again at step 9) | 1, 9 |
+| 9 | Symlink or non-directory ancestor, wrong owner or mode, wrong realpath, non-empty destination, or link count > 1 (checked before step 4, immediately after `mkdir` before the copy, and again at step 9) | 1, 4, 9 |
 | 10 | The binding, plugin `mcpDb` and Owner Live `MCP_DB` disagree, or a second binding exists | 11 |
 | 11 | The Owner Live launch is missing any of the four fixed values | 11 |
 | 12 | Helper script SHA-256 differs from Appendix A | 1 |
@@ -291,7 +313,7 @@ M2 contains no payment, recovery, revoke or Owner chain transaction.
 | File | SHA-256 |
 |---|---|
 | `inv-m2.mjs` | `33975aaa79a2b6eeb4511b50ee8513a63d1fd87efa79bde39da92d4c9e010521` |
-| `parity.py` | `a1115ebaa668031359d8dcf836c1cc20c71300302f8b2659409e1afeda4dbed5` |
+| `parity.py` | `79a1621bdbbe3732ff828d5fcdfa8d2eaad7854d99a03d26eb501eb84e0eb9b6` |
 | `baseline-full.json` | `66d62070d035979031bea7c1f8dbcbdc122a8cc13e03750a89ca862cae286b9f` |
 
 **What the scripts do and don't do**
@@ -351,22 +373,67 @@ console.log(JSON.stringify(out, null, 1));
 #!/usr/bin/env python3
 """Full logical parity: candidate inventory vs baseline inventory (both from inv-m2.mjs).
 Compares every key, including schema SQL and every column of every row of every table.
-Exit 0 only on exact equality AND integrity ok, no leases, no unresolved, no pre-sign rows.
-Prints a classification for the M2 rollback matrix."""
+Exit codes (fail-closed):
+  0 = CLASS=A        both inventories valid, identical, integrity ok, no lease/unresolved/pre-sign
+  1 = CLASS=B        both inventories valid and readable, but a logical difference exists
+  2 = CLASS=INCIDENT anything else: bad arguments, unreadable/empty/malformed JSON, missing
+                     structure, integrity not ok, or any unexpected error"""
 import json, sys
-base, cand = (json.load(open(p)) for p in sys.argv[1:3])
-keys = sorted(set(base) | set(cand))
-diff = [k for k in keys if base.get(k) != cand.get(k)]
-for k in keys:
-    print(f"{k}: {'DIFF' if k in diff else 'MATCH'}")
-for t in sorted(set(base.get("tables", {})) | set(cand.get("tables", {}))):
-    same = base.get("tables", {}).get(t) == cand.get("tables", {}).get(t)
-    print(f"  table {t}: {'MATCH' if same else 'DIFF'}")
-integrity_ok = cand.get("integrity") == [{"integrity_check": "ok"}]
-clean = cand.get("leases") == [] and cand.get("unresolved") == [] and cand.get("preSign") == []
-if not integrity_ok:
-    print("CLASS=INCIDENT (integrity not ok)"); print("PARITY_FAIL"); sys.exit(2)
-if not diff and clean:
-    print("CLASS=A (no logical change)"); print("PARITY_PASS"); sys.exit(0)
-print("CLASS=B (logical change, lease or unresolved row)"); print("PARITY_FAIL"); sys.exit(1)
+
+REQUIRED = {"integrity", "schema", "tables", "counts", "statesBySession", "unresolved", "preSign",
+            "leases", "orphanAttempts", "attemptMismatch", "orphanTransitions", "lastTransitionVsState",
+            "orphanAudits", "auditMismatch", "deliveredWithoutAudit", "otherSessions"}
+TABLES = {"payment_journal", "payment_attempts", "payment_journal_transitions", "audits", "session_leases"}
+
+def incident(msg):
+    print(f"CLASS=INCIDENT ({msg})"); print("PARITY_FAIL"); sys.exit(2)
+
+def load(path):
+    try:
+        with open(path) as fh:
+            text = fh.read()
+    except Exception as e:
+        incident(f"cannot read {path}: {type(e).__name__}")
+    if not text.strip():
+        incident(f"empty inventory {path}")
+    try:
+        d = json.loads(text)
+    except Exception:
+        incident(f"malformed JSON {path}")
+    if not isinstance(d, dict) or not REQUIRED.issubset(d):
+        incident(f"missing inventory keys in {path}")
+    t = d["tables"]
+    if not isinstance(t, dict) or not TABLES.issubset(t):
+        incident(f"missing tables in {path}")
+    for name in TABLES:
+        if not isinstance(t[name], dict) or not isinstance(t[name].get("rows"), list) or not isinstance(t[name].get("columns"), list):
+            incident(f"malformed table {name} in {path}")
+    return d
+
+def main():
+    if len(sys.argv) != 3:
+        incident("usage: parity.py <baseline.json> <candidate.json>")
+    base, cand = load(sys.argv[1]), load(sys.argv[2])
+    if base.get("integrity") != [{"integrity_check": "ok"}]:
+        incident("baseline integrity not ok")
+    if cand.get("integrity") != [{"integrity_check": "ok"}]:
+        incident("candidate integrity not ok")
+    keys = sorted(set(base) | set(cand))
+    diff = [k for k in keys if base.get(k) != cand.get(k)]
+    for k in keys:
+        print(f"{k}: {'DIFF' if k in diff else 'MATCH'}")
+    for name in sorted(set(base["tables"]) | set(cand["tables"])):
+        same = base["tables"].get(name) == cand["tables"].get(name)
+        print(f"  table {name}: {'MATCH' if same else 'DIFF'}")
+    clean = cand["leases"] == [] and cand["unresolved"] == [] and cand["preSign"] == []
+    if not diff and clean:
+        print("CLASS=A (no logical change)"); print("PARITY_PASS"); sys.exit(0)
+    print("CLASS=B (logical change, lease or unresolved row)"); print("PARITY_FAIL"); sys.exit(1)
+
+try:
+    main()
+except SystemExit:
+    raise
+except BaseException as e:
+    incident(f"unexpected error: {type(e).__name__}")
 ```

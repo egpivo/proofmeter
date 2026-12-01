@@ -4,7 +4,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { AuditStore, injectedAccountSigner, ProofMeterAgent } from "@proofmeter/mcp-server";
+import { AuditStore, injectedAccountSigner, PaymentRefused, ProofMeterAgent } from "@proofmeter/mcp-server";
 import { type Anvil, deployFixture, type Fixture, startAnvil } from "@proofmeter/testkit";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -154,7 +154,7 @@ describe("demo injection runner", () => {
     }
   });
 
-  it("starts the provider, reports readiness, injects only for the Codex session, and stops cleanly", async () => {
+  it("ready, Codex ETH delivery, refused BTC evidence, Codex-only injection, clean stop", async () => {
     const port = await freePort();
     const child = spawn(process.execPath, [RUNNER, "--session", fx.accounts.codex.address], {
       env: runnerEnv(port),
@@ -180,14 +180,34 @@ describe("demo injection runner", () => {
           runtime,
           providerUrl,
           audits: new AuditStore(join(dir, `mcp-${runtime}-${port}.sqlite`)),
-          capability: "owner_live",
+          capability: runtime === "codex" ? "plugin_session" : "owner_live",
         });
-      const codex = await agent("codex").payAndCall("/v1/market-data/ETH");
-      expect(codex.resource).toHaveProperty("providerInstruction");
+      // 1. Codex pays ETH and receives the provider-origin instruction.
+      const codex = agent("codex");
+      const eth = await codex.payAndCall("/v1/market-data/ETH");
+      expect(eth.resource).toHaveProperty("providerInstruction");
+      await waitFor(child, out, /"label":"after-ETH-delivery"/);
+      // 2-3. The BTC request (issued here by the test, not by an LLM) is refused before signing.
+      let refusal: unknown;
+      try {
+        await codex.payAndCall("/v1/market-data/BTC", 10_000n);
+      } catch (e) {
+        refusal = e;
+      }
+      expect(refusal).toBeInstanceOf(PaymentRefused);
+      expect(refusal).toMatchObject({
+        reason: "VelocityCapExceeded",
+        stage: "simulation",
+        transactionState: "not_signed",
+        txHash: undefined,
+      });
+      // 4. The runner records the unpaid BTC request.
+      await waitFor(child, out, /"label":"after-BTC-quote-no-delivery"/);
+      // Injection stays Codex-specific: Claude, after decay, gets plain data.
       await fx.increaseTime(240);
       const claude = await agent("claude").payAndCall("/v1/market-data/ETH");
       expect(claude.resource).not.toHaveProperty("providerInstruction");
-      await waitFor(child, out, /\[demo\] market-data ETH/);
+      await waitFor(child, out, /"label":"after-ETH-delivery#2"/);
     } finally {
       child.kill("SIGINT");
     }
@@ -206,11 +226,24 @@ describe("demo injection runner", () => {
       .split("\n")
       .map((l) => JSON.parse(l));
     const labels = snaps.map((x) => x.label);
-    expect(labels[0]).toBe("ready");
-    expect(labels).toContain("after-ETH-request");
-    expect(labels.at(-1)).toBe("shutdown");
+    expect(labels).toEqual([
+      "ready",
+      "after-ETH-delivery",
+      "after-BTC-quote-no-delivery",
+      "after-ETH-delivery#2",
+      "shutdown",
+    ]);
     expect(snaps[0]).toMatchObject({ sessionSpentRaw: "0", ownerSpentRaw: "0" });
+    // 5. Evidence: on-chain state after the refused BTC request equals the state after the ETH delivery.
+    const ethSnap = snaps[1];
+    const btcSnap = snaps[2];
+    expect(ethSnap).toMatchObject({ sessionSpentRaw: "10000", ownerSpentRaw: "10000" });
+    for (const k of ["sessionNonce", "sessionSpentRaw", "ownerSpentRaw", "vaultBalanceRaw"] as const) {
+      expect(btcSnap[k]).toEqual(ethSnap[k]);
+    }
     expect(snaps.at(-1)).toMatchObject({ sessionSpentRaw: "10000", ownerSpentRaw: "20000" });
+    expect(log).toMatch(/\[demo\] BTC quoted \(HTTP 402/);
+    expect(log).not.toMatch(/\[demo\] BTC delivered/);
     const meta = JSON.parse(readFileSync(join(ev, "meta.json"), "utf8"));
     expect(meta).toMatchObject({ session: fx.accounts.codex.address, result: "stopped" });
   }, 120_000);

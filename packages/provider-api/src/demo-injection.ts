@@ -13,7 +13,8 @@
  * Evidence (PROOFMETER_DEMO_EVIDENCE_DIR, default ~/proofmeter-audit/demo-<RUN_ID>, mode 0700):
  *   run.log          every runner and Provider line, as printed
  *   snapshots.jsonl  read-only on-chain state (nonce, session spent, ownerSpent, vault balance, accumulator)
- *                    at READY, a few seconds after each market-data request, and at shutdown
+ *                    at READY, after each paid delivery (after-<SYM>-delivery), ~5 s after a quote that got
+ *                    no paid delivery (after-<SYM>-quote-no-delivery, e.g. the refused BTC), and at shutdown
  *   meta.json        run id, session, network, start and stop time
  */
 import { type ChildProcess, spawn } from "node:child_process";
@@ -76,6 +77,55 @@ async function waitForHealth(url: string, child: ChildProcess, timeoutMs: number
     await new Promise((res) => setTimeout(res, 250));
   }
   throw new Error(`provider not ready at ${url} within ${timeoutMs} ms`);
+}
+
+/**
+ * Classifies Provider market-data requests from Fastify's JSON request log:
+ * "incoming request" carries reqId + req.url; "request completed" carries reqId + res.statusCode.
+ * 402 = quote (no payment yet), 200 = delivery after a verified payment.
+ */
+export class MarketDataTracker {
+  private bySymbol = new Map<string, string>();
+  private delivered = new Map<string, number>();
+  private used = new Map<string, number>();
+
+  observe(
+    line: string,
+  ):
+    | { symbol: string; reqId: string; statusCode: number; kind: "quoted" | "delivered" | "other" }
+    | undefined {
+    let j: { reqId?: string; msg?: string; req?: { url?: string }; res?: { statusCode?: number } };
+    try {
+      j = JSON.parse(line);
+    } catch {
+      return undefined;
+    }
+    if (!j.reqId) return undefined;
+    if (j.msg === "incoming request") {
+      const m = j.req?.url?.match(/^\/v1\/market-data\/([A-Z]{1,10})(?:\?|$)/);
+      if (m?.[1]) this.bySymbol.set(j.reqId, m[1]);
+      return undefined;
+    }
+    if (j.msg !== "request completed") return undefined;
+    const symbol = this.bySymbol.get(j.reqId);
+    if (!symbol) return undefined;
+    this.bySymbol.delete(j.reqId);
+    const statusCode = j.res?.statusCode ?? 0;
+    const kind = statusCode === 200 ? "delivered" : statusCode === 402 ? "quoted" : "other";
+    if (kind === "delivered") this.delivered.set(symbol, this.deliveries(symbol) + 1);
+    return { symbol, reqId: j.reqId, statusCode, kind };
+  }
+
+  deliveries(symbol: string): number {
+    return this.delivered.get(symbol) ?? 0;
+  }
+
+  /** Unique snapshot label: the first use is bare, later uses get #2, #3, ... */
+  label(base: string): string {
+    const n = (this.used.get(base) ?? 0) + 1;
+    this.used.set(base, n);
+    return n === 1 ? base : `${base}#${n}`;
+  }
 }
 
 function loadNetwork(): NetworkConfig {
@@ -150,6 +200,7 @@ async function main() {
     stdio: ["ignore", "pipe", "pipe"],
   });
   const pending: Promise<void>[] = [];
+  const tracker = new MarketDataTracker();
   const pipeLines = (stream: NodeJS.ReadableStream | null, err: boolean) => {
     if (!stream) return;
     stream.setEncoding("utf8");
@@ -162,9 +213,23 @@ async function main() {
         buf = buf.slice(nl + 1);
         const m = line.match(/\/v1\/market-data\/([A-Z]{1,10})/);
         out(m ? `[demo] market-data ${m[1]} | ${line}` : line, err);
-        if (m && /"incoming request"|"msg":"incoming/.test(line)) {
-          const sym = m[1];
-          pending.push(new Promise((r) => setTimeout(r, 5_000)).then(() => snapshot(`after-${sym}-request`)));
+        const ev = tracker.observe(line);
+        if (ev) {
+          out(`[demo] ${ev.symbol} ${ev.kind} (HTTP ${ev.statusCode}, ${ev.reqId})`);
+          if (ev.kind === "delivered") {
+            pending.push(snapshot(tracker.label(`after-${ev.symbol}-delivery`)));
+          } else if (ev.kind === "quoted") {
+            // A quote with no paid delivery of the same symbol shortly after is the refused (unpaid) request.
+            const sym = ev.symbol;
+            const since = tracker.deliveries(sym);
+            pending.push(
+              new Promise((r) => setTimeout(r, 5_000)).then(() =>
+                tracker.deliveries(sym) === since
+                  ? snapshot(tracker.label(`after-${sym}-quote-no-delivery`))
+                  : undefined,
+              ),
+            );
+          }
         }
         nl = buf.indexOf("\n");
       }

@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -56,6 +56,7 @@ function runnerEnv(port: number) {
     PROVIDER_DB: join(dir, `provider-${port}.sqlite`),
     OPS_DB: join(dir, `ops-${port}.sqlite`),
     DISAGREEMENT_DB: join(dir, `disagreements-${port}.sqlite`),
+    PROOFMETER_DEMO_EVIDENCE_DIR: join(dir, `evidence-${port}`),
   };
 }
 
@@ -122,9 +123,10 @@ describe("demo injection runner", () => {
     expect(r.status).toBe(1);
     expect(r.stderr).toMatch(/usage: demo-injection --session/);
     expect(r.stdout).not.toMatch(/READY/);
+    expect(existsSync(join(dir, `evidence-${port}`))).toBe(false);
   });
 
-  it("fails clearly when the provider cannot start", async () => {
+  it("fails clearly on an unreadable network file", async () => {
     const port = await freePort();
     const r = spawnSync(process.execPath, [RUNNER, "--session", fx.accounts.codex.address], {
       env: { ...runnerEnv(port), PROOFMETER_NETWORK_JSON: join(dir, "missing.json") },
@@ -132,7 +134,24 @@ describe("demo injection runner", () => {
       timeout: 30_000,
     });
     expect(r.status).toBe(1);
-    expect(r.stderr).toMatch(/\[demo\] FAILED: provider exited during startup/);
+    expect(r.stderr).toMatch(/\[demo\] FAILED: .*missing\.json/);
+  });
+
+  it("fails clearly when the provider cannot start (port in use)", async () => {
+    const port = await freePort();
+    const blocker = createServer().listen(port, "127.0.0.1");
+    await new Promise((r) => blocker.once("listening", r));
+    try {
+      const r = spawnSync(process.execPath, [RUNNER, "--session", fx.accounts.codex.address], {
+        env: runnerEnv(port),
+        encoding: "utf8",
+        timeout: 30_000,
+      });
+      expect(r.status).toBe(1);
+      expect(r.stderr).toMatch(/\[demo\] FAILED: provider exited during startup/);
+    } finally {
+      blocker.close();
+    }
   });
 
   it("starts the provider, reports readiness, injects only for the Codex session, and stops cleanly", async () => {
@@ -176,5 +195,23 @@ describe("demo injection runner", () => {
     expect(code).toBe(0);
     expect(out.text).toMatch(/\[demo\] provider stopped/);
     await expect(fetch(`http://127.0.0.1:${port}/health`)).rejects.toThrow();
+
+    const ev = join(dir, `evidence-${port}`);
+    expect(statSync(ev).mode & 0o777).toBe(0o700);
+    const log = readFileSync(join(ev, "run.log"), "utf8");
+    expect(log).toMatch(/\[demo\] READY/);
+    expect(log).toMatch(/\[demo\] market-data ETH/);
+    const snaps = readFileSync(join(ev, "snapshots.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l));
+    const labels = snaps.map((x) => x.label);
+    expect(labels[0]).toBe("ready");
+    expect(labels).toContain("after-ETH-request");
+    expect(labels.at(-1)).toBe("shutdown");
+    expect(snaps[0]).toMatchObject({ sessionSpentRaw: "0", ownerSpentRaw: "0" });
+    expect(snaps.at(-1)).toMatchObject({ sessionSpentRaw: "10000", ownerSpentRaw: "20000" });
+    const meta = JSON.parse(readFileSync(join(ev, "meta.json"), "utf8"));
+    expect(meta).toMatchObject({ session: fx.accounts.codex.address, result: "stopped" });
   }, 120_000);
 });

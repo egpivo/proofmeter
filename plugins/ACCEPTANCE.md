@@ -38,6 +38,8 @@ The MCP args are relative: server/launch.mjs codex. Test at most these three cwd
 
 The installed Codex Desktop must actually start the local MCP process. An in-thread spawn or Codex CLI workaround does not count. Do not test other spellings, add a CLI bridge, or change executors.
 
+**Owner-approved session descriptor (2026-12-01).** `${PLUGIN_DATA}/session.json` is the minimal descriptor `{"runtime":"codex","sessionAddress":"0x..."}`, mode 0600, regular file. It is intentionally **not** byte-identical to the canonical `~/.proofmeter/plugin-sessions/codex.json`: payment mode rejects descriptors that carry `mcpDb`/`opsDb`, and the journal paths are fixed by the plugin. The M2 journal and session binding are unchanged.
+
 At the same checkpoint, confirm that PROOFMETER_PLUGIN_SESSION_FILE=${PLUGIN_DATA}/session.json reaches the MCP process and that the MCP reads the public session address from that exact file. Payment mode fails closed if the placeholder is unresolved, the file is missing, or the session address does not match.
 
 If none of the three cwd spellings launches on the installed Desktop by end of 2026-12-01, switch to fallback A on 2026-12-02. No further attempts.

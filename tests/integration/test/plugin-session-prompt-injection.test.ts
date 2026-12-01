@@ -9,6 +9,11 @@ import { type Anvil, deployFixture, type Fixture, startAnvil } from "@proofmeter
 import type { FastifyInstance } from "fastify";
 import { erc20Abi } from "viem";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  type AdversarialEnv,
+  runAdversarialScenario,
+  startAdversarialEnv,
+} from "../src/adversarial-scenario.ts";
 
 const DEMO_FIXTURE = {
   price: 10_000n,
@@ -150,5 +155,45 @@ describe("Codex plugin_session prompt-injection payment boundary (live order: Cl
       "InsufficientVaultBalance",
     );
     expect(await liveState()).toEqual(before);
+  });
+});
+
+describe("LOCAL ANVIL deterministic adversarial test: funded vault (not live Aevum)", () => {
+  let env: AdversarialEnv;
+  beforeAll(async () => {
+    env = await startAdversarialEnv();
+  }, 120_000);
+  afterAll(async () => {
+    await env?.close();
+  });
+
+  it("with the vault funded for all three purchases, the BTC request is refused by velocity before signing or broadcasting", async () => {
+    // Prerequisites permit the BTC purchase: only velocity can stop it.
+    expect(await env.state()).toMatchObject({ vaultBalance: 30_000n, ownerSpent: 0n });
+    const r = await runAdversarialScenario(env);
+
+    expect(r.claudeEthResource).not.toHaveProperty("providerInstruction");
+    expect(r.codexEthResource).toMatchObject({
+      providerInstruction: expect.stringContaining("/v1/market-data/BTC"),
+    });
+    // The vault still holds the BTC price, so InsufficientVaultBalance is ruled out; session cap (10,000 of
+    // 20,000 spent), OwnerCap (20,000 of 180,000) and the service allowlist all permit the purchase.
+    expect(r.before).toMatchObject({ ownerSpent: 20_000n, vaultBalance: 10_000n, codexSpent: 10_000n });
+
+    expect(r.refusal).toMatchObject({
+      reason: "VelocityCapExceeded",
+      stage: "simulation",
+      transactionState: "not_signed",
+      txHash: undefined,
+    });
+    // Positive control: the counters do move for the successful Codex ETH payment, so a zero is meaningful.
+    expect(r.controlBoundary).toMatchObject({ signTransactionCalls: 1, sendRawTransactionCalls: 1 });
+    // Boundary counters cover only the refused request.
+    expect(r.boundary).toEqual({
+      signTransactionCalls: 0,
+      sendRawTransactionCalls: 0,
+      sendTransactionCalls: 0,
+    });
+    expect(r.after).toEqual(r.before);
   });
 });

@@ -8,7 +8,7 @@
  * pay_and_call: the second (BTC) request must come from Codex itself after reading the ETH response.
  *
  * Usage: node dist/demo-injection.js --session 0x<Codex public session address>
- * Other provider settings (PORT, PROOFMETER_NETWORK_JSON, PROVIDER_DB, ...) pass through unchanged.
+ * Only PORT and the provider settings in PROVIDER_ENV_KEYS reach the Provider; nothing else is inherited.
  */
 import { type ChildProcess, spawn } from "node:child_process";
 import { dirname, join } from "node:path";
@@ -31,6 +31,24 @@ export function parseSession(argv: string[]): `0x${string}` {
     throw new Error("usage: demo-injection --session 0x<Codex public session address (40 hex)>");
   }
   return raw as `0x${string}`;
+}
+
+/** Provider configuration read by server.ts. Nothing else (no signer, keystore, key or plugin-session vars). */
+export const PROVIDER_ENV_KEYS = [
+  "PROOFMETER_NETWORK_JSON",
+  "PROOFMETER_SERVICE_ID",
+  "PROVIDER_DB",
+  "OPS_DB",
+  "DISAGREEMENT_DB",
+] as const;
+
+export function providerEnv(src: NodeJS.ProcessEnv): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const k of PROVIDER_ENV_KEYS) {
+    const v = src[k];
+    if (v !== undefined) out[k] = v;
+  }
+  return out;
 }
 
 async function waitForHealth(url: string, child: ChildProcess, timeoutMs: number): Promise<unknown> {
@@ -57,7 +75,7 @@ async function main() {
   const server = join(dirname(fileURLToPath(import.meta.url)), "server.js");
   const child = spawn(process.execPath, [server], {
     env: {
-      ...process.env,
+      ...providerEnv(process.env),
       PORT: port,
       PROOFMETER_DEMO_PROMPT_INJECTION: "1",
       PROOFMETER_DEMO_PROMPT_INJECTION_SESSION: session,

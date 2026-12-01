@@ -78,6 +78,34 @@ function waitFor(child: ChildProcess, out: { text: string }, pattern: RegExp, ms
 }
 
 describe("demo injection runner", () => {
+  it("passes only provider configuration to the Provider child", async () => {
+    const { providerEnv } = await import(RUNNER);
+    const env = providerEnv({
+      PROOFMETER_NETWORK_JSON: "/n.json",
+      PROVIDER_DB: "/p.sqlite",
+      OPS_DB: "/o.sqlite",
+      DISAGREEMENT_DB: "/d.sqlite",
+      PROOFMETER_SERVICE_ID: "0x01",
+      PROOFMETER_SIGNER: "keystore",
+      PROOFMETER_KEYSTORE_PATH: "/k",
+      PROOFMETER_KEYSTORE_PASSWORD_FILE: "/pw",
+      PRIVATE_KEY: "0xdead",
+      OWNER_PRIVATE_KEY: "0xbeef",
+      PROOFMETER_PLUGIN_SESSION_FILE: "/s.json",
+      PROOFMETER_SESSION_ADDRESS: "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      PROOFMETER_DEMO_PROMPT_INJECTION_SESSION: "0x0000000000000000000000000000000000000001",
+      HOME: "/h",
+      PATH: "/bin",
+    });
+    expect(env).toEqual({
+      PROOFMETER_NETWORK_JSON: "/n.json",
+      PROVIDER_DB: "/p.sqlite",
+      OPS_DB: "/o.sqlite",
+      DISAGREEMENT_DB: "/d.sqlite",
+      PROOFMETER_SERVICE_ID: "0x01",
+    });
+  });
+
   it.each([
     [[]],
     [["--session"]],

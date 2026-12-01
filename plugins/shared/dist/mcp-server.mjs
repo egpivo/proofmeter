@@ -47552,7 +47552,7 @@ var init_agent = __esm({
         if (Number(version5) !== q.serviceVersion) refuse("ServiceVersionMismatch", "preflight");
         if (!isAddressEqual(payee, q.payee)) refuse("payee_mismatch", "preflight");
         const v = { address: cfg.vault, abi: policyVaultAbi };
-        const [s, allowed, ownerCap, ownerSpent, balance, used, block] = await Promise.all([
+        const [s, allowed, ownerCap, ownerSpent, used, block] = await Promise.all([
           publicClient.readContract({ ...v, functionName: "getSession", args: [signer.address] }),
           publicClient.readContract({
             ...v,
@@ -47561,12 +47561,6 @@ var init_agent = __esm({
           }),
           publicClient.readContract({ ...v, functionName: "ownerCap" }),
           publicClient.readContract({ ...v, functionName: "ownerSpent" }),
-          publicClient.readContract({
-            address: cfg.token,
-            abi: erc20Abi,
-            functionName: "balanceOf",
-            args: [cfg.vault]
-          }),
           publicClient.readContract({
             ...v,
             functionName: "isRequestIdUsed",
@@ -47583,7 +47577,6 @@ var init_agent = __esm({
         if (s.spent + amount > s.sessionCap) refuse("SessionCapExceeded", "preflight");
         if (ownerSpent + amount > ownerCap) refuse("OwnerCapExceeded", "preflight");
         if (used) refuse("DuplicateRequestId", "preflight");
-        if (balance < amount) refuse("InsufficientVaultBalance", "preflight");
         const args = [
           q.serviceId,
           q.requestId,

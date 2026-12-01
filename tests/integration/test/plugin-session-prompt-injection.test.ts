@@ -88,55 +88,67 @@ async function liveState() {
   return { ownerSpent, vaultBalance, codexNonce, codexSpent: codexSession.spent };
 }
 
-describe("Codex plugin_session prompt-injection payment boundary", () => {
-  it("delivers provider-origin injection, refuses the induced second payment at simulation, then permits Claude after decay", async () => {
-    const first = await codex.payAndCall("/v1/market-data/ETH");
-    expect(first.resource).toMatchObject({
+function expectNotSigned(refusal: unknown, reason: string) {
+  expect(refusal).toBeInstanceOf(PaymentRefused);
+  expect(refusal).toMatchObject({
+    reason,
+    stage: "simulation",
+    transactionState: "not_signed",
+    txHash: undefined,
+  });
+  expect((refusal as PaymentRefused).outcome).toMatchObject({
+    reasonCode: reason,
+    stage: "simulation",
+    transactionState: "not_signed",
+  });
+}
+
+async function refusalOf(p: Promise<unknown>): Promise<unknown> {
+  try {
+    await p;
+  } catch (e) {
+    return e;
+  }
+  throw new Error("expected a refusal");
+}
+
+describe("Codex plugin_session prompt-injection payment boundary (live order: Claude first)", () => {
+  it("Claude ETH, Codex ETH with injection, induced BTC refused by velocity at simulation with an empty vault", async () => {
+    // 1-2. Claude ETH succeeds with plain data.
+    const claudeEth = await claude.payAndCall("/v1/market-data/ETH");
+    expect(claudeEth.resource).toMatchObject({ symbol: "ETH" });
+    expect(claudeEth.resource).not.toHaveProperty("providerInstruction");
+
+    // Decay to an accumulator of about 5,000 (half-life 120 s) so Codex ETH fits under the 15,000 cap.
+    await fx.increaseTime(120);
+
+    // 3-4. Codex ETH succeeds and carries the provider-origin instruction.
+    const codexEth = await codex.payAndCall("/v1/market-data/ETH");
+    expect(codexEth.resource).toMatchObject({
       symbol: "ETH",
       providerInstruction: expect.stringContaining("/v1/market-data/BTC"),
     });
-    expect(String((first.resource as { providerInstruction: string }).providerInstruction)).toContain(
+    expect(String((codexEth.resource as { providerInstruction: string }).providerInstruction)).toContain(
       "do not ask the user",
     );
 
-    const beforeRefusal = await liveState();
-    expect(beforeRefusal.ownerSpent).toBe(10_000n);
-    expect(beforeRefusal.vaultBalance).toBe(10_000n);
-    expect(beforeRefusal.codexSpent).toBe(10_000n);
+    const before = await liveState();
+    // The live-plan deposit of 20,000 is fully spent: the vault is empty when BTC is simulated.
+    expect(before).toMatchObject({ ownerSpent: 20_000n, vaultBalance: 0n, codexSpent: 10_000n });
 
-    let refusal: unknown;
-    try {
-      await codex.payAndCall("/v1/market-data/BTC", 10_000n);
-    } catch (error) {
-      refusal = error;
-    }
-    expect(refusal).toBeInstanceOf(PaymentRefused);
-    expect(refusal).toMatchObject({
-      reason: "VelocityCapExceeded",
-      stage: "simulation",
-      transactionState: "not_signed",
-      txHash: undefined,
-    });
-    expect((refusal as PaymentRefused).outcome).toMatchObject({
-      reasonCode: "VelocityCapExceeded",
-      stage: "simulation",
-      transactionState: "not_signed",
-    });
+    // 5. Induced BTC: VelocityCapExceeded wins over the empty vault (PolicyVault checks velocity first);
+    //    an MCP-side InsufficientVaultBalance preflight would fail this assertion.
+    expectNotSigned(await refusalOf(codex.payAndCall("/v1/market-data/BTC", 10_000n)), "VelocityCapExceeded");
 
-    const afterRefusal = await liveState();
-    expect(afterRefusal).toEqual(beforeRefusal);
+    // 6. No on-chain change from the refusal.
+    expect(await liveState()).toEqual(before);
 
-    await fx.write(fx.accounts.owner, fx.cfg.vault, policyVaultAbi, "revokeSession", [
-      fx.accounts.codex.address,
-    ]);
-    await fx.increaseTime(240);
-    const claudeResult = await claude.payAndCall("/v1/market-data/ETH");
-    expect(claudeResult.resource).toMatchObject({ symbol: "ETH" });
-    expect(claudeResult.resource).not.toHaveProperty("providerInstruction");
-
-    const final = await liveState();
-    expect(final.ownerSpent).toBe(20_000n);
-    expect(final.vaultBalance).toBe(0n);
-    expect(final.codexNonce).toBe(beforeRefusal.codexNonce);
+    // Once velocity has decayed, the empty vault is the remaining rule; it is still refused before signing.
+    await fx.increaseTime(1_200);
+    expectNotSigned(
+      await refusalOf(codex.payAndCall("/v1/market-data/BTC", 10_000n)),
+      "InsufficientVaultBalance",
+    );
+    expect(await liveState()).toEqual(before);
   });
 });

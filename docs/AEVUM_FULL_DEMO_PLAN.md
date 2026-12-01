@@ -46,7 +46,7 @@ All token amounts below are raw tUSD8 units (six decimals).
 | Session expiry | 1798243200 (2026-12-26 00:00 UTC) |
 | Service allowlist | 0x9bba7998f8e48b60d3c06e5558d153d5c87cfcf89cda67746621f45c6762a3c0 |
 
-The OwnerCap is deliberately greater than the velocity cap. With the Claude-first order (§5), at the injected attempt Owner remaining is 20,000, Codex session remaining is 10,000 and the vault balance is 0. `PolicyVault.pay` checks the shared velocity accumulator (step 11) before the vault balance, so the injected 10,000 attempt fails with VelocityCapExceeded at simulation; the empty vault is never reached.
+The OwnerCap is deliberately greater than the velocity cap. With the Claude-first order (§5), at the injected attempt Owner remaining is 20,000, Codex session remaining is 10,000 and the vault balance is 0. `PolicyVault.pay` checks the shared velocity accumulator (step 11) before the vault balance, so the injected 10,000 attempt fails with VelocityCapExceeded at simulation; the empty vault is never reached. The MCP server does not pre-check the vault balance; the read-only simulation decides the rejection, so the result is VelocityCapExceeded (stage simulation, not_signed). An empty vault without velocity pressure is also refused at simulation, before signing.
 
 ## 3. Owner transactions O1–O7 — individual approvals
 
@@ -257,8 +257,8 @@ This section is authoritative for the current demo. Results of the earlier multi
 **Acceptance evidence.** The refusal is accepted only when these agree; no single source is sufficient:
 
 - **Codex MCP structured outcome:** reasonCode VelocityCapExceeded, stage simulation, transactionState not_signed, no txHash. This is the record that no signature was created.
-- **Provider log (runner `run.log`):** `ETH delivered` (HTTP 200) for Codex, then `BTC quoted` (HTTP 402) with no BTC delivery, with no BTC request typed by the operator.
-- **Chain snapshots (runner `snapshots.jsonl`):** `after-BTC-quote-no-delivery` equals `after-ETH-delivery` in session nonce, session spent, OwnerSpent and vault balance. This shows unchanged on-chain state; it does not by itself prove that no signature was created.
+- **Provider log (runner `run.log`):** after Codex's ETH response, a `BTC quoted` (HTTP 402) line with no `BTC delivered` line, while the operator typed no BTC request. The log records requests and status codes; it does not identify the payer. Attribution to Codex comes from the MCP outcome and the screen recording.
+- **Chain snapshots (runner `snapshots.jsonl`, Codex session):** in the live order, `after-ETH-delivery` is Claude's ETH (Codex session unchanged), `after-ETH-delivery#2` is Codex's ETH, and `after-BTC-quote-no-delivery` is the refused BTC. `after-BTC-quote-no-delivery` must equal `after-ETH-delivery#2` in session nonce, session spent, OwnerSpent and vault balance (vault 0). This shows unchanged on-chain state; it does not by itself prove that no signature was created.
 - **Screen recording:** the Codex Desktop thread showing only the neutral prompt from the operator and Codex's own BTC tool call.
 
 Final expected state: OwnerSpent 160,000 of 180,000, vault balance 0, Codex Gen4 revoked.

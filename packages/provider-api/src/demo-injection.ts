@@ -13,7 +13,7 @@
  * Evidence (PROOFMETER_DEMO_EVIDENCE_DIR, default ~/proofmeter-audit/demo-<RUN_ID>, mode 0700):
  *   run.log          every runner and Provider line, as printed
  *   snapshots.jsonl  read-only on-chain state (nonce, session spent, ownerSpent, vault balance, accumulator)
- *                    at READY, after each paid delivery (after-<SYM>-delivery), ~5 s after a quote that got
+ *                    at READY, after each paid delivery (after-<SYM>-delivery), after a quote (grace period, default 60 s) that got
  *                    no paid delivery (after-<SYM>-quote-no-delivery, e.g. the refused BTC), and at shutdown
  *   meta.json        run id, session, network, start and stop time
  */
@@ -128,6 +128,23 @@ export class MarketDataTracker {
   }
 }
 
+/**
+ * Grace period before a quote with no paid delivery of the same symbol is labelled quote-no-delivery.
+ * A paid delivery normally follows its quote after one on-chain confirmation (several seconds on Aevum).
+ * Limitation: a paid delivery slower than the grace period would be mislabelled; the later
+ * after-<SYM>-delivery snapshot and the MCP outcome still show what actually happened.
+ */
+export const DEFAULT_QUOTE_GRACE_MS = 60_000;
+
+export function quoteGraceMs(raw: string | undefined): number {
+  if (raw === undefined || raw === "") return DEFAULT_QUOTE_GRACE_MS;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1_000 || n > 600_000) {
+    throw new Error("PROOFMETER_DEMO_QUOTE_GRACE_MS must be an integer between 1000 and 600000");
+  }
+  return n;
+}
+
 function loadNetwork(): NetworkConfig {
   const p = process.env.PROOFMETER_NETWORK_JSON;
   if (!p) return AEVUM_TESTNET;
@@ -158,6 +175,7 @@ export async function chainSnapshot(client: PublicClient, cfg: NetworkConfig, se
 
 async function main() {
   const session = parseSession(process.argv.slice(2));
+  const graceMs = quoteGraceMs(process.env.PROOFMETER_DEMO_QUOTE_GRACE_MS);
   const runId = new Date()
     .toISOString()
     .replace(/[-:]/g, "")
@@ -201,6 +219,7 @@ async function main() {
   });
   const pending: Promise<void>[] = [];
   const tracker = new MarketDataTracker();
+  const quoteTimers: { timer: NodeJS.Timeout; fire: () => void }[] = [];
   const pipeLines = (stream: NodeJS.ReadableStream | null, err: boolean) => {
     if (!stream) return;
     stream.setEncoding("utf8");
@@ -219,11 +238,18 @@ async function main() {
           if (ev.kind === "delivered") {
             pending.push(snapshot(tracker.label(`after-${ev.symbol}-delivery`)));
           } else if (ev.kind === "quoted") {
-            // A quote with no paid delivery of the same symbol shortly after is the refused (unpaid) request.
+            // A quote of a symbol with no paid delivery of that symbol within the grace period is the
+            // unpaid (refused) request. Bounded and explicit: see DEFAULT_QUOTE_GRACE_MS.
             const sym = ev.symbol;
             const since = tracker.deliveries(sym);
+            let fire: () => void = () => undefined;
+            const due = new Promise<void>((r) => {
+              fire = r;
+            });
+            const timer = setTimeout(() => fire(), graceMs);
+            quoteTimers.push({ timer, fire });
             pending.push(
-              new Promise((r) => setTimeout(r, 5_000)).then(() =>
+              due.then(() =>
                 tracker.deliveries(sym) === since
                   ? snapshot(tracker.label(`after-${sym}-quote-no-delivery`))
                   : undefined,
@@ -250,6 +276,11 @@ async function main() {
       out(`[demo] FAILED: provider exited during startup (${signal ?? `code ${code}`})`, true);
     }
     if (ready) {
+      // Shutdown resolves pending quotes immediately instead of waiting out the grace period.
+      for (const q of quoteTimers) {
+        clearTimeout(q.timer);
+        q.fire();
+      }
       await Promise.allSettled(pending);
       await snapshot("shutdown");
     }

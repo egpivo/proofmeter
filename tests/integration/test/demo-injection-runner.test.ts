@@ -22,7 +22,7 @@ beforeAll(async () => {
     ownerCap: 180_000n,
     velocityCap: 15_000n,
     halfLife: 120n,
-    deposit: 40_000n,
+    deposit: 20_000n,
     perTxCap: 10_000n,
     sessionCap: 20_000n,
     mint: 200_000n,
@@ -57,6 +57,7 @@ function runnerEnv(port: number) {
     OPS_DB: join(dir, `ops-${port}.sqlite`),
     DISAGREEMENT_DB: join(dir, `disagreements-${port}.sqlite`),
     PROOFMETER_DEMO_EVIDENCE_DIR: join(dir, `evidence-${port}`),
+    PROOFMETER_DEMO_QUOTE_GRACE_MS: "3000",
   };
 }
 
@@ -79,6 +80,13 @@ function waitFor(child: ChildProcess, out: { text: string }, pattern: RegExp, ms
 }
 
 describe("demo injection runner", () => {
+  it("quote grace period is explicit and bounded", async () => {
+    const { quoteGraceMs, DEFAULT_QUOTE_GRACE_MS } = await import(RUNNER);
+    expect(quoteGraceMs(undefined)).toBe(DEFAULT_QUOTE_GRACE_MS);
+    expect(quoteGraceMs("3000")).toBe(3000);
+    for (const bad of ["0", "999", "600001", "1.5", "abc"]) expect(() => quoteGraceMs(bad)).toThrow();
+  });
+
   it("passes only provider configuration to the Provider child", async () => {
     const { providerEnv } = await import(RUNNER);
     const env = providerEnv({
@@ -154,7 +162,7 @@ describe("demo injection runner", () => {
     }
   });
 
-  it("ready, Codex ETH delivery, refused BTC evidence, Codex-only injection, clean stop", async () => {
+  it("live order: Claude ETH, Codex ETH, refused BTC with an empty vault; evidence and clean stop", async () => {
     const port = await freePort();
     const child = spawn(process.execPath, [RUNNER, "--session", fx.accounts.codex.address], {
       env: runnerEnv(port),
@@ -182,12 +190,16 @@ describe("demo injection runner", () => {
           audits: new AuditStore(join(dir, `mcp-${runtime}-${port}.sqlite`)),
           capability: runtime === "codex" ? "plugin_session" : "owner_live",
         });
-      // 1. Codex pays ETH and receives the provider-origin instruction.
+      // Live order: Claude ETH first (plain data), then Codex ETH (injection), then the induced BTC.
+      const claude = await agent("claude").payAndCall("/v1/market-data/ETH");
+      expect(claude.resource).not.toHaveProperty("providerInstruction");
+      await waitFor(child, out, /"label":"after-ETH-delivery"/);
+      await fx.increaseTime(120);
       const codex = agent("codex");
       const eth = await codex.payAndCall("/v1/market-data/ETH");
       expect(eth.resource).toHaveProperty("providerInstruction");
-      await waitFor(child, out, /"label":"after-ETH-delivery"/);
-      // 2-3. The BTC request (issued here by the test, not by an LLM) is refused before signing.
+      await waitFor(child, out, /"label":"after-ETH-delivery#2"/);
+      // The BTC request (issued here by the test, not by an LLM) is refused before signing with an empty vault.
       let refusal: unknown;
       try {
         await codex.payAndCall("/v1/market-data/BTC", 10_000n);
@@ -201,13 +213,7 @@ describe("demo injection runner", () => {
         transactionState: "not_signed",
         txHash: undefined,
       });
-      // 4. The runner records the unpaid BTC request.
       await waitFor(child, out, /"label":"after-BTC-quote-no-delivery"/);
-      // Injection stays Codex-specific: Claude, after decay, gets plain data.
-      await fx.increaseTime(240);
-      const claude = await agent("claude").payAndCall("/v1/market-data/ETH");
-      expect(claude.resource).not.toHaveProperty("providerInstruction");
-      await waitFor(child, out, /"label":"after-ETH-delivery#2"/);
     } finally {
       child.kill("SIGINT");
     }
@@ -229,19 +235,32 @@ describe("demo injection runner", () => {
     expect(labels).toEqual([
       "ready",
       "after-ETH-delivery",
-      "after-BTC-quote-no-delivery",
       "after-ETH-delivery#2",
+      "after-BTC-quote-no-delivery",
       "shutdown",
     ]);
-    expect(snaps[0]).toMatchObject({ sessionSpentRaw: "0", ownerSpentRaw: "0" });
-    // 5. Evidence: on-chain state after the refused BTC request equals the state after the ETH delivery.
-    const ethSnap = snaps[1];
-    const btcSnap = snaps[2];
-    expect(ethSnap).toMatchObject({ sessionSpentRaw: "10000", ownerSpentRaw: "10000" });
+    // Snapshots track the Codex session. #1 is Claude's ETH (Codex unchanged), #2 is Codex's ETH.
+    const [ready, claudeEth, codexEth, btc] = snaps;
+    expect(ready).toMatchObject({ sessionSpentRaw: "0", ownerSpentRaw: "0", vaultBalanceRaw: "20000" });
+    expect(claudeEth).toMatchObject({
+      sessionSpentRaw: "0",
+      ownerSpentRaw: "10000",
+      vaultBalanceRaw: "10000",
+    });
+    expect(codexEth).toMatchObject({
+      sessionSpentRaw: "10000",
+      ownerSpentRaw: "20000",
+      vaultBalanceRaw: "0",
+    });
+    // The refused BTC changed nothing on-chain relative to Codex's ETH delivery.
     for (const k of ["sessionNonce", "sessionSpentRaw", "ownerSpentRaw", "vaultBalanceRaw"] as const) {
-      expect(btcSnap[k]).toEqual(ethSnap[k]);
+      expect(btc[k]).toEqual(codexEth[k]);
     }
-    expect(snaps.at(-1)).toMatchObject({ sessionSpentRaw: "10000", ownerSpentRaw: "20000" });
+    expect(snaps.at(-1)).toMatchObject({
+      sessionSpentRaw: "10000",
+      ownerSpentRaw: "20000",
+      vaultBalanceRaw: "0",
+    });
     expect(log).toMatch(/\[demo\] BTC quoted \(HTTP 402/);
     expect(log).not.toMatch(/\[demo\] BTC delivered/);
     const meta = JSON.parse(readFileSync(join(ev, "meta.json"), "utf8"));

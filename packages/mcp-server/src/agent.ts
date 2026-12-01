@@ -686,7 +686,7 @@ export class ProofMeterAgent {
     if (!isAddressEqual(payee, q.payee as Address)) refuse("payee_mismatch", "preflight");
 
     const v = { address: cfg.vault, abi: policyVaultAbi } as const;
-    const [s, allowed, ownerCap, ownerSpent, balance, used, block] = await Promise.all([
+    const [s, allowed, ownerCap, ownerSpent, used, block] = await Promise.all([
       publicClient.readContract({ ...v, functionName: "getSession", args: [signer.address] }),
       publicClient.readContract({
         ...v,
@@ -695,12 +695,6 @@ export class ProofMeterAgent {
       }),
       publicClient.readContract({ ...v, functionName: "ownerCap" }),
       publicClient.readContract({ ...v, functionName: "ownerSpent" }),
-      publicClient.readContract({
-        address: cfg.token,
-        abi: erc20Abi,
-        functionName: "balanceOf",
-        args: [cfg.vault],
-      }),
       publicClient.readContract({
         ...v,
         functionName: "isRequestIdUsed",
@@ -717,9 +711,11 @@ export class ProofMeterAgent {
     if (s.spent + amount > s.sessionCap) refuse("SessionCapExceeded", "preflight");
     if (ownerSpent + amount > ownerCap) refuse("OwnerCapExceeded", "preflight");
     if (used) refuse("DuplicateRequestId", "preflight");
-    if (balance < amount) refuse("InsufficientVaultBalance", "preflight");
+    // The vault balance is deliberately not pre-checked here: PolicyVault.pay checks velocity before the
+    // vault balance, so the read-only simulation below is the authority for which rule rejects first.
+    // An insufficient balance still refuses at stage "simulation", before any signing.
 
-    // 5. simulate the exact payment (catches velocity and anything else the vault enforces)
+    // 5. simulate the exact payment (catches velocity, vault balance and anything else the vault enforces)
     const args = [
       q.serviceId as Hex,
       q.requestId as Hex,

@@ -94,7 +94,7 @@ describe("plugin packaging", () => {
     };
     expect(cm.mcpServers["proofmeter-codex"].type).toBe("stdio");
     expect(cm.mcpServers["proofmeter-codex"].args).toEqual(["server/launch.mjs", "codex"]);
-    expect(cm.mcpServers["proofmeter-codex"].cwd).toBe("${PLUGIN_ROOT}");
+    expect(cm.mcpServers["proofmeter-codex"].cwd).toBe("./");
     expect(cm.mcpServers["proofmeter-codex"].env.PROOFMETER_PLUGIN_SESSION_FILE).toBe(
       ["$", "{PLUGIN_DATA}/session.json"].join(""),
     );

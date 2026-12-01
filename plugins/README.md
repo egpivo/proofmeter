@@ -65,7 +65,7 @@ The Codex plugin manifest uses a relative launch entry:
       "type": "stdio",
       "command": "node",
       "args": ["server/launch.mjs", "codex"],
-      "cwd": "${PLUGIN_ROOT}",
+      "cwd": "./",
       "env": {
         "PROOFMETER_PLUGIN_SESSION_FILE": "${PLUGIN_DATA}/session.json",
         "PROOFMETER_PLUGIN_PAYMENT": "1"

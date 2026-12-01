@@ -18,7 +18,7 @@ The earlier in-thread spawn and get_budget check were not native Codex Desktop p
 
 ## C. New Codex payment Plugin acceptance
 
-**Status: implementation prepared; installed Desktop checkpoint not yet performed.** This is not a claim that native Codex Desktop has passed.
+**Status: installed Desktop checkpoint PASSED on 2026-12-01 with cwd `./` (attempt 2 of 3).** Attempt 1 (`.`): Desktop never registered the MCP server. Attempt 2 (`./`): Desktop launched `node server/launch.mjs codex` with cwd = installed plugin root, expanded `PLUGIN_ROOT`/`PLUGIN_DATA`, `proofmeter-codex` status `ready`, and a `get_budget` call returned the Codex session (runtime `codex`). Attempt 3 was not run. Evidence: `~/proofmeter-audit/codex-desktop-checkpoint-20261201/`.
 
 ### C1. Approved build
 

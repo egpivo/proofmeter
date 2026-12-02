@@ -14,6 +14,11 @@
       "types": "./dist/node/index.d.ts",
       "default": "./dist/node/index.js"
     },
+    "./demo-evidence": {
+      "source": "./src/demo-evidence.ts",
+      "types": "./dist/demo-evidence.d.ts",
+      "default": "./dist/demo-evidence.js"
+    },
     "./compat": {
       "source": "./src/compat/index.ts",
       "types": "./dist/compat/index.d.ts",

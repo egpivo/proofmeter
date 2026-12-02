@@ -8,6 +8,8 @@
     "test": "vitest run",
     "demo:local": "node --experimental-strip-types scripts/local-demo.ts",
     "demo:adversarial": "node --experimental-strip-types --no-warnings scripts/adversarial-demo.ts",
+    "demo:adversarial-dashboard": "node --experimental-strip-types --no-warnings scripts/adversarial-dashboard.ts",
+    "demo:evidence-aevum": "node --experimental-strip-types --no-warnings scripts/demo-evidence-aevum.ts",
     "demo:velocity": "node --experimental-strip-types scripts/velocity-demo.ts",
     "preflight:aevum": "node --experimental-strip-types --no-warnings scripts/aevum-preflight.ts",
     "purchase:claude": "node --experimental-strip-types --no-warnings scripts/claude-purchase.ts",

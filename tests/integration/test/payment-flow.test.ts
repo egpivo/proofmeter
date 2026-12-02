@@ -117,6 +117,7 @@ beforeAll(async () => {
 
   const mk = (acct: Account, runtime: string) =>
     new ProofMeterAgent({
+      capability: "owner_live",
       cfg: fx.cfg,
       publicClient: fx.publicClient,
       signer: injectedAccountSigner(acct),
@@ -329,6 +330,7 @@ describe("Claude and Codex through the MCP agent", () => {
 
   it("fails closed on a provider that points at the wrong vault", async () => {
     const evil = new ProofMeterAgent({
+      capability: "owner_live",
       cfg: { ...fx.cfg, vault: fx.cfg.registry },
       publicClient: fx.publicClient,
       signer: injectedAccountSigner(fx.accounts.codex),
@@ -342,6 +344,7 @@ describe("Claude and Codex through the MCP agent", () => {
 
   it("refuses to sign on Aevum (live signing disabled by default)", async () => {
     const live = new ProofMeterAgent({
+      capability: "owner_live",
       cfg: { ...fx.cfg, chainId: 44005 },
       publicClient: fx.publicClient,
       signer: injectedAccountSigner(fx.accounts.codex),
@@ -393,6 +396,7 @@ describe("velocity preflight telemetry", () => {
       });
       await p2.listen({ port: 0, host: "127.0.0.1" });
       const agent = new ProofMeterAgent({
+        capability: "owner_live",
         cfg: f2.cfg,
         publicClient: f2.publicClient,
         signer: injectedAccountSigner(f2.accounts.codex),

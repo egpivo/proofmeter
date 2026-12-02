@@ -181,6 +181,7 @@ export PROOFMETER_RUNTIME=claude PROOFMETER_SESSION_ADDRESS=0xaFF4162a1227330994
 export PROOFMETER_SIGNER=keystore PROOFMETER_KEYSTORE_PATH=$HOME/.foundry/keystores/pm-claude
 export PROOFMETER_KEYSTORE_PASSWORD_FILE=$HOME/.proofmeter/secrets/pm-claude.password
 export PROOFMETER_ENABLE_LIVE_SIGNING=44005
+export PROOFMETER_CAPABILITY=owner_live  # required: the server refuses to start when unset
 ```
 
 Then use **either** route. They run the same MCP server and signer, but they are different clients:

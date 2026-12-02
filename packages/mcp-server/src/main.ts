@@ -14,7 +14,11 @@ import { DisagreementLedger, TelemetryStore } from "@proofmeter/shared/node";
 import { type Address, createPublicClient, http, isAddress, isAddressEqual, type PublicClient } from "viem";
 import { ProofMeterAgent } from "./agent.js";
 import { AuditStore } from "./audit-store.js";
-import { assertSignerCapabilityConsistency } from "./capability.js";
+import {
+  assertSignerCapabilityConsistency,
+  type ProofmeterCapability,
+  usesPaymentJournal,
+} from "./capability.js";
 import { keystoreSessionSigner } from "./keystore-signer.js";
 import { bindSessionDatabase } from "./session-binding.js";
 import { anvilUnlockedSigner, readOnlyPluginSigner, type SessionSigner } from "./signer.js";
@@ -33,7 +37,8 @@ const FORBIDDEN_SIGNERS: Address[] = [
  *   PROOFMETER_NETWORK_JSON     NetworkConfig JSON path (defaults to Aevum Testnet, read-only)
  *   PROOFMETER_PROVIDER_URL     Provider API base URL (default http://127.0.0.1:8402)
  *   PROOFMETER_CAPABILITY       plugin_readonly | plugin_session | owner_live (execution policy;
- *                               not inferred from RUNTIME or SIGNER). Unset = owner_live.
+ *                               not inferred from RUNTIME or SIGNER). REQUIRED: unset, empty or
+ *                               unknown values refuse to start (no owner_live fallback).
  *                               plugin_session is Codex-only and requires the keystore session signer
  *                               plus the Aevum live-signing opt-in. Unknown values fail closed.
  *   MCP_DB / OPS_DB             SQLite paths. Every process of one session key MUST use the same MCP_DB:
@@ -65,9 +70,9 @@ async function main() {
     process.env.PROOFMETER_CAPABILITY,
     runtime,
   );
-  const pluginReadonly = capability === "plugin_readonly";
   const pluginSession = capability === "plugin_session";
-  const pluginManaged = pluginReadonly || pluginSession;
+  // Plugin-managed capabilities never mkdir ~/.proofmeter paths or create session bindings.
+  const pluginManaged = isPluginManaged(capability);
   const cfgPath = process.env.PROOFMETER_NETWORK_JSON;
   const cfg: NetworkConfig = cfgPath
     ? (() => {
@@ -125,28 +130,38 @@ async function main() {
     transport: http(cfg.rpcUrl),
   }) as PublicClient;
   const signer = await buildSigner(cfg, publicClient, addr as Address, capability);
-  const agent = pluginReadonly
-    ? new ProofMeterAgent({
+  const providerUrl = process.env.PROOFMETER_PROVIDER_URL ?? "http://127.0.0.1:8402";
+  let agent: ProofMeterAgent;
+  switch (capability) {
+    case "plugin_readonly":
+      agent = new ProofMeterAgent({
         cfg,
         publicClient,
         signer,
         runtime,
-        providerUrl: process.env.PROOFMETER_PROVIDER_URL ?? "http://127.0.0.1:8402",
-        capability: "plugin_readonly",
+        providerUrl,
+        capability,
         mcpDbPath: mcpDb,
-      })
-    : new ProofMeterAgent({
+      });
+      break;
+    case "plugin_session":
+    case "owner_live":
+      agent = new ProofMeterAgent({
         cfg,
         publicClient,
         signer,
         runtime,
-        providerUrl: process.env.PROOFMETER_PROVIDER_URL ?? "http://127.0.0.1:8402",
-        capability: pluginSession ? "plugin_session" : "owner_live",
+        providerUrl,
+        capability,
         audits: new AuditStore(mcpDb),
         telemetry: new TelemetryStore(opsDb),
         disagreements: new DisagreementLedger(ledgerDb, { mustNotAlias: [mcpDb, opsDb] }),
       });
-  if (!pluginReadonly) {
+      break;
+    default:
+      throw new Error(`unsupported ProofMeter capability ${String(capability satisfies never)}`);
+  }
+  if (usesPaymentJournal(capability)) {
     // Reconcile any payment left unresolved by a previous process (never signs or broadcasts).
     try {
       const open = await agent.reconcilePending();
@@ -162,11 +177,23 @@ async function main() {
   await createMcpServer(agent).connect(new StdioServerTransport());
 }
 
+function isPluginManaged(capability: ProofmeterCapability): boolean {
+  switch (capability) {
+    case "plugin_readonly":
+    case "plugin_session":
+      return true;
+    case "owner_live":
+      return false;
+    default:
+      throw new Error(`unsupported ProofMeter capability ${String(capability satisfies never)}`);
+  }
+}
+
 async function buildSigner(
   cfg: NetworkConfig,
   client: PublicClient,
   addr: Address,
-  capability: "plugin_readonly" | "plugin_session" | "owner_live",
+  capability: ProofmeterCapability,
 ): Promise<SessionSigner> {
   const mode = process.env.PROOFMETER_SIGNER ?? "anvil-unlocked";
   if (mode === "readonly") return readOnlyPluginSigner(addr);

@@ -99,6 +99,7 @@ async function startMcp() {
       PROOFMETER_NETWORK_JSON: netJson,
       PROOFMETER_PROVIDER_URL: providerUrl,
       PROOFMETER_RUNTIME: "claude",
+      PROOFMETER_CAPABILITY: "owner_live",
       PROOFMETER_SESSION_ADDRESS: ks.address,
       PROOFMETER_SIGNER: "keystore",
       PROOFMETER_KEYSTORE_PATH: ks.keystorePath,

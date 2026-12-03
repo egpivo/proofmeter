@@ -233,6 +233,13 @@ export function readSessionFile(file, expectedRuntime) {
     if (new Set(all).size !== 3) {
       throw new Error("proofmeter plugin: sessionAddress, vaultAddress and ownerAddress must all differ");
     }
+    // a multi-tenant descriptor must be the complete v2 form for Aevum (legacy single-vault form unchanged)
+    if (j.schema !== "proofmeter.codex-session/v2") {
+      throw new Error('proofmeter plugin: a tenant descriptor needs schema "proofmeter.codex-session/v2"');
+    }
+    if (j.chainId !== 44005) {
+      throw new Error("proofmeter plugin: a tenant descriptor needs chainId 44005");
+    }
   }
   return { addr, mcpDb, opsDb, vault, owner };
 }

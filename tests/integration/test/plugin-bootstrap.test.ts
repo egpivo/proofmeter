@@ -102,6 +102,8 @@ describe("Codex plugin session bootstrap", () => {
   it("refuses descriptors that are not v2 public-address-only Aevum descriptors", () => {
     for (const bad of [
       { ...V2, chainId: 1 },
+      (({ schema: _s, ...rest }) => rest)(V2), // missing schema
+      (({ chainId: _c, ...rest }) => rest)(V2), // missing chainId
       { ...V2, schema: "proofmeter.codex-session/v9" },
       { ...V2, privateKey: "0x00" },
       { sessionAddress: SESSION }, // v1: no tenant vault
@@ -113,6 +115,16 @@ describe("Codex plugin session bootstrap", () => {
         JSON.stringify(bad),
       ).toThrow();
     }
+  });
+
+  it("refuses an existing sessions registry that is group/world writable", () => {
+    const s = setup();
+    const reg = join(s.home, ".proofmeter", "sessions");
+    mkdirSync(reg, { recursive: true });
+    chmodSync(reg, 0o777);
+    expect(() => bs.bootstrapCodexSession({ descriptor: s.file, home: s.home })).toThrow(
+      /group\/world writable/,
+    );
   });
 
   it("refuses an existing plugin-data directory that is not 0700; dry-run writes nothing", () => {

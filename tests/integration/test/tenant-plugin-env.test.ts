@@ -72,7 +72,14 @@ describe("M4 Codex descriptor: vault and Owner from session.json only", () => {
     expect(env.PROOFMETER_TENANT_VAULT).toBeUndefined();
     expect(env.PROOFMETER_TENANT_OWNER).toBeUndefined();
     const v2 = codexEnv(
-      { runtime: "codex", sessionAddress: SESSION, vaultAddress: VAULT, ownerAddress: OWNER },
+      {
+        schema: "proofmeter.codex-session/v2",
+        runtime: "codex",
+        sessionAddress: SESSION,
+        vaultAddress: VAULT,
+        ownerAddress: OWNER,
+        chainId: 44005,
+      },
       { PROOFMETER_TENANT_VAULT: "0x3333333333333333333333333333333333333333" },
     );
     v2.run();
@@ -86,6 +93,16 @@ describe("M4 Codex descriptor: vault and Owner from session.json only", () => {
     [{ vaultAddress: SESSION, ownerAddress: OWNER }, /must all differ/],
     [{ vaultAddress: VAULT, ownerAddress: SESSION }, /must all differ/],
     [{ vaultAddress: VAULT, ownerAddress: OWNER, ownerPrivateKey: "0xabc" }, /secret fields/],
+    [{ vaultAddress: VAULT, ownerAddress: OWNER, chainId: 44005 }, /schema/],
+    [{ vaultAddress: VAULT, ownerAddress: OWNER, schema: "proofmeter.codex-session/v2" }, /chainId 44005/],
+    [
+      { vaultAddress: VAULT, ownerAddress: OWNER, schema: "proofmeter.codex-session/v2", chainId: 1 },
+      /chainId 44005/,
+    ],
+    [
+      { vaultAddress: VAULT, ownerAddress: OWNER, schema: "proofmeter.codex-session/v1", chainId: 44005 },
+      /schema/,
+    ],
   ])("invalid descriptor %j is refused", (extra, err) => {
     const { run } = codexEnv({ runtime: "codex", sessionAddress: SESSION, ...extra });
     expect(run).toThrow(err);

@@ -38,10 +38,11 @@ export function bootstrapCodexSession({
   if (!descriptor) throw new Error("bootstrap: --descriptor <session.json> is required");
   const raw = readFileSync(descriptor, "utf8");
   const j = JSON.parse(raw);
-  if (j.schema !== undefined && j.schema !== "proofmeter.codex-session/v2")
-    throw new Error(`bootstrap: unsupported descriptor schema ${j.schema}`);
-  if (j.chainId !== undefined && j.chainId !== AEVUM_CHAIN_ID)
-    throw new Error(`bootstrap: descriptor chainId ${j.chainId} is not ${AEVUM_CHAIN_ID}`);
+  // bootstrap is only for multi-tenant sessions: the COMPLETE v2 descriptor is required
+  if (j.schema !== "proofmeter.codex-session/v2")
+    throw new Error(`bootstrap: descriptor schema must be proofmeter.codex-session/v2 (got ${j.schema})`);
+  if (j.chainId !== AEVUM_CHAIN_ID)
+    throw new Error(`bootstrap: descriptor chainId must be ${AEVUM_CHAIN_ID} (got ${j.chainId})`);
   const d = readSessionFile(descriptor, "codex"); // the plugin's own validation (addresses, no secrets)
   if (!d.vault)
     throw new Error("bootstrap: descriptor must name vaultAddress and ownerAddress (multi-tenant v2)");
@@ -62,6 +63,13 @@ export function bootstrapCodexSession({
     if (existsSync(dir)) {
       const st = lstatSync(dir);
       if (!st.isDirectory()) throw new Error(`bootstrap: ${dir} exists and is not a directory`);
+      const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
+      if (uid !== undefined && st.uid !== uid)
+        throw new Error(`bootstrap: ${dir} must be owned by uid ${uid}`);
+      if (st.mode & 0o022)
+        throw new Error(
+          `bootstrap: ${dir} must not be group/world writable (fix it yourself: chmod go-w ${dir})`,
+        );
       if (dir === data && (st.mode & 0o777) !== 0o700)
         throw new Error(`bootstrap: ${dir} must be mode 0700 (fix it yourself: chmod 700 ${dir})`);
       continue;

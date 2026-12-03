@@ -211,6 +211,8 @@ async function main() {
   const child = spawn(process.execPath, [server], {
     env: {
       ...providerEnv(process.env),
+      // the injection demo is the single-vault Provider; the mode must be explicit (no implicit default)
+      PROOFMETER_PROVIDER_MODE: "single-vault",
       PORT: port,
       PROOFMETER_DEMO_PROMPT_INJECTION: "1",
       PROOFMETER_DEMO_PROMPT_INJECTION_SESSION: session,

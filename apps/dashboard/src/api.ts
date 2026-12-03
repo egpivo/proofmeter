@@ -7,8 +7,19 @@ import type {
   OpsVisuals,
 } from "@proofmeter/shared";
 
-async function get<T>(path: string): Promise<T> {
-  const r = await fetch(path);
+/** Optional bearer token source (tenant Dashboard). Without it, behaviour is unchanged (local ops API). */
+export interface ApiAuth {
+  getToken: () => Promise<string>;
+  /** Base URL of the tenant API (default: same origin). */
+  base?: string;
+}
+
+async function fetchJson<T>(path: string, auth?: ApiAuth): Promise<T> {
+  const r = auth
+    ? await fetch(`${auth.base ?? ""}${path}`, {
+        headers: { authorization: `Bearer ${await auth.getToken()}` },
+      })
+    : await fetch(path);
   if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`);
   return (await r.json()) as T;
 }
@@ -22,7 +33,8 @@ export interface DashboardData {
   timeline: OpsTimeline;
 }
 
-export async function loadDashboard(): Promise<DashboardData> {
+export async function loadDashboard(auth?: ApiAuth): Promise<DashboardData> {
+  const get = <T>(path: string) => fetchJson<T>(path, auth);
   const [overview, s, r, summaries, visuals, timeline] = await Promise.all([
     get<OpsOverview>("/ops/overview"),
     get<{ sessions: OpsSession[] }>("/ops/sessions"),

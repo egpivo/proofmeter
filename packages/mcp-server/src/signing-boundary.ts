@@ -239,6 +239,43 @@ export const AEVUM_POLICY_VAULT_EXPECTATION: RuntimeExpectation = Object.freeze(
   policyVaultExpectation(AEVUM_POLICY_VAULT_INPUTS, AEVUM_POLICY_VAULT_BUILD),
 );
 
+/** A reviewer's own PolicyVault, as recorded by the verified Tenant Registry (never model or Provider input). */
+export interface TenantVaultIdentity {
+  vault: Address;
+  /** The tenant's proven Owner wallet; must be the vault's `owner` immutable (its deployer). */
+  owner: Address;
+}
+
+/**
+ * H2 expectation for a tenant's PolicyVault. Only `vault` and `owner` vary; the chain, tUSD8, the
+ * ServiceRegistry, the EIP-712 name/version and the committed build (runtime length + masked keccak) are
+ * fixed to the committed Aevum deployment. Every signature still re-checks eth_chainId, the masked
+ * runtime and EVERY immutable (owner, token, registry, cachedThis, cachedChainId, domain separator), so a
+ * vault deployed from other code, with another token or registry, or owned by anyone else is refused.
+ */
+export function tenantPolicyVaultExpectation(t: TenantVaultIdentity): RuntimeExpectation {
+  if (!isAddress(t.vault) || !isAddress(t.owner)) throw new Error("tenant vault and owner must be addresses");
+  const vault = getAddress(t.vault);
+  const owner = getAddress(t.owner);
+  const zero = "0x0000000000000000000000000000000000000000";
+  if (vault === zero || owner === zero) throw new Error("tenant vault and owner must be non-zero");
+  if (vault === owner) throw new Error("tenant vault and owner must differ");
+  return Object.freeze(
+    policyVaultExpectation(
+      {
+        chainId: AEVUM_POLICY_VAULT_INPUTS.chainId,
+        token: AEVUM_POLICY_VAULT_INPUTS.token,
+        registry: AEVUM_POLICY_VAULT_INPUTS.registry,
+        eip712Name: AEVUM_POLICY_VAULT_INPUTS.eip712Name,
+        eip712Version: AEVUM_POLICY_VAULT_INPUTS.eip712Version,
+        vault,
+        owner,
+      },
+      AEVUM_POLICY_VAULT_BUILD,
+    ),
+  );
+}
+
 /** Minimal EIP-1193 style request function (a viem client's `request` satisfies it). */
 export interface BoundaryRpc {
   request(args: { method: string; params?: unknown[] }): Promise<unknown>;

@@ -85,6 +85,12 @@ export async function revokeWithInjectedWallet(p: {
   );
   const final = checkRevokeAuthorization({ ...base, confirmed });
   if (!final.ok) throw new Error(final.reason);
+  // The wallet may have switched account or chain while the confirmation dialog was open: read both again
+  // from the wallet (no prompt) immediately before sending, and refuse on any change.
+  const [nowAccount] = await wallet.getAddresses();
+  const nowChainId = await wallet.getChainId();
+  if (!nowAccount || !isAddressEqual(nowAccount, account as Address) || nowChainId !== chainId)
+    throw new Error("The wallet account or network changed during confirmation; nothing was sent.");
   const txHash = await wallet.writeContract({
     account: account as Address,
     chain: null,

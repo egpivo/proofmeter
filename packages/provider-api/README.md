@@ -34,7 +34,7 @@ A Fastify provider that sells deterministic demo market data through an **x402-s
 ## Run
 ```bash
 pnpm build
-PROOFMETER_NETWORK_JSON=.proofmeter/local-network.json PORT=8402 node packages/provider-api/dist/server.js
+PROOFMETER_PROVIDER_MODE=single-vault PROOFMETER_NETWORK_JSON=.proofmeter/local-network.json PORT=8402 node packages/provider-api/dist/server.js
 ```
 Without `PROOFMETER_NETWORK_JSON` it targets the frozen Aevum Testnet deployment (read-only).
 

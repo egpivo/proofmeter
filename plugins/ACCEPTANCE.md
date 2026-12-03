@@ -40,6 +40,8 @@ The installed Codex Desktop must actually start the local MCP process. An in-thr
 
 **Owner-approved session descriptor (2026-12-01).** `${PLUGIN_DATA}/session.json` is the minimal descriptor `{"runtime":"codex","sessionAddress":"0x..."}`, mode 0600, regular file. It is intentionally **not** byte-identical to the canonical `~/.proofmeter/plugin-sessions/codex.json`: payment mode rejects descriptors that carry `mcpDb`/`opsDb`, and the journal paths are fixed by the plugin. The M2 journal and session binding are unchanged.
 
+**Multi-tenant descriptor (2026-12-03).** For a tenant vault, `${PLUGIN_DATA}/session.json` is the v2 descriptor served by `GET /api/codex-descriptor` (`schema`, `sessionAddress`, `vaultAddress`, `ownerAddress`, `chainId` 44005, `note`; public addresses only). A new session's journal and binding are created once by the Owner with `node plugins/shared/bootstrap-session.mjs --descriptor <file> --install ${PLUGIN_DATA}/session.json` (O_EXCL; nothing existing is overwritten; keystore and password are never read). Acceptance additionally checks: the MCP refuses to start when the vault's on-chain `owner()` differs from `ownerAddress`, and on chain 44005 when the network config's token, registry or decimals differ from the pinned deployment.
+
 At the same checkpoint, confirm that PROOFMETER_PLUGIN_SESSION_FILE=${PLUGIN_DATA}/session.json reaches the MCP process and that the MCP reads the public session address from that exact file. Payment mode fails closed if the placeholder is unresolved, the file is missing, or the session address does not match.
 
 If none of the three cwd spellings launches on the installed Desktop by end of 2026-12-01, switch to fallback A on 2026-12-02. No further attempts.

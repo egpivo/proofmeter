@@ -6,12 +6,21 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import {
   AEVUM_CHAIN_ID,
   AEVUM_TESTNET,
+  assertPinnedAevumConfig,
   chainFor,
   type NetworkConfig,
   policyVaultAbi,
 } from "@proofmeter/shared";
 import { DisagreementLedger, TelemetryStore } from "@proofmeter/shared/node";
-import { type Address, createPublicClient, http, isAddress, isAddressEqual, type PublicClient } from "viem";
+import {
+  type Address,
+  createPublicClient,
+  getAddress,
+  http,
+  isAddress,
+  isAddressEqual,
+  type PublicClient,
+} from "viem";
 import { ProofMeterAgent } from "./agent.js";
 import { AuditStore } from "./audit-store.js";
 import {
@@ -22,7 +31,12 @@ import {
 import { keystoreSessionSigner } from "./keystore-signer.js";
 import { bindSessionDatabase } from "./session-binding.js";
 import { anvilUnlockedSigner, readOnlyPluginSigner, type SessionSigner } from "./signer.js";
-import { AEVUM_POLICY_VAULT_EXPECTATION, createLiveSigningBoundary } from "./signing-boundary.js";
+import {
+  AEVUM_POLICY_VAULT_EXPECTATION,
+  createLiveSigningBoundary,
+  type TenantVaultIdentity,
+  tenantPolicyVaultExpectation,
+} from "./signing-boundary.js";
 
 /** Never usable as a session signer: the Aevum Owner and the mainnet-linked funding faucet. */
 const FORBIDDEN_SIGNERS: Address[] = [
@@ -74,12 +88,19 @@ async function main() {
   // Plugin-managed capabilities never mkdir ~/.proofmeter paths or create session bindings.
   const pluginManaged = isPluginManaged(capability);
   const cfgPath = process.env.PROOFMETER_NETWORK_JSON;
-  const cfg: NetworkConfig = cfgPath
+  const baseCfg: NetworkConfig = cfgPath
     ? (() => {
         const j = JSON.parse(readFileSync(cfgPath, "utf8"));
         return { ...j, deploymentBlock: BigInt(j.deploymentBlock) };
       })()
     : AEVUM_TESTNET;
+  // Multi-tenant (Model A): the reviewer's own vault, from their Plugin Data session.json only (plugin-env
+  // strips these variables from the outside environment). Only the vault changes; token, registry and
+  // chain stay those of the network config, and H2 re-verifies the vault identity before every signature.
+  const tenant = tenantVaultFromEnv(process.env);
+  const cfg: NetworkConfig = tenant ? { ...baseCfg, vault: tenant.vault } : baseCfg;
+  // Aevum: token, registry and decimals must be the pinned deployment's (quote/preflight/verification read them)
+  assertPinnedAevumConfig(cfg);
   if (pluginSession) {
     if (
       cfg.chainId !== AEVUM_CHAIN_ID ||
@@ -129,7 +150,7 @@ async function main() {
     chain: chainFor(cfg),
     transport: http(cfg.rpcUrl),
   }) as PublicClient;
-  const signer = await buildSigner(cfg, publicClient, addr as Address, capability);
+  const signer = await buildSigner(cfg, publicClient, addr as Address, capability, tenant);
   const providerUrl = process.env.PROOFMETER_PROVIDER_URL ?? "http://127.0.0.1:8402";
   let agent: ProofMeterAgent;
   switch (capability) {
@@ -189,11 +210,28 @@ function isPluginManaged(capability: ProofmeterCapability): boolean {
   }
 }
 
+/** Both or neither; distinct addresses; never the session itself. */
+function tenantVaultFromEnv(env: NodeJS.ProcessEnv): TenantVaultIdentity | undefined {
+  const vault = env.PROOFMETER_TENANT_VAULT;
+  const owner = env.PROOFMETER_TENANT_OWNER;
+  if (vault === undefined && owner === undefined) return undefined;
+  if (!vault || !owner || !isAddress(vault) || !isAddress(owner))
+    throw new Error("PROOFMETER_TENANT_VAULT and PROOFMETER_TENANT_OWNER must both be public addresses");
+  const session = env.PROOFMETER_SESSION_ADDRESS ?? "";
+  if (
+    isAddressEqual(vault, owner) ||
+    (isAddress(session) && (isAddressEqual(session, vault) || isAddressEqual(session, owner)))
+  )
+    throw new Error("tenant vault, tenant owner and session address must all differ");
+  return { vault: getAddress(vault), owner: getAddress(owner) };
+}
+
 async function buildSigner(
   cfg: NetworkConfig,
   client: PublicClient,
   addr: Address,
   capability: ProofmeterCapability,
+  tenant?: TenantVaultIdentity,
 ): Promise<SessionSigner> {
   const mode = process.env.PROOFMETER_SIGNER ?? "anvil-unlocked";
   if (mode === "readonly") return readOnlyPluginSigner(addr);
@@ -212,14 +250,23 @@ async function buildSigner(
   // H2: on Aevum every signature passes the live signing boundary. The vault is pinned to the committed
   // deployment record; a network config naming any other vault is refused here.
   let liveBoundary: ReturnType<typeof createLiveSigningBoundary> | undefined;
+  // Multi-tenant: the declared Owner must be the vault's on-chain owner (H2 re-checks the immutable per signature).
+  if (tenant && !isAddressEqual(vaultOwner, tenant.owner))
+    throw new Error("tenant vault's on-chain owner() is not the declared tenant Owner; refusing to start");
   if (cfg.chainId === AEVUM_CHAIN_ID) {
-    if (!isAddressEqual(cfg.vault, AEVUM_POLICY_VAULT_EXPECTATION.address))
-      throw new Error("configured vault is not the PolicyVault pinned by deployments/aevum-testnet.json");
+    const expectation = tenant ? tenantPolicyVaultExpectation(tenant) : AEVUM_POLICY_VAULT_EXPECTATION;
+    if (!isAddressEqual(cfg.vault, expectation.address))
+      throw new Error(
+        tenant
+          ? "configured vault is not the tenant vault"
+          : "configured vault is not the PolicyVault pinned by deployments/aevum-testnet.json",
+      );
     // dedicated client: no retries, no caching; every request is a fresh RPC call
     const rpc = createPublicClient({ chain: chainFor(cfg), transport: http(cfg.rpcUrl, { retryCount: 0 }) });
     liveBoundary = createLiveSigningBoundary({
       rpc: { request: (a) => rpc.request(a as never) },
       expectedSigner: addr,
+      expectation,
     });
   }
   return keystoreSessionSigner({

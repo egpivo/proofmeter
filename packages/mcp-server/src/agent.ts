@@ -575,7 +575,12 @@ export class ProofMeterAgent {
 
     // 1-2. request the resource and expect HTTP 402. Redirects are never followed: a 3xx is not a 402
     // and is refused, so a Provider (or anything in front of it) cannot move us to another origin.
-    const first = await f(url, { redirect: "manual" });
+    // Multi-tenant quote binding: the vault comes from this agent's own validated config (cfg.vault) and
+    // the session is this signer; neither is ever taken from tool arguments or the model.
+    const first = await f(url, {
+      redirect: "manual",
+      headers: { [PAYMENT_HEADERS.vault]: cfg.vault, [PAYMENT_HEADERS.session]: signer.address },
+    });
     if (first.status !== 402)
       throw new PaymentRefused("expected_http_402", "preflight", `got ${first.status}`);
     const parsed = PaymentRequiredBodySchema.safeParse(await first.json());

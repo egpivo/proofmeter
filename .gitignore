@@ -27,3 +27,6 @@ coverage/
 *.sqlite-*
 .proofmeter/
 .playwright-mcp/
+
+# Generated demo evidence (local only)
+apps/dashboard/public/demo/

@@ -368,6 +368,7 @@ describe("keystore signer end to end on anvil", () => {
       forbiddenAddresses: [fx.accounts.owner.address],
     });
     const agent = new ProofMeterAgent({
+      capability: "owner_live",
       cfg: fx.cfg,
       publicClient: fx.publicClient,
       signer,

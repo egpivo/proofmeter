@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import { assertSignerCapabilityConsistency, parseProofmeterCapability } from "../src/capability.js";
 
 describe("parseProofmeterCapability", () => {
-  it("defaults unset to owner_live", () => {
-    expect(parseProofmeterCapability(undefined)).toBe("owner_live");
-    expect(parseProofmeterCapability("")).toBe("owner_live");
+  it("fails closed when unset or empty (no owner_live fallback)", () => {
+    expect(() => parseProofmeterCapability(undefined)).toThrow(/PROOFMETER_CAPABILITY is required/);
+    expect(() => parseProofmeterCapability("")).toThrow(/PROOFMETER_CAPABILITY is required/);
   });
   it("accepts explicit modes", () => {
     expect(parseProofmeterCapability("plugin_readonly")).toBe("plugin_readonly");
@@ -31,12 +31,24 @@ describe("assertSignerCapabilityConsistency", () => {
       /requires PROOFMETER_CAPABILITY=plugin_readonly/,
     );
   });
-  it("keeps Owner Live signer combinations", () => {
-    expect(assertSignerCapabilityConsistency(undefined, undefined)).toBe("owner_live");
-    expect(assertSignerCapabilityConsistency("anvil-unlocked", undefined)).toBe("owner_live");
+  it("keeps Owner Live signer combinations when owner_live is explicit", () => {
+    expect(assertSignerCapabilityConsistency(undefined, "owner_live")).toBe("owner_live");
     expect(assertSignerCapabilityConsistency("anvil-unlocked", "owner_live")).toBe("owner_live");
     expect(assertSignerCapabilityConsistency("keystore", "owner_live")).toBe("owner_live");
-    expect(assertSignerCapabilityConsistency("keystore", undefined)).toBe("owner_live");
+    expect(assertSignerCapabilityConsistency("keystore", "owner_live", "codex")).toBe("owner_live");
+  });
+  it("refuses an unset capability for every non-readonly signer", () => {
+    for (const signer of [undefined, "anvil-unlocked", "keystore"]) {
+      expect(() => assertSignerCapabilityConsistency(signer, undefined)).toThrow(
+        /PROOFMETER_CAPABILITY is required/,
+      );
+      expect(() => assertSignerCapabilityConsistency(signer, "")).toThrow(
+        /PROOFMETER_CAPABILITY is required/,
+      );
+      expect(() => assertSignerCapabilityConsistency(signer, "remote_readonly", "codex")).toThrow(
+        /unknown PROOFMETER_CAPABILITY/,
+      );
+    }
   });
   it("rejects plugin_readonly with a live signer", () => {
     expect(() => assertSignerCapabilityConsistency("keystore", "plugin_readonly")).toThrow(

@@ -62,6 +62,7 @@ const provider = buildProviderApp({
 await provider.listen({ port: 8402, host: "127.0.0.1" });
 const agent = (address: Address, runtime: string) =>
   new ProofMeterAgent({
+    capability: "owner_live",
     cfg: fx.cfg,
     publicClient: fx.publicClient,
     signer: anvilUnlockedSigner(address),

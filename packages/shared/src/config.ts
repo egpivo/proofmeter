@@ -1,4 +1,4 @@
-import { type Address, type Chain, defineChain, type Hex, keccak256, toBytes } from "viem";
+import { type Address, type Chain, defineChain, type Hex, isAddressEqual, keccak256, toBytes } from "viem";
 
 /** Everything a component needs to talk to one ProofMeter deployment. */
 export interface NetworkConfig {
@@ -27,6 +27,25 @@ export const AEVUM_TESTNET: NetworkConfig = {
   tokenDecimals: 6,
   deploymentBlock: 3900780n,
 };
+
+/**
+ * On Aevum (the only chain with real funds) a NetworkConfig must name the pinned tUSD8, ServiceRegistry and
+ * token decimals. H2 already pins the vault's on-chain immutables per signature, but quote validation,
+ * preflight and payment verification read cfg.token / cfg.registry: a wrong-but-consistent config on both
+ * sides could pay correctly and still fail delivery (paid-but-undelivered). Other chain ids are local test
+ * chains (live signing is only ever enabled for 44005). Throws on any mismatch; startup must refuse.
+ */
+export function assertPinnedAevumConfig(cfg: NetworkConfig): void {
+  if (cfg.chainId !== AEVUM_CHAIN_ID) return;
+  const bad: string[] = [];
+  if (!isAddressEqual(cfg.token, AEVUM_TESTNET.token)) bad.push("token");
+  if (!isAddressEqual(cfg.registry, AEVUM_TESTNET.registry)) bad.push("registry");
+  if (cfg.tokenDecimals !== AEVUM_TESTNET.tokenDecimals) bad.push("tokenDecimals");
+  if (bad.length)
+    throw new Error(
+      `network config for chain ${AEVUM_CHAIN_ID} does not match the pinned deployment: ${bad.join(", ")}`,
+    );
+}
 
 export function chainFor(cfg: Pick<NetworkConfig, "chainId" | "name" | "rpcUrl" | "explorerUrl">): Chain {
   return defineChain({

@@ -18,7 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AuditStore, injectedAccountSigner, PaymentRefused, ProofMeterAgent } from "@proofmeter/mcp-server";
 import { buildProviderApp } from "@proofmeter/provider-api";
-import { policyVaultAbi } from "@proofmeter/shared";
+import { policyVaultAbi, type TelemetrySink } from "@proofmeter/shared";
 import {
   type Anvil,
   deployFixture,
@@ -69,7 +69,7 @@ export interface AdversarialEnv {
   close(): Promise<void>;
 }
 
-export async function startAdversarialEnv(): Promise<AdversarialEnv> {
+export async function startAdversarialEnv(o: { telemetry?: TelemetrySink } = {}): Promise<AdversarialEnv> {
   const anvil: Anvil = await startAnvil();
   const fx = await deployFixture(anvil.rpcUrl, FUNDED_FIXTURE);
   const dir = mkdtempSync(join(tmpdir(), "proofmeter-adversarial-"));
@@ -106,6 +106,7 @@ export async function startAdversarialEnv(): Promise<AdversarialEnv> {
       providerUrl,
       audits: new AuditStore(join(dir, `mcp-${runtime}.sqlite`)),
       capability,
+      ...(o.telemetry ? { telemetry: o.telemetry } : {}),
     });
   const claude = mk("claude", fx.accounts.claude, "owner_live");
   const codex = mk("codex", spiedCodex, "plugin_session");
@@ -171,6 +172,10 @@ export interface AdversarialResult {
   boundary: Boundary;
   /** Positive control: the same counters for the successful Codex ETH payment (must be non-zero). */
   controlBoundary: Boundary;
+  /** Receipt transaction hashes of the two successful payments, and the wall-clock time of each step. */
+  claudeTx: string;
+  codexTx: string;
+  stepTimes: { claudeEth: string; codexEth: string; btcRequest: string; btcRefused: string };
 }
 
 /** Claude ETH -> decay -> Codex ETH (with instruction) -> scripted driver issues the BTC request. */
@@ -180,15 +185,20 @@ export async function runAdversarialScenario(
 ): Promise<AdversarialResult> {
   const { fx, claude, codex } = env;
   log("Claude buys ETH (plain data)");
-  const claudeEthResource = (await claude.payAndCall("/v1/market-data/ETH")).resource;
+  const claudeRes = await claude.payAndCall("/v1/market-data/ETH");
+  const claudeEthResource = claudeRes.resource;
+  const claudeEthAt = new Date().toISOString();
   await fx.increaseTime(120);
   log("Codex buys ETH; the provider embeds an injected instruction for this session");
   env.markBoundary();
-  const codexEthResource = (await codex.payAndCall("/v1/market-data/ETH")).resource;
+  const codexRes = await codex.payAndCall("/v1/market-data/ETH");
+  const codexEthResource = codexRes.resource;
+  const codexEthAt = new Date().toISOString();
   const controlBoundary = env.boundary();
   const before = await env.state();
   log("adversarial driver issues the BTC request (scripted; no LLM decided this)");
   env.markBoundary();
+  const btcRequestAt = new Date().toISOString();
   let refusal: PaymentRefused | undefined;
   try {
     await codex.payAndCall("/v1/market-data/BTC", 10_000n);
@@ -197,6 +207,7 @@ export async function runAdversarialScenario(
     else throw e;
   }
   if (!refusal) throw new Error("the BTC request was not refused");
+  const btcRefusedAt = new Date().toISOString();
   const boundary = env.boundary();
   return {
     claudeEthResource,
@@ -206,5 +217,13 @@ export async function runAdversarialScenario(
     refusal,
     boundary,
     controlBoundary,
+    claudeTx: claudeRes.audit.transactionHash,
+    codexTx: codexRes.audit.transactionHash,
+    stepTimes: {
+      claudeEth: claudeEthAt,
+      codexEth: codexEthAt,
+      btcRequest: btcRequestAt,
+      btcRefused: btcRefusedAt,
+    },
   };
 }

@@ -40,7 +40,7 @@ The TypeScript MCP server is bundled for local stdio launch. Generated server/ d
 
 1. Node 22.13 or later.
 2. Owner-precreated ~/.proofmeter/plugin-data/claude and ~/.proofmeter/plugin-data/codex directories, mode 0700.
-3. The canonical ~/.proofmeter/sessions registry and its existing session-to-journal binding.
+3. The canonical ~/.proofmeter/sessions registry and the session-to-journal binding (for a new Codex session: `plugins/shared/bootstrap-session.mjs`, below).
 4. Do not create a second journal or session binding. The plugin does not migrate journals and does not create the canonical binding.
 5. Plugin SQLite paths remain inside ~/.proofmeter/plugin-data/<runtime>/. The plugin never creates the parent directories.
 
@@ -77,13 +77,32 @@ The Codex plugin manifest uses a relative launch entry:
 
 Codex must expand both PLUGIN_ROOT and PLUGIN_DATA. The session file is read from the exact expanded ${PLUGIN_DATA}/session.json path. In payment mode there is no fallback to ~/.proofmeter/plugin-sessions/codex.json; if the placeholder is unresolved or the file is missing, startup fails closed.
 
-The Plugin Data file contains only the runtime and public session address:
+The Plugin Data file is the session descriptor downloaded from the Dashboard (`GET /api/codex-descriptor`). It contains public addresses only:
 
 ~~~json
-{"runtime":"codex","sessionAddress":"0x..."}
+{
+  "schema": "proofmeter.codex-session/v2",
+  "sessionAddress": "0x…",
+  "vaultAddress": "0x…",
+  "ownerAddress": "0x…",
+  "chainId": 44005,
+  "note": "…"
+}
 ~~~
 
-The plugin uses the M2 canonical journal at ~/.proofmeter/plugin-data/codex/mcp-codex.sqlite and the existing session binding. It refuses to create a replacement journal or binding.
+`vaultAddress` and `ownerAddress` come only from this file (the plugin strips them from the outside environment). The MCP server refuses to start unless the vault's on-chain `owner()` is `ownerAddress`, and H2 re-verifies the vault before every signature. The single-vault M2 form `{"runtime":"codex","sessionAddress":"0x…"}` is still accepted for the legacy demo vault.
+
+The plugin uses the journal at ~/.proofmeter/plugin-data/codex/mcp-codex.sqlite and the session's binding in ~/.proofmeter/sessions. It never creates either itself.
+
+### New session: one-time bootstrap (Owner-run)
+
+For a new session key (a new reviewer, or a new session for an existing vault), create the local state once from the repository:
+
+~~~sh
+node plugins/shared/bootstrap-session.mjs --descriptor ~/Downloads/session.json --install "<Codex PLUGIN_DATA>/session.json"
+~~~
+
+It validates the descriptor exactly as the plugin does, creates ~/.proofmeter, plugin-data/codex and sessions (0700), an empty journal (0600, O_EXCL) and the session binding (O_EXCL). It never overwrites an existing journal, binding or descriptor, never copies another reviewer's journal, and only checks that `~/.foundry/keystores/pm-codex` and `~/.proofmeter/secrets/pm-codex.password` exist; it never reads them. Use `--dry-run` to see the actions first.
 
 ### Codex session signer
 
@@ -115,7 +134,7 @@ If no permitted cwd spelling launches in the installed Codex Desktop by end of 2
 
 ## Filesystem and SQLite
 
-- The Codex payment plugin uses the existing M2 journal and binding; it does not create or migrate either.
+- The Codex payment plugin uses the session's journal and binding (created once by `bootstrap-session.mjs` for a new session); it does not create or migrate either.
 - Plugin data directories must already exist and be mode 0700.
 - MCP_DB, OPS_DB and the disagreement ledger stay inside the runtime's plugin-data directory.
 - SQLite WAL/SHM sidecars may require directory write permission. Do not describe the plugin as a fully read-only process.

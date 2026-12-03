@@ -69,6 +69,7 @@ beforeAll(async () => {
   });
   const agent = (acct: (typeof fx.accounts)["claude"], runtime: string) =>
     new ProofMeterAgent({
+      capability: "owner_live",
       cfg: fx.cfg,
       publicClient: fx.publicClient,
       signer: injectedAccountSigner(acct),

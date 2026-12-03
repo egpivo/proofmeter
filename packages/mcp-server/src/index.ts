@@ -43,6 +43,8 @@ export {
   policyVaultImmutableValues,
   type RuntimeExpectation,
   SigningBoundaryRefusal,
+  type TenantVaultIdentity,
+  tenantPolicyVaultExpectation,
   verifyRuntimeCode,
 } from "./signing-boundary.js";
 export { createMcpServer } from "./tools.js";

@@ -345,6 +345,35 @@ describe("M5/M8 provider and cross-tenant refusals", () => {
     // exactly one payment for that requestId
     expect(quotes().filter((x) => x.request_id === (e.requestId as string).toLowerCase())).toHaveLength(1);
   });
+  it("registry temporarily locked after payment: claim gets 503 (retryable), never a dispute; same claim delivers later", async () => {
+    let lock: DatabaseSync | undefined;
+    const claimStatuses: number[] = [];
+    const locking: typeof fetch = async (input, init) => {
+      const h = new Headers(init?.headers);
+      if (h.has(PAYMENT_HEADERS.txHash) && !lock) {
+        // the payment is on chain; now the tenant API holds the registry's write lock
+        lock = new DatabaseSync(regPath);
+        lock.exec("BEGIN EXCLUSIVE");
+      }
+      const r = await fetch(input, init);
+      if (h.has(PAYMENT_HEADERS.txHash)) claimStatuses.push(r.status);
+      return r;
+    };
+    const agent = agentFor(A.vault, A.session, "a-registry-locked", locking);
+    const e = await refusal(agent.payAndCall("/v1/market-data/SOL"));
+    expect(e.txHash).toMatch(/^0x/);
+    expect(claimStatuses.length).toBeGreaterThan(0);
+    expect(new Set(claimStatuses)).toEqual(new Set([503]));
+    // the paid quote is still claimable (not refused, not delivered)
+    expect(quotes().find((q) => q.request_id === (e.requestId as string).toLowerCase())?.status).not.toBe(
+      "delivered",
+    );
+    lock?.exec("ROLLBACK");
+    lock?.close();
+    const r = await agent.recoverPayment(e.requestId as string, e.txHash as string);
+    expect(r.audit.transactionHash.toLowerCase()).toBe((e.txHash as string).toLowerCase());
+    expect(quotes().filter((x) => x.request_id === (e.requestId as string).toLowerCase())).toHaveLength(1);
+  }, 90_000);
   it("9. revoked sessions cannot pay: registry revocation stops quotes; on-chain revocation stops signing", async () => {
     // on-chain revocation only (registry still lists it): the agent's simulation refuses before signing
     await wait(

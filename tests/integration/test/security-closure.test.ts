@@ -5,10 +5,12 @@
  *  F1  the hosted services refuse over-permissive database files and create new ones 0640.
  *  T5  the Provider's registry reader does not treat a suspended vault (or its sessions) as registered.
  */
+
 import { type ChildProcess, spawn } from "node:child_process";
 import { chmodSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import {
   AEVUM_POLICY_VAULT_INPUTS,
@@ -16,7 +18,11 @@ import {
   tenantPolicyVaultExpectation,
   verifyRuntimeCode,
 } from "@proofmeter/mcp-server";
-import { tenantRegistryReader } from "@proofmeter/provider-api";
+import {
+  REGISTRY_BUSY_TIMEOUT_MS,
+  RegistryUnavailableError,
+  tenantRegistryReader,
+} from "@proofmeter/provider-api";
 import { AEVUM_TESTNET, policyVaultAbi } from "@proofmeter/shared";
 import {
   POLICY_VAULT_CREATION_CODE,
@@ -310,6 +316,19 @@ describe("T5 Provider registry reader excludes suspended vaults", () => {
     expect(reader.isActiveSession(vault, session)).toBe(false);
     reg.clearSuspension(vault);
     expect(reader.isRegisteredVault(vault)).toBe(true);
+    // unknown is a decision (false); a locked or missing registry is "unavailable", never false
+    expect(reader.isRegisteredVault(getAddress(`0x${"ef".repeat(20)}`))).toBe(false);
+    const lock = new DatabaseSync(p);
+    lock.exec("BEGIN EXCLUSIVE");
+    const t0 = Date.now();
+    expect(() => reader.isActiveSession(vault, session)).toThrow(RegistryUnavailableError);
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(REGISTRY_BUSY_TIMEOUT_MS - 100); // busy_timeout waited
+    lock.exec("ROLLBACK");
+    lock.close();
+    expect(reader.isActiveSession(vault, session)).toBe(true);
     reg.close();
-  });
+    expect(() => tenantRegistryReader(join(dir, "absent.sqlite")).isRegisteredVault(vault)).toThrow(
+      RegistryUnavailableError,
+    );
+  }, 20_000);
 });

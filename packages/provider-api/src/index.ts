@@ -13,4 +13,8 @@ export {
   resolveProviderMode,
 } from "./mode.js";
 export { QuoteStore } from "./store.js";
-export { tenantRegistryReader } from "./tenant-registry.js";
+export {
+  REGISTRY_BUSY_TIMEOUT_MS,
+  RegistryUnavailableError,
+  tenantRegistryReader,
+} from "./tenant-registry.js";

@@ -160,11 +160,21 @@ const isTxHash = (v: unknown): v is Hex => typeof v === "string" && isHex(v) && 
 const nowIso = () => new Date().toISOString();
 
 /** Provider error body: legacy `error` field plus the shared outcome envelope (Issue #13 §4). */
+/** A tenant-registry read: a decision (true/false) or "unavailable" (never conflated with "not registered"). */
+function registryCheck(fn: () => boolean): boolean | "unavailable" {
+  try {
+    return fn();
+  } catch {
+    return "unavailable";
+  }
+}
+
 function pe(code: string, extra: Record<string, unknown> = {}, requestId?: string, txHash?: string) {
   const state: TransactionState =
     code === "payment_not_confirmed" ||
     code === "verification_unavailable" ||
-    code === "settlement_evidence_pending"
+    code === "settlement_evidence_pending" ||
+    code === "registry_unavailable"
       ? "pending"
       : code === "settlement_evidence_disagreement"
         ? "reconciliation_required" // paid on chain (RPC-verified) but not corroborated: hold, never re-pay
@@ -311,11 +321,21 @@ export function buildProviderApp(o: ProviderOptions): FastifyInstance {
             return reply.code(400).send(pe("vault_and_session_required"));
           quoteVault = getAddress(hv);
           quoteSession = getAddress(hs);
-          if (!o.multiVault.isRegisteredVault(quoteVault)) {
+          const mv = o.multiVault;
+          const vaultOk = registryCheck(() => mv.isRegisteredVault(quoteVault));
+          const sessionOk =
+            vaultOk === true
+              ? registryCheck(() => mv.isActiveSession(quoteVault, quoteSession as Address))
+              : vaultOk;
+          if (vaultOk === "unavailable" || sessionOk === "unavailable") {
+            record("blocked", { reason: "registry_unavailable", session: quoteSession });
+            return reply.code(503).send(pe("registry_unavailable"));
+          }
+          if (!vaultOk) {
             record("blocked", { reason: "unknown_vault", session: quoteSession });
             return reply.code(403).send(pe("unknown_vault"));
           }
-          if (!o.multiVault.isActiveSession(quoteVault, quoteSession)) {
+          if (!sessionOk) {
             record("blocked", { reason: "unknown_session", session: quoteSession });
             return reply.code(403).send(pe("unknown_session"));
           }
@@ -423,7 +443,16 @@ export function buildProviderApp(o: ProviderOptions): FastifyInstance {
         }
         const qv = getAddress(quote.vault);
         const qs = getAddress(quote.session);
-        if (!o.multiVault.isRegisteredVault(qv) || !o.multiVault.isActiveSession(qv, qs)) {
+        const mv = o.multiVault;
+        const vaultOk = registryCheck(() => mv.isRegisteredVault(qv));
+        const active = vaultOk === true ? registryCheck(() => mv.isActiveSession(qv, qs)) : vaultOk;
+        if (active === "unavailable") {
+          // NOT a refusal: the payment may already be on chain. 503 lets the agent retry the same claim
+          // (same requestId + txHash) once the registry is readable; nothing is recorded as delivered.
+          record("blocked", { requestId, txHash, reason: "registry_unavailable", session: qs });
+          return reply.code(503).send(pe("registry_unavailable", {}, requestId, txHash));
+        }
+        if (!active) {
           record("blocked", { requestId, txHash, reason: "tenant_session_inactive", session: qs });
           return reply.code(403).send(pe("tenant_session_inactive", {}, requestId, txHash));
         }

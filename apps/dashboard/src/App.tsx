@@ -17,8 +17,8 @@ const SOURCE_LABEL: Record<SummaryItem["source"], string> = {
  * answers for the caller's own vault only; `onRevoked` lets the tenant API record an on-chain revocation.
  */
 /** The Revoke control is offered only for an active session and never in a read-only (viewer) Dashboard. */
-export function canOfferRevoke(status: string, readOnly: boolean | undefined): boolean {
-  return status === "active" && readOnly !== true;
+export function canOfferRevoke(s: { status: string }, readOnly: boolean | undefined): boolean {
+  return s.status === "active" && readOnly !== true;
 }
 
 export function App(
@@ -183,7 +183,7 @@ export function App(
                 <td>{formatTime(s.expiry)}</td>
                 <td className={`status ${s.status}`}>{s.status}</td>
                 <td>
-                  {canOfferRevoke(s.status, props.readOnly) && (
+                  {canOfferRevoke(s, props.readOnly) && (
                     <button type="button" onClick={() => revoke(s)}>
                       Revoke…
                     </button>

@@ -130,3 +130,12 @@ export function assertSignerCapabilityConsistency(
       return unsupportedCapability(capability);
   }
 }
+
+/** Optional per-process payment signature fuse (PROOFMETER_MAX_SIGNATURES_PER_PROCESS). Unset: no limit. */
+export function maxSignaturesFromEnv(raw: string | undefined): { maxSignatures?: number } {
+  if (raw === undefined || raw === "") return {};
+  const n = Number(raw);
+  if (!/^[0-9]+$/.test(raw) || !Number.isInteger(n) || n < 1 || n > 1000)
+    throw new Error("PROOFMETER_MAX_SIGNATURES_PER_PROCESS must be an integer from 1 to 1000");
+  return { maxSignatures: n };
+}

@@ -8,6 +8,7 @@ import { POLICY_VAULT_CREATION_CODE } from "./policy-vault-creation.generated.js
 import { RegistryError, type TenantRegistry } from "./registry.js";
 import type { SiweConfig } from "./siwe.js";
 import {
+  ChainUnavailableError,
   type ExpectationFor,
   type FinalityPolicy,
   isSessionRevokedOnChain,
@@ -86,6 +87,7 @@ const STATUS: Record<string, number> = {
   vault_already_registered: 409,
   session_already_registered: 409,
   registry_unavailable: 503,
+  chain_unavailable: 503,
   deploy_tx_already_registered: 409,
   active_session_exists: 409,
   tenant_conflict: 409,
@@ -229,12 +231,18 @@ export function buildTenantApi(o: TenantApiOptions): FastifyInstance {
     const p = principal(req);
     const t = o.registry.activeTenant(p);
     if (!t.ownerAddress) throw new RegistryError("owner_not_proven");
+    const deployTx = str(body(req).deployTx, "deployTx");
+    const owner = t.ownerAddress;
+    // a verification decision is only ever a RegistryError; any other failure (RPC transport) is retryable
     const v = await verifyVaultDeployment(o.client, {
       chainId: o.cfg.chainId,
-      owner: t.ownerAddress,
-      deployTx: str(body(req).deployTx, "deployTx"),
+      owner,
+      deployTx,
       expectationFor: o.expectationFor,
       finality: o.finality,
+    }).catch((e: unknown) => {
+      if (e instanceof RegistryError) throw e;
+      throw new ChainUnavailableError("chain read failed");
     });
     const rec = o.registry.registerVault(p, v);
     o.deployments?.markVerified(rec.vaultAddress);

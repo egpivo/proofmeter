@@ -28,6 +28,41 @@ export interface FinalityPolicy {
 }
 export const DEFAULT_FINALITY: FinalityPolicy = { tags: ["finalized", "safe"], confirmations: 12 };
 
+/**
+ * True only when an RPC error says the block TAG itself is unsupported (a JSON-RPC error object with
+ * method-not-found / invalid-params / unknown-block semantics). Timeouts, HTTP 429/5xx, rate limits and any
+ * other transport failure are NOT "unsupported": T5 must never fall back to a weaker rule because the RPC
+ * could not answer. Mirrored by apps/dashboard/src/tenant/finality.ts (an integration test checks parity).
+ */
+export function isUnsupportedBlockTagError(e: unknown): boolean {
+  for (let cur: unknown = e, depth = 0; cur && typeof cur === "object" && depth < 8; depth++) {
+    const x = cur as {
+      code?: unknown;
+      status?: unknown;
+      details?: unknown;
+      message?: unknown;
+      cause?: unknown;
+    };
+    if (typeof x.code === "number" && x.status === undefined) {
+      if (UNSUPPORTED_TAG_CODES.has(x.code)) return true;
+      const text = `${typeof x.details === "string" ? x.details : ""} ${typeof x.message === "string" ? x.message : ""}`;
+      return UNSUPPORTED_TAG_TEXT.test(text);
+    }
+    cur = x.cause;
+  }
+  return false;
+}
+const UNSUPPORTED_TAG_CODES = new Set([-32601, -32602, -39001]);
+const UNSUPPORTED_TAG_TEXT =
+  /unknown block|(finalized|safe) block not found|invalid block (tag|number)|block tag .*(not supported|unsupported)|(finalized|safe).*not (supported|available)/i;
+
+/** The chain could not answer consistently: retry later, never decide (maps to HTTP 503). */
+export class ChainUnavailableError extends RegistryError {
+  constructor(detail: string) {
+    super("chain_unavailable", detail);
+  }
+}
+
 export async function finalBlock(
   client: PublicClient,
   p: FinalityPolicy = DEFAULT_FINALITY,
@@ -40,10 +75,14 @@ export async function finalBlock(
     let n: bigint | null | undefined;
     try {
       n = (await client.getBlock({ blockTag: tag })).number;
-    } catch {
-      continue; // tag not supported by this RPC: try the next, else the confirmation floor alone
+    } catch (e) {
+      // only an explicitly unsupported tag may fall through; a transient failure is never a weaker rule
+      if (isUnsupportedBlockTagError(e)) continue;
+      throw new ChainUnavailableError(`${tag} block unavailable`);
     }
     if (n === null || n === undefined) continue;
+    // a finality tag above head is an inconsistent answer: fail closed
+    if (n > head) throw new ChainUnavailableError(`${tag} block ${n} is above head ${head}`);
     return n < floor
       ? { number: n, source: tag }
       : { number: floor, source: `${p.confirmations} confirmations` };
@@ -73,8 +112,15 @@ export async function verifyVaultDeployment(
   if (!isHash(o.deployTx)) throw new RegistryError("invalid_tx_hash");
   const chainId = await client.getChainId();
   if (chainId !== o.chainId) throw new RegistryError("wrong_chain", `rpc chain ${chainId}`);
-  const rcpt = await client.getTransactionReceipt({ hash: o.deployTx }).catch(() => undefined);
-  if (!rcpt) throw new RegistryError("deploy_tx_not_found");
+  let rcpt: Awaited<ReturnType<PublicClient["getTransactionReceipt"]>>;
+  try {
+    rcpt = await client.getTransactionReceipt({ hash: o.deployTx });
+  } catch (e) {
+    // only a definite "no such receipt" is not-found; any transport failure is retryable (503)
+    if ((e as { name?: string })?.name === "TransactionReceiptNotFoundError")
+      throw new RegistryError("deploy_tx_not_found");
+    throw new ChainUnavailableError("receipt lookup failed");
+  }
   if (rcpt.status !== "success") throw new RegistryError("deploy_tx_failed");
   if (rcpt.to !== null || !rcpt.contractAddress) throw new RegistryError("not_a_contract_creation");
   if (!isAddressEqual(rcpt.from, o.owner)) throw new RegistryError("deployer_not_owner");

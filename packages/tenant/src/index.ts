@@ -22,11 +22,13 @@ export {
   type SiweConfig,
 } from "./siwe.js";
 export {
+  ChainUnavailableError,
   DEFAULT_FINALITY,
   type ExpectationFor,
   type FinalityPolicy,
   finalBlock,
   isSessionRevokedOnChain,
+  isUnsupportedBlockTagError,
   type ReverifyResult,
   reverifyDeployment,
   type VerifiedDeployment,

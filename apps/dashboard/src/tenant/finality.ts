@@ -54,12 +54,40 @@ export interface DeploymentProgress {
 
 type RawBlock = { number?: string | null; timestamp?: string } | null;
 
+/**
+ * Same classification as packages/tenant/src/vault-verify.ts `isUnsupportedBlockTagError` (an integration
+ * test checks parity): only a JSON-RPC error saying the tag itself is unsupported falls through to the next
+ * tag. A timeout, HTTP 429/5xx or any transport failure is "RPC temporarily unavailable", never a weaker rule.
+ */
+export function isUnsupportedBlockTagError(e: unknown): boolean {
+  for (let cur: unknown = e, depth = 0; cur && typeof cur === "object" && depth < 8; depth++) {
+    const x = cur as {
+      code?: unknown;
+      status?: unknown;
+      details?: unknown;
+      message?: unknown;
+      cause?: unknown;
+    };
+    if (typeof x.code === "number" && x.status === undefined) {
+      if (UNSUPPORTED_TAG_CODES.has(x.code)) return true;
+      const text = `${typeof x.details === "string" ? x.details : ""} ${typeof x.message === "string" ? x.message : ""}`;
+      return UNSUPPORTED_TAG_TEXT.test(text);
+    }
+    cur = x.cause;
+  }
+  return false;
+}
+const UNSUPPORTED_TAG_CODES = new Set([-32601, -32602, -39001]);
+const UNSUPPORTED_TAG_TEXT =
+  /unknown block|(finalized|safe) block not found|invalid block (tag|number)|block tag .*(not supported|unsupported)|(finalized|safe).*not (supported|available)/i;
+
 async function block(eth: Eip1193, tag: string): Promise<BlockRef | undefined> {
   let b: RawBlock;
   try {
     b = (await eth.request({ method: "eth_getBlockByNumber", params: [tag, false] })) as RawBlock;
-  } catch {
-    return undefined; // tag unsupported by this RPC (same as the server: try the next tag)
+  } catch (e) {
+    if (isUnsupportedBlockTagError(e)) return undefined; // tag unsupported: try the next tag
+    throw e; // transient: the caller shows "RPC temporarily unavailable"
   }
   if (!b?.number) return undefined;
   return { number: BigInt(b.number), timestamp: Number(BigInt(b.timestamp ?? "0x0")) };
@@ -82,7 +110,8 @@ export async function readDeploymentProgress(
   const headHex = (await eth.request({ method: "eth_blockNumber" })) as string;
   const head = BigInt(headHex);
   const finalized = await block(eth, "finalized");
-  const safe = await block(eth, "safe");
+  // with finalized available, "safe" is display-only (T5 never consults it): its failure changes nothing
+  const safe = finalized ? await block(eth, "safe").catch(() => undefined) : await block(eth, "safe");
   const base = {
     txHash,
     head,
@@ -99,11 +128,12 @@ export async function readDeploymentProgress(
   const floor = head - BigInt(FINALITY_CONFIRMATIONS - 1);
   const ref = finalized ?? safe;
   const finalityTag: DeploymentProgress["finalityTag"] = finalized ? "finalized" : safe ? "safe" : undefined;
-  // a finality tag above head is inconsistent: never treat it as proof of anything
-  const tagNumber = ref && ref.number <= head ? ref.number : undefined;
+  // a finality tag above head is an inconsistent answer: fail closed, exactly as the server does
+  if (ref && ref.number > head) throw new Error(`${finalityTag} block is above head`);
+  const tagNumber = ref?.number;
   // bigint: Math.min does not apply
   const minB = (a: bigint, b: bigint) => (a < b ? a : b);
-  const threshold = ref ? (tagNumber === undefined ? -1n : minB(tagNumber, floor)) : floor;
+  const threshold = tagNumber === undefined ? floor : minB(tagNumber, floor);
   const finalityAgeSec = ref ? Math.max(0, Math.floor(nowMs / 1000) - ref.timestamp) : undefined;
   const info = {
     ...withDeploy,

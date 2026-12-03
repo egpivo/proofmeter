@@ -8,6 +8,7 @@ import {
   DeploymentWatcher,
   FINALITY_CONFIRMATIONS,
   FINALITY_DELAYED_AFTER_SEC,
+  isUnsupportedBlockTagError,
   nextPollMs,
   readDeploymentProgress,
   type WatcherView,
@@ -23,8 +24,8 @@ const hex = (n: bigint | number) => `0x${n.toString(16)}`;
 
 interface Chain {
   head: bigint;
-  finalized?: bigint | "unsupported";
-  safe?: bigint | "unsupported";
+  finalized?: bigint | "unsupported" | "timeout";
+  safe?: bigint | "unsupported" | "timeout";
   finalizedTs?: number;
   receipt?: "none" | "ok" | "reverted";
   down?: boolean;
@@ -47,7 +48,9 @@ function fakeEth(c: Chain) {
       if (method === "eth_getBlockByNumber") {
         const tag = (params as [string])[0];
         const v = tag === "finalized" ? c.finalized : tag === "safe" ? c.safe : undefined;
-        if (v === "unsupported") throw new Error("unsupported block tag");
+        // EIP-1193 shape: a JSON-RPC error object for an unsupported tag; a plain transport error otherwise
+        if (v === "unsupported") throw Object.assign(new Error("invalid block tag"), { code: -32602 });
+        if (v === "timeout") throw new Error("request timed out");
         if (v === undefined) return null;
         return { number: hex(v), timestamp: hex(c.finalizedTs ?? Math.floor(NOW / 1000) - 60) };
       }
@@ -129,9 +132,32 @@ describe("readDeploymentProgress mirrors T5", () => {
     expect(p.state).toBe("awaiting_finality");
   });
 
-  it("a finalized block above head is never treated as proof of finality", async () => {
+  it("a finalized block above head fails closed (unavailable), never proof of finality", async () => {
     const { eth } = fakeEth({ head: DEPLOY + 20n, finalized: DEPLOY + 1_000n });
-    expect((await readDeploymentProgress(eth, TX, NOW)).state).not.toBe("ready");
+    await expect(readDeploymentProgress(eth, TX, NOW)).rejects.toThrow(/above head/);
+  });
+
+  it("a transient finalized failure is unavailable: it never falls back to safe or confirmations", async () => {
+    const { eth } = fakeEth({ head: DEPLOY + 50n, finalized: "timeout", safe: DEPLOY + 40n });
+    await expect(readDeploymentProgress(eth, TX, NOW)).rejects.toThrow(/timed out/);
+    const noTags = fakeEth({ head: DEPLOY + 50n, finalized: "timeout", safe: "timeout" });
+    await expect(readDeploymentProgress(noTags.eth, TX, NOW)).rejects.toThrow();
+  });
+
+  it("a transient safe failure while finalized answers changes nothing (safe is display-only)", async () => {
+    const { eth } = fakeEth({ head: DEPLOY + 50n, finalized: DEPLOY, safe: "timeout" });
+    const p = await readDeploymentProgress(eth, TX, NOW);
+    expect(p.state).toBe("ready");
+    expect(p.safe).toBeUndefined();
+  });
+
+  it("only an explicit unsupported-tag JSON-RPC error counts as unsupported", () => {
+    expect(isUnsupportedBlockTagError({ code: -32602, message: "invalid params" })).toBe(true);
+    expect(isUnsupportedBlockTagError({ code: -32000, message: "finalized block not found" })).toBe(true);
+    expect(isUnsupportedBlockTagError(new Error("request timed out"))).toBe(false);
+    expect(isUnsupportedBlockTagError({ code: -32005, message: "limit exceeded" })).toBe(false);
+    expect(isUnsupportedBlockTagError({ code: -32000, message: "header not found" })).toBe(false);
+    expect(isUnsupportedBlockTagError({ status: 503, code: -32602 })).toBe(false);
   });
 
   it("no receipt → submitted; status 0 → reverted", async () => {

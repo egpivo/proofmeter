@@ -17,7 +17,13 @@ import { DeploymentGuard } from "../src/deployments.js";
 import { VaultIndexers } from "../src/indexers.js";
 import { RegistryError, TenantRegistry, uniqueConflict } from "../src/registry.js";
 import type { SiweConfig } from "../src/siwe.js";
-import { type ExpectationFor, finalBlock, reverifyDeployment } from "../src/vault-verify.js";
+import {
+  type ExpectationFor,
+  finalBlock,
+  isUnsupportedBlockTagError,
+  reverifyDeployment,
+  verifyVaultDeployment,
+} from "../src/vault-verify.js";
 
 const ISS = "https://tenant.auth0.test/";
 const AUD = "https://api.proofmeter.test";
@@ -268,8 +274,8 @@ describe("F1 database file permissions", () => {
 // ---------------------------------------------------------------------------------------------------- T5
 interface Chain {
   head: bigint;
-  finalized?: bigint | "unsupported";
-  safe?: bigint | "unsupported";
+  finalized?: bigint | "unsupported" | "timeout";
+  safe?: bigint | "unsupported" | "timeout";
   receipt?: Record<string, unknown> | "missing" | "rpc_down";
   canonical: Record<string, Hex>;
   code: Hex;
@@ -293,7 +299,11 @@ function stub(c: Chain): PublicClient {
     getBlock: async (a: { blockTag?: "finalized" | "safe"; blockNumber?: bigint }) => {
       if (a.blockTag) {
         const v = c[a.blockTag];
-        if (v === undefined || v === "unsupported") throw new Error(`unsupported tag ${a.blockTag}`);
+        // viem shape: a JSON-RPC InvalidParams error (code, no HTTP status) for an unsupported tag
+        if (v === undefined || v === "unsupported")
+          throw Object.assign(new Error(`unsupported tag ${a.blockTag}`), { code: -32602 });
+        if (v === "timeout")
+          throw Object.assign(new Error("The request took too long"), { name: "TimeoutError" });
         return { number: v };
       }
       return { number: a.blockNumber, hash: c.canonical[String(a.blockNumber)] ?? H(0xdead) };
@@ -342,6 +352,45 @@ describe("T5 finality policy", () => {
       number: 989n,
       source: "12 confirmations",
     });
+  });
+  it("a transient tag failure is chain_unavailable: never a fallback to safe or confirmations", async () => {
+    await expect(finalBlock(stub(chain({ finalized: "timeout" })))).rejects.toMatchObject({
+      code: "chain_unavailable",
+    });
+    await expect(
+      finalBlock(stub(chain({ finalized: "unsupported", safe: "timeout" }))),
+    ).rejects.toMatchObject({
+      code: "chain_unavailable",
+    });
+  });
+  it("a finality tag above head fails closed", async () => {
+    await expect(finalBlock(stub(chain({ finalized: 1_001n })))).rejects.toMatchObject({
+      code: "chain_unavailable",
+    });
+  });
+  it("only explicit unsupported-tag JSON-RPC errors are unsupported (viem cause chain walked)", () => {
+    const wrapped = (inner: object) => Object.assign(new Error("outer"), { cause: inner });
+    expect(isUnsupportedBlockTagError(wrapped({ code: -32602, message: "invalid params" }))).toBe(true);
+    expect(isUnsupportedBlockTagError({ code: -39001, message: "Unknown block" })).toBe(true);
+    expect(isUnsupportedBlockTagError({ code: -32000, message: "finalized block not found" })).toBe(true);
+    expect(isUnsupportedBlockTagError(wrapped({ name: "TimeoutError", message: "took too long" }))).toBe(
+      false,
+    );
+    expect(isUnsupportedBlockTagError({ name: "HttpRequestError", status: 503, code: -32602 })).toBe(false);
+    expect(isUnsupportedBlockTagError({ code: -32005, message: "limit exceeded" })).toBe(false);
+    expect(isUnsupportedBlockTagError({ code: -32000, message: "header not found" })).toBe(false);
+  });
+  it("registration: a receipt RPC failure is chain_unavailable (retryable), not deploy_tx_not_found", async () => {
+    const v = (c: Chain) =>
+      verifyVaultDeployment(stub(c), {
+        chainId: 44005,
+        owner: OWNER,
+        deployTx: DEPLOY_TX,
+        expectationFor: expectation,
+      });
+    await expect(v(chain({ receipt: "rpc_down" }))).rejects.toMatchObject({ code: "chain_unavailable" });
+    await expect(v(chain({ receipt: "missing" }))).rejects.toMatchObject({ code: "deploy_tx_not_found" });
+    await expect(v(chain({ finalized: "timeout" }))).rejects.toMatchObject({ code: "chain_unavailable" });
   });
   it("refuses a non-positive confirmation policy", async () => {
     await expect(finalBlock(stub(chain()), { tags: [], confirmations: 0 })).rejects.toThrow();

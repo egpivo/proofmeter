@@ -218,7 +218,7 @@ describe("packaged plugin stdio MCP", () => {
     rmSync(outside, { recursive: true, force: true });
   });
 
-  it("anvil-unlocked plugin path cannot sign on chain 44005", async () => {
+  it("keystore signer with an Aevum-shaped config naming non-pinned token/registry is refused at startup (no tools, no signing)", async () => {
     // A chain-44005 config naming fixture (non-pinned) token/registry is refused at startup by
     // assertPinnedAevumConfig, before any tool exists: the server never reaches a signing path.
     let started = false;

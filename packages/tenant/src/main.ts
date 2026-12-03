@@ -9,6 +9,7 @@ import { remoteJwks } from "./auth.js";
 import { DeploymentGuard } from "./deployments.js";
 import { VaultIndexers } from "./indexers.js";
 import { TenantRegistry } from "./registry.js";
+import { parseViewers } from "./viewers.js";
 
 /**
  * Multi-tenant API (Model A Phase 1). Environment:
@@ -20,6 +21,7 @@ import { TenantRegistry } from "./registry.js";
  *   SYNC_INTERVAL_SEC    indexer sync period (default 30)
  *   PROOFMETER_TRUSTED_PROXIES optional comma-separated reverse-proxy addresses whose X-Forwarded-For is
  *                        honoured for rate limiting (unset: socket peer only; wildcards refused)
+ *   TENANT_VIEWERS       optional read-only viewers: `<iss|sub>=<0xVault>` entries separated by `;`
  *   PORT                 default 8404; binds 127.0.0.1 only (put a TLS reverse proxy in front for hosting)
  * Only chain 44005 is supported: vault runtime verification uses the pinned Aevum build (H2).
  */
@@ -60,6 +62,7 @@ async function main() {
     expectationFor: tenantPolicyVaultExpectation,
     trustProxy: parseTrustedProxies(process.env.PROOFMETER_TRUSTED_PROXIES),
     deployments,
+    viewers: parseViewers(process.env.TENANT_VIEWERS),
   });
   const every = Number(process.env.SYNC_INTERVAL_SEC ?? 30) * 1000;
   let running = false;

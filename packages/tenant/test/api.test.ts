@@ -35,6 +35,7 @@ import { VaultIndexers } from "../src/indexers.js";
 import { POLICY_VAULT_CREATION_CODE } from "../src/policy-vault-creation.generated.js";
 import { TenantRegistry } from "../src/registry.js";
 import { type ExpectationFor, verifyVaultDeployment } from "../src/vault-verify.js";
+import { parseViewers } from "../src/viewers.js";
 
 const ISS = "https://tenant.auth0.test/";
 const AUD = "https://api.proofmeter.test";
@@ -45,6 +46,7 @@ let app: FastifyInstance;
 let registry: TenantRegistry;
 let indexers: VaultIndexers;
 let expectFor: ExpectationFor;
+let jwks: ReturnType<typeof createLocalJWKSet>;
 let sign: (sub: string, o?: { aud?: string; iss?: string; key?: "other" }) => Promise<string>;
 
 interface T {
@@ -181,7 +183,7 @@ beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "pm-tenant-api-"));
   const kp = await generateKeyPair("RS256");
   const other = await generateKeyPair("RS256");
-  const jwks = createLocalJWKSet({ keys: [{ ...(await exportJWK(kp.publicKey)), kid: "k1", alg: "RS256" }] });
+  jwks = createLocalJWKSet({ keys: [{ ...(await exportJWK(kp.publicKey)), kid: "k1", alg: "RS256" }] });
   sign = async (sub, o = {}) => {
     const now = Math.floor(Date.now() / 1000);
     return new SignJWT({ scope: "openid" })
@@ -475,5 +477,95 @@ describe("T5 deployment finality and re-verification (anvil)", () => {
     expect(registry.registeredVault(B.vault)).toBeUndefined();
     registry.clearSuspension(B.vault);
     expect((await call(B.token, "GET", "/ops/receipts")).status).toBe(200);
+  });
+});
+
+describe("read-only viewers (TENANT_VIEWERS): judges observe one vault, never act", () => {
+  const JUDGE = "auth0|judge";
+  let viewerApp: FastifyInstance;
+  const vcall = async (token: string, method: "GET" | "POST", url: string, payload?: unknown) => {
+    const r = await viewerApp.inject({
+      method,
+      url,
+      headers: { authorization: `Bearer ${token}` },
+      ...(payload ? { payload: payload as object } : {}),
+    });
+    // biome-ignore lint/suspicious/noExplicitAny: test-side JSON access
+    return { status: r.statusCode, json: (): any => r.json() };
+  };
+  beforeAll(async () => {
+    viewerApp = buildTenantApi({
+      registry,
+      auth: { issuer: ISS, audience: AUD, jwks },
+      siwe: { domain: "proofmeter.test", uri: "https://proofmeter.test", chainId: 31337 },
+      cfg: fx.cfg,
+      client: fx.publicClient,
+      indexers,
+      expectationFor: expectFor,
+      serviceId: fx.serviceId,
+      finality: { tags: [], confirmations: 1 },
+      viewers: parseViewers(`${ISS}|${JUDGE}=${A.vault}`),
+    });
+  });
+  afterAll(async () => {
+    await viewerApp?.close();
+  });
+
+  it("parseViewers: valid entries only", () => {
+    expect(parseViewers(undefined).size).toBe(0);
+    expect(parseViewers(`${ISS}|auth0|x=${A.vault}; ${ISS}|auth0|y=${B.vault}`).get(`${ISS}|auth0|y`)).toBe(
+      B.vault,
+    );
+    for (const bad of [`auth0|x=${A.vault}`, `${ISS}|auth0|x=0x12`, `${ISS}|auth0|x`, `=${A.vault}`])
+      expect(() => parseViewers(bad)).toThrow(/TENANT_VIEWERS/);
+    expect(() => parseViewers(`${ISS}|auth0|x=${A.vault};${ISS}|auth0|x=${B.vault}`)).toThrow(/duplicate/);
+  });
+
+  it("/api/me says viewer, names the observed vault, and creates no tenant", async () => {
+    const t = await sign(JUDGE);
+    const me = (await vcall(t, "GET", "/api/me")).json();
+    expect(me).toMatchObject({ role: "viewer", tenant: null, sessions: [], onboardingStep: "viewer" });
+    expect(me.vault).toEqual({ address: A.vault, ownerAddress: A.owner.address });
+    expect(() => registry.vaultForPrincipal(`${ISS}|${JUDGE}`)).toThrow();
+    // a normal tenant is labelled owner
+    expect((await vcall(A.token, "GET", "/api/me")).json().role).toBe("owner");
+  });
+
+  it("the viewer reads exactly the configured vault's ops data", async () => {
+    const t = await sign(JUDGE);
+    const rec = (await vcall(t, "GET", "/ops/receipts")).json();
+    const own = (await vcall(A.token, "GET", "/ops/receipts")).json(); // A's own view, as the Owner sees it
+    expect(rec.receipts.length).toBeGreaterThan(0);
+    expect(rec.receipts).toEqual(own.receipts);
+    const all = JSON.stringify([rec, (await vcall(t, "GET", "/ops/overview")).json()]).toLowerCase();
+    for (const leak of [B.vault, B.session.address, ...B.paid])
+      expect(all).not.toContain(leak.toLowerCase().slice(2));
+    // the client still cannot choose another vault
+    const q = (await vcall(t, "GET", `/ops/receipts?vault=${B.vault}`)).json();
+    expect(q.receipts).toEqual(own.receipts);
+  });
+
+  it.each([
+    [
+      "POST",
+      "/api/onboarding/owner-challenge",
+      { ownerAddress: "0x0000000000000000000000000000000000000001" },
+    ],
+    ["POST", "/api/onboarding/owner-proof", { nonce: "x", signature: "0x" }],
+    ["GET", "/api/onboarding/deploy", undefined],
+    ["POST", "/api/onboarding/vault", { deployTx: "0x" }],
+    ["POST", "/api/onboarding/session", { sessionAddress: "0x0000000000000000000000000000000000000001" }],
+    ["POST", "/api/sessions/revoke", { sessionAddress: "0x0000000000000000000000000000000000000001" }],
+    ["GET", "/api/codex-descriptor", undefined],
+  ] as const)("viewer %s %s is refused with 403 viewer_read_only", async (method, url, payload) => {
+    const r = await vcall(await sign(JUDGE), method, url, payload);
+    expect(r.status).toBe(403);
+    expect(r.json().error).toBe("viewer_read_only");
+  });
+
+  it("an unconfigured principal is unaffected (still its own onboarding)", async () => {
+    const me = (await vcall(await sign("auth0|stranger"), "GET", "/api/me")).json();
+    expect(me.role).toBe("owner");
+    expect(me.onboardingStep).toBe("prove_owner");
   });
 });

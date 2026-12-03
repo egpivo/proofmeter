@@ -216,7 +216,7 @@ function Onboarding(props: { api: TenantApi; me: Me; reload: () => void; config:
   const storage = useMemo(() => browserKV(), []);
   const kv = storage.ok ? storage.kv : undefined;
   const [storageProblem, setStorageProblem] = useState<ProgressStorageError>();
-  const owner = me.tenant.ownerAddress ? getAddress(me.tenant.ownerAddress) : undefined;
+  const owner = me.tenant?.ownerAddress ? getAddress(me.tenant.ownerAddress) : undefined;
   const ownerOk = !!owner && w.account === owner && w.chainId === expectedChainId;
   /** Every Owner transaction control requires: the Owner wallet, the right chain, durable healthy storage. */
   const canSend = ownerOk && !!kv && !storageProblem;
@@ -597,6 +597,24 @@ function Onboarding(props: { api: TenantApi; me: Me; reload: () => void; config:
   return bar;
 }
 
+/** Read-only (viewer) notice. Blocked attempts are off-chain observations and are never shown as chain events. */
+export function ViewerBanner(props: { vault: string | undefined }) {
+  return (
+    <section className="card" data-testid="viewer-banner">
+      <h2>Read-only view</h2>
+      <p>
+        You are viewing the Owner's vault <code>{props.vault ?? "(not available)"}</code> with read-only
+        access. You cannot send transactions, change policies or manage sessions.
+      </p>
+      <p className="muted">
+        Everything below is read from the chain (receipts, budgets, session status). Blocked payment attempts
+        are off-chain observations recorded on the agent's own computer; they are not on-chain events and are
+        not shown here.
+      </p>
+    </section>
+  );
+}
+
 function CodexSetup(props: { api: TenantApi }) {
   const [err, setErr] = useState<string>();
   return (
@@ -726,6 +744,13 @@ export function TenantApp(props: { config: TenantConfig }) {
         <main className="wrap">
           <p>Loading your account…</p>
         </main>
+      ) : me.role === "viewer" ? (
+        <>
+          <main className="wrap">
+            <ViewerBanner vault={me.vault?.address} />
+          </main>
+          {me.vault && <App auth={auth} readOnly />}
+        </>
       ) : me.onboardingStep !== "ready" ? (
         <main className="wrap">
           <Onboarding api={api} me={me} reload={reload} config={config} />

@@ -9,13 +9,17 @@ import {
 import {
   type AbiEvent,
   type Address,
+  BaseError,
+  BlockNotFoundError,
   erc20Abi,
   getAbiItem,
   type Hex,
+  HttpRequestError,
   isAddressEqual,
   type Log,
   type PublicClient,
   parseEventLogs,
+  TimeoutError,
 } from "viem";
 
 export const VAULT_EVENTS = [
@@ -64,6 +68,96 @@ const de = (s: string) =>
  * blocks, so ranges are split; the checkpoint only advances after a chunk is fully stored, and
  * (txHash, logIndex) is the primary key so re-runs never duplicate records.
  */
+export interface EventIndexerOptions {
+  chunkSize?: bigint;
+  /** Blocks behind head to stay. Legacy default 0; with `reorgRewind` the default is 12 and the minimum 6. */
+  confirmations?: bigint;
+  retries?: number;
+  /** SQLite journal mode. Default "wal" (unchanged). "delete" = rollback journal, required for read-only readers. */
+  journalMode?: "wal" | "delete";
+  /**
+   * Remote-receipts mode. Default false keeps the original behaviour (halt + mark stale on any reorg).
+   * When true, a reorg whose common ancestor lies inside the retained `reorgWindow` hash window is repaired
+   * by atomically deleting every row above the ancestor and rewinding the checkpoint; a deeper reorg still
+   * marks the index stale (fail closed).
+   */
+  reorgRewind?: boolean;
+  /** Number of most recent indexed blocks whose hashes are retained. Default 256. */
+  reorgWindow?: number;
+  /** Test hooks (crash / race injection). Never set in production. */
+  hooks?: {
+    beforeCommit?: (chunkEnd: bigint) => void;
+    afterCommit?: (chunkEnd: bigint) => void | Promise<void>;
+    /** Called after a chunk's logs are fetched, before its consistency checks. */
+    afterLogs?: (chunkEnd: bigint) => Promise<void> | void;
+    /** Called inside the reorg-rewind transaction, before COMMIT. */
+    beforeRewindCommit?: (ancestor: number) => void;
+  };
+}
+
+/** Schema version of the remote-receipts extensions (generation_totals, registry index, block_hashes). */
+export const REMOTE_SCHEMA_VERSION = "2";
+
+export type RpcFailureKind = "missing_block" | "timeout" | "rate_limited" | "unavailable" | "unexpected";
+
+/**
+ * A canonical-hash lookup failed for a reason that is NOT evidence of a reorg. The index is left exactly
+ * as it was (no invalid_reason, no rows touched); the caller retries on its next sync.
+ */
+export class TransientRpcError extends Error {
+  constructor(
+    readonly kind: Exclude<RpcFailureKind, "missing_block">,
+    readonly context: string,
+    options?: { cause?: unknown },
+  ) {
+    super(`transient RPC failure (${kind}) during ${context}; index unchanged, retry later`, options);
+    this.name = "TransientRpcError";
+  }
+}
+
+/** The chain changed while a chunk was being read; nothing from that chunk is committed. */
+export class ReorgDuringSyncError extends Error {
+  constructor(detail: string) {
+    super(`chain reorganised while reading a chunk (${detail}); chunk discarded, retry later`);
+    this.name = "ReorgDuringSyncError";
+  }
+}
+
+/**
+ * Classifies an RPC failure. Only a node that answered and said the block does not exist (viem
+ * BlockNotFoundError, i.e. a null block) counts as "missing_block". Timeouts, HTTP 429, connection or
+ * 5xx failures and anything unrecognised are never interpreted as chain evidence.
+ */
+export function classifyRpcError(e: unknown): RpcFailureKind {
+  const chain: unknown[] = [];
+  let cur: unknown = e;
+  for (let i = 0; cur && i < 10; i++) {
+    chain.push(cur);
+    cur = (cur as { cause?: unknown }).cause;
+  }
+  if (chain.some((x) => x instanceof BlockNotFoundError)) return "missing_block";
+  if (chain.some((x) => x instanceof TimeoutError || (x instanceof Error && x.name === "TimeoutError")))
+    return "timeout";
+  const http = chain.find((x) => x instanceof HttpRequestError) as HttpRequestError | undefined;
+  if (http?.status === 429 || chain.some((x) => (x as { code?: unknown })?.code === 429))
+    return "rate_limited";
+  if (http) return "unavailable"; // 5xx, connection refused, fetch failed (no status)
+  if (
+    chain.some(
+      (x) =>
+        x instanceof Error &&
+        /ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|fetch failed|socket hang up/i.test(x.message),
+    )
+  )
+    return "unavailable";
+  if (chain.some((x) => x instanceof BaseError)) return "unexpected";
+  return "unexpected";
+}
+
+export const REORG_MIN_CONFIRMATIONS = 6n;
+export const REORG_DEFAULT_CONFIRMATIONS = 12n;
+export const REORG_DEFAULT_WINDOW = 256;
+
 export class EventIndexer {
   readonly db: DatabaseSync;
   private readonly vaultEvents: AbiEvent[];
@@ -73,10 +167,26 @@ export class EventIndexer {
     private readonly cfg: NetworkConfig,
     private readonly client: PublicClient,
     dbPath: string,
-    private readonly opts: { chunkSize?: bigint; confirmations?: bigint; retries?: number } = {},
+    private readonly opts: EventIndexerOptions = {},
   ) {
+    if (opts.reorgRewind) {
+      const c = opts.confirmations ?? REORG_DEFAULT_CONFIRMATIONS;
+      if (c < REORG_MIN_CONFIRMATIONS)
+        throw new Error(`reorgRewind requires confirmations >= ${REORG_MIN_CONFIRMATIONS} (got ${c})`);
+      const w = opts.reorgWindow ?? REORG_DEFAULT_WINDOW;
+      if (!Number.isInteger(w) || w < 1) throw new Error("reorgWindow must be a positive integer");
+    }
+    const journal = opts.journalMode ?? "wal";
+    if (journal !== "wal" && journal !== "delete") throw new Error(`unknown journalMode ${String(journal)}`);
     this.db = new DatabaseSync(dbPath);
-    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
+    const mode = (
+      this.db.prepare(`PRAGMA journal_mode=${journal === "wal" ? "WAL" : "DELETE"}`).get() as {
+        journal_mode: string;
+      }
+    ).journal_mode;
+    if (mode.toLowerCase() !== journal)
+      throw new Error(`could not set journal_mode=${journal} (got ${mode})`);
+    this.db.exec(`PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS events (
         tx_hash TEXT NOT NULL, log_index INTEGER NOT NULL, block_number INTEGER NOT NULL,
         block_timestamp INTEGER NOT NULL, contract TEXT NOT NULL, name TEXT NOT NULL, args TEXT NOT NULL,
@@ -98,10 +208,88 @@ export class EventIndexer {
       this.db.exec("ALTER TABLE checkpoint ADD COLUMN last_block_hash TEXT");
     if (!cols.includes("invalid_reason"))
       this.db.exec("ALTER TABLE checkpoint ADD COLUMN invalid_reason TEXT");
+    if (opts.reorgRewind) this.migrateRemoteSchema();
     this.vaultEvents = VAULT_EVENTS.map((n) => getAbiItem({ abi: policyVaultAbi, name: n }) as AbiEvent);
     this.registryEvents = REGISTRY_EVENTS.map(
       (n) => getAbiItem({ abi: serviceRegistryAbi, name: n }) as AbiEvent,
     );
+  }
+
+  /**
+   * Remote-receipts schema (reorgRewind mode only; legacy databases keep exactly the 998c849 schema):
+   *  - receipts_session index (bounded per-session pages) and block_hashes (reorg window);
+   *  - generation_totals(session, generation) -> exact decimal uint256 sum and count, maintained in the
+   *    same transaction as every receipt insert and every reorg deletion;
+   *  - events_registry index for the bounded ServiceRegistered query;
+   *  - index_meta.remote_schema marker. A reader refuses an index without the current marker, so a
+   *    database whose totals were never built (or are being rebuilt) is never reported as complete.
+   * Migration of an existing index: one IMMEDIATE transaction rebuilds the totals by streaming receipts
+   * (iterate(), not all()) and then sets the marker. Rollback to older code is harmless: the extra table,
+   * index and marker are ignored by it.
+   */
+  private migrateRemoteSchema(): void {
+    this.db.exec(`
+      CREATE INDEX IF NOT EXISTS receipts_session ON receipts(session, block_number, log_index);
+      CREATE TABLE IF NOT EXISTS block_hashes (block INTEGER PRIMARY KEY, hash TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS index_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS generation_totals (
+        session TEXT NOT NULL, generation TEXT NOT NULL, total_raw TEXT NOT NULL, receipt_count INTEGER NOT NULL,
+        PRIMARY KEY (session, generation));
+      CREATE INDEX IF NOT EXISTS events_registry ON events(contract, name, block_number, log_index);`);
+    const v = this.db.prepare("SELECT value FROM index_meta WHERE key='remote_schema'").get() as
+      | { value: string }
+      | undefined;
+    if (v?.value === REMOTE_SCHEMA_VERSION) return;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db.exec("DELETE FROM generation_totals");
+      const acc = new Map<string, { s: string; g: string; t: bigint; n: number }>();
+      const it = this.db
+        .prepare("SELECT session, session_generation g, amount_raw a FROM receipts")
+        .iterate() as Iterable<{ session: string; g: string; a: string }>;
+      for (const r of it) {
+        const key = `${r.session.toLowerCase()}|${r.g}`;
+        const cur = acc.get(key) ?? { s: r.session.toLowerCase(), g: r.g, t: 0n, n: 0 };
+        cur.t += BigInt(r.a);
+        cur.n += 1;
+        acc.set(key, cur);
+      }
+      const ins = this.db.prepare(
+        "INSERT INTO generation_totals (session, generation, total_raw, receipt_count) VALUES (?, ?, ?, ?)",
+      );
+      for (const x of acc.values()) ins.run(x.s, x.g, x.t.toString(), x.n);
+      this.db
+        .prepare("INSERT OR REPLACE INTO index_meta (key, value) VALUES ('remote_schema', ?)")
+        .run(REMOTE_SCHEMA_VERSION);
+      this.db.exec("COMMIT");
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+
+  /** Adds (sign 1) or removes (sign -1) one receipt amount from its generation total. Exact BigInt. */
+  private adjustTotal(session: string, generation: string, amountRaw: string, sign: 1 | -1): void {
+    const s = session.toLowerCase();
+    const row = this.db
+      .prepare("SELECT total_raw, receipt_count FROM generation_totals WHERE session = ? AND generation = ?")
+      .get(s, generation) as { total_raw: string; receipt_count: number } | undefined;
+    const total = BigInt(row?.total_raw ?? "0") + BigInt(sign) * BigInt(amountRaw);
+    const count = (row?.receipt_count ?? 0) + sign;
+    if (total < 0n || count < 0) throw new Error(`generation total underflow for ${s}/${generation}`);
+    if (count === 0) {
+      this.db
+        .prepare("DELETE FROM generation_totals WHERE session = ? AND generation = ?")
+        .run(s, generation);
+      return;
+    }
+    this.db
+      .prepare(
+        `INSERT INTO generation_totals (session, generation, total_raw, receipt_count) VALUES (?, ?, ?, ?)
+         ON CONFLICT(session, generation) DO UPDATE SET total_raw = excluded.total_raw,
+           receipt_count = excluded.receipt_count`,
+      )
+      .run(s, generation, total.toString(), count);
   }
 
   checkpoint(): bigint | undefined {
@@ -137,9 +325,11 @@ export class EventIndexer {
     if (st.status === "stale")
       throw new Error(`indexer is stale (${st.reason}); rebuild it from a fresh INDEXER_DB`);
     const head = await withRetry(() => this.client.getBlockNumber({ cacheTime: 0 }), this.opts.retries ?? 3);
-    const to = head - (this.opts.confirmations ?? 0n);
-    const cp = this.checkpoint();
-    if (cp !== undefined) {
+    const to = head - (this.opts.confirmations ?? (this.opts.reorgRewind ? REORG_DEFAULT_CONFIRMATIONS : 0n));
+    let cp = this.checkpoint();
+    if (cp !== undefined && this.opts.reorgRewind) {
+      cp = await this.repairReorg(cp);
+    } else if (cp !== undefined) {
       const stored = (
         this.db.prepare("SELECT last_block_hash FROM checkpoint WHERE id='main'").get() as {
           last_block_hash: string | null;
@@ -159,6 +349,11 @@ export class EventIndexer {
     if (from > to) return undefined;
     let count = 0;
     for (const [a, b] of blockRanges(from, to, this.opts.chunkSize ?? 1000n)) {
+      // reorgRewind: read the chunk-end hash BEFORE the logs and again AFTER; a reorg in between
+      // changes it (hashes chain), so the chunk is discarded instead of committed under a canonical hash
+      const endBefore = this.opts.reorgRewind
+        ? await this.blockOrTransient(b, "chunk end (before logs)")
+        : undefined;
       const [vLogs, rLogs] = await Promise.all([
         withRetry(
           () =>
@@ -181,14 +376,154 @@ export class EventIndexer {
           this.opts.retries ?? 3,
         ),
       ]);
+      if (this.opts.reorgRewind) {
+        await this.opts.hooks?.afterLogs?.(b);
+        // Inter-chunk boundary: the checkpoint committed by the PREVIOUS chunk (or a previous sync) must
+        // still be canonical. Checked between the two chunk-end reads: if both end reads agree, no reorg
+        // at or below block b happened in between, so the committed checkpoint and this chunk are on one
+        // chain. Without this, a reorg after chunk N's COMMIT could leave chunk N's orphaned rows under a
+        // canonical checkpoint written by chunk N+1, undetectable by later syncs.
+        const prev = this.db
+          .prepare("SELECT last_block, last_block_hash FROM checkpoint WHERE id='main'")
+          .get() as { last_block: number; last_block_hash: string | null } | undefined;
+        if (prev) {
+          const canon = await this.canonicalHash(BigInt(prev.last_block));
+          if (!prev.last_block_hash || canon !== prev.last_block_hash.toLowerCase())
+            throw new ReorgDuringSyncError(
+              `previously committed checkpoint ${prev.last_block} is no longer canonical; next sync repairs it`,
+            );
+        }
+        const endAfter = await this.blockOrTransient(b, "chunk end (after logs)");
+        if (!endBefore?.hash || endAfter.hash?.toLowerCase() !== endBefore.hash.toLowerCase())
+          throw new ReorgDuringSyncError(`block ${b} hash changed while its logs were read`);
+        count += await this.store(vLogs as Log[], rLogs as Log[], a, b, endAfter.hash as Hex, to);
+        continue;
+      }
       const end = await withRetry(() => this.client.getBlock({ blockNumber: b }), this.opts.retries ?? 3);
-      count += await this.store(vLogs as Log[], rLogs as Log[], b, end.hash as Hex);
+      count += await this.store(vLogs as Log[], rLogs as Log[], a, b, end.hash as Hex, to);
     }
     return { from, to, events: count };
   }
 
-  private async store(vLogs: Log[], rLogs: Log[], chunkEnd: bigint, chunkEndHash: Hex): Promise<number> {
+  /** getBlock that throws TransientRpcError for anything other than a genuinely missing block. */
+  private async blockOrTransient(block: bigint, context: string) {
+    try {
+      return await withRetry(() => this.client.getBlock({ blockNumber: block }), this.opts.retries ?? 3);
+    } catch (e) {
+      const kind = classifyRpcError(e);
+      if (kind === "missing_block") throw new ReorgDuringSyncError(`block ${block} disappeared (${context})`);
+      throw new TransientRpcError(kind, `${context} at block ${block}`, { cause: e });
+    }
+  }
+
+  /**
+   * Canonical hash of `block`, or null ONLY when the node answered that the block does not exist (the
+   * canonical chain is now shorter). Timeouts, 429, connection failures and unexpected responses throw
+   * TransientRpcError and are never treated as reorg evidence.
+   */
+  private async canonicalHash(block: bigint): Promise<string | null> {
+    try {
+      const b = await withRetry(() => this.client.getBlock({ blockNumber: block }), this.opts.retries ?? 3);
+      return b.hash ? b.hash.toLowerCase() : null;
+    } catch (e) {
+      const kind = classifyRpcError(e);
+      if (kind === "missing_block") return null;
+      throw new TransientRpcError(kind, `canonical hash of block ${block}`, { cause: e });
+    }
+  }
+
+  /**
+   * Reorg repair (reorgRewind mode). Block hashes chain, so a reorg at any depth below the checkpoint
+   * changes the checkpoint's own hash: comparing it detects every reorg. The common ancestor is then the
+   * highest retained block whose stored hash is still canonical. Everything above it is deleted and the
+   * checkpoint rewound in ONE transaction. No retained match (deeper than the window) -> stale, throw.
+   * Returns the (possibly rewound) checkpoint.
+   */
+  private async repairReorg(cp: bigint): Promise<bigint> {
+    const stored = (
+      this.db.prepare("SELECT last_block_hash FROM checkpoint WHERE id='main'").get() as {
+        last_block_hash: string | null;
+      }
+    ).last_block_hash;
+    if (!stored) {
+      const reason = "checkpoint_without_hash";
+      this.db.prepare("UPDATE checkpoint SET invalid_reason = ? WHERE id='main'").run(reason);
+      throw new Error(`indexer checkpoint ${cp} has no stored hash (${reason}); index marked stale`);
+    }
+    if ((await this.canonicalHash(cp)) === stored.toLowerCase()) return cp;
+    const retained = this.db
+      .prepare("SELECT block, hash FROM block_hashes WHERE block < ? ORDER BY block DESC")
+      .all(Number(cp)) as Array<{ block: number; hash: string }>;
+    for (const r of retained) {
+      if ((await this.canonicalHash(BigInt(r.block))) !== r.hash) continue;
+      const a = r.block;
+      this.db.exec("BEGIN IMMEDIATE");
+      try {
+        // reverse the generation totals for every receipt being orphaned, in the same transaction
+        const orphaned = this.db
+          .prepare("SELECT session, session_generation g, amount_raw a FROM receipts WHERE block_number > ?")
+          .iterate(a) as Iterable<{ session: string; g: string; a: string }>;
+        for (const o of [...orphaned]) this.adjustTotal(o.session, o.g, o.a, -1);
+        this.db.prepare("DELETE FROM receipts WHERE block_number > ?").run(a);
+        this.db.prepare("DELETE FROM events WHERE block_number > ?").run(a);
+        this.db.prepare("DELETE FROM block_hashes WHERE block > ?").run(a);
+        this.db
+          .prepare(
+            "UPDATE checkpoint SET last_block = ?, last_block_hash = ?, invalid_reason = NULL WHERE id='main'",
+          )
+          .run(a, r.hash);
+        this.opts.hooks?.beforeRewindCommit?.(a);
+        this.db.exec("COMMIT");
+      } catch (e) {
+        this.db.exec("ROLLBACK");
+        throw e;
+      }
+      return BigInt(a);
+    }
+    const reason = `reorg_deeper_than_window_at_block_${cp}`;
+    this.db.prepare("UPDATE checkpoint SET invalid_reason = ? WHERE id='main'").run(reason);
+    throw new Error(`indexer checkpoint block ${cp} is not canonical (${reason}); index marked stale`);
+  }
+
+  private async store(
+    vLogs: Log[],
+    rLogs: Log[],
+    chunkStart: bigint,
+    chunkEnd: bigint,
+    chunkEndHash: Hex,
+    syncTarget: bigint,
+  ): Promise<number> {
     const timestamps = new Map<bigint, number>();
+    const hashes = new Map<bigint, string>();
+    const parents = new Map<bigint, string>();
+    if (this.opts.reorgRewind) {
+      // retain one hash per block for the last `reorgWindow` blocks of this chunk, so any reorg whose fork
+      // point lies inside the window finds a stored common ancestor
+      // only blocks that can still be inside the window once this sync finishes (bounded backfill cost)
+      const w = BigInt(this.opts.reorgWindow ?? REORG_DEFAULT_WINDOW);
+      let startAt = syncTarget - w + 1n;
+      if (startAt < chunkStart) startAt = chunkStart;
+      if (startAt < 0n) startAt = 0n;
+      for (let bn = chunkEnd - 1n; bn >= startAt; bn--) {
+        const known = this.db.prepare("SELECT 1 FROM block_hashes WHERE block = ?").get(Number(bn));
+        if (known) continue;
+        const blk = await this.blockOrTransient(bn, "hash window");
+        if (blk.hash) hashes.set(bn, blk.hash.toLowerCase());
+        if (blk.parentHash) parents.set(bn, blk.parentHash.toLowerCase());
+        timestamps.set(bn, Number(blk.timestamp));
+      }
+      hashes.set(chunkEnd, chunkEndHash.toLowerCase());
+      // every retained hash in this chunk must form one parent-linked chain ending at the chunk end
+      const endBlock = await this.blockOrTransient(chunkEnd, "chunk end linkage");
+      if (endBlock.hash?.toLowerCase() !== chunkEndHash.toLowerCase())
+        throw new ReorgDuringSyncError(`block ${chunkEnd} hash changed during the window read`);
+      if (endBlock.parentHash) parents.set(chunkEnd, endBlock.parentHash.toLowerCase());
+      for (const [bn, h] of hashes) {
+        const child = parents.get(bn + 1n);
+        if (child !== undefined && hashes.has(bn + 1n) && child !== h)
+          throw new ReorgDuringSyncError(`hash window is not parent-linked at block ${bn}`);
+      }
+    }
     const ts = async (bn: bigint) => {
       let t = timestamps.get(bn);
       if (t === undefined) {
@@ -208,6 +543,19 @@ export class EventIndexer {
     const receipts: IndexedReceipt[] = [];
     for (const { l, contract } of decoded) {
       if (l.blockNumber === null || l.transactionHash === null || l.logIndex === null) continue;
+      if (this.opts.reorgRewind) {
+        // a log must come from the same chain as the hashes we are about to retain
+        let h = hashes.get(l.blockNumber);
+        if (h === undefined) {
+          const blk = await this.blockOrTransient(l.blockNumber, "log block");
+          h = blk.hash?.toLowerCase() ?? "";
+          timestamps.set(l.blockNumber, Number(blk.timestamp));
+        }
+        if (!l.blockHash || l.blockHash.toLowerCase() !== h)
+          throw new ReorgDuringSyncError(
+            `log ${l.transactionHash}:${l.logIndex} is not on the canonical block ${l.blockNumber}`,
+          );
+      }
       const args = l.args as Record<string, unknown>;
       rows.push({
         txHash: l.transactionHash,
@@ -269,8 +617,8 @@ export class EventIndexer {
           r.name,
           ser(r.args),
         );
-      for (const r of receipts)
-        insR.run(
+      for (const r of receipts) {
+        const res = insR.run(
           r.txHash.toLowerCase(),
           r.logIndex,
           Number(r.blockNumber),
@@ -286,6 +634,10 @@ export class EventIndexer {
           r.timestamp,
           r.transferMatched ? 1 : 0,
         );
+        // exact uint256 generation totals, same transaction; only for rows actually inserted
+        if (this.opts.reorgRewind && Number(res.changes) === 1)
+          this.adjustTotal(r.session, r.sessionGeneration.toString(), r.amountRaw.toString(), 1);
+      }
       this.db
         .prepare(
           `INSERT INTO checkpoint (id, chain_id, vault, last_block, last_block_hash) VALUES ('main', ?, ?, ?, ?)
@@ -293,11 +645,19 @@ export class EventIndexer {
              last_block_hash = excluded.last_block_hash`,
         )
         .run(this.cfg.chainId, this.cfg.vault, Number(chunkEnd), chunkEndHash.toLowerCase());
+      if (this.opts.reorgRewind) {
+        const insH = this.db.prepare("INSERT OR REPLACE INTO block_hashes (block, hash) VALUES (?, ?)");
+        for (const [bn, h] of hashes) insH.run(Number(bn), h);
+        const keep = Number(chunkEnd) - (this.opts.reorgWindow ?? REORG_DEFAULT_WINDOW);
+        this.db.prepare("DELETE FROM block_hashes WHERE block <= ?").run(keep);
+      }
+      this.opts.hooks?.beforeCommit?.(chunkEnd);
       this.db.exec("COMMIT");
     } catch (e) {
       this.db.exec("ROLLBACK");
       throw e;
     }
+    await this.opts.hooks?.afterCommit?.(chunkEnd);
     return rows.length;
   }
 

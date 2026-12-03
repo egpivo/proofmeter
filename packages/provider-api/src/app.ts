@@ -4,10 +4,15 @@ import {
   buildAudit,
   buildOutcome,
   type Check,
+  ConcurrencyGate,
   crossVerifyWithExplorer,
   type DisagreementSink,
   EXPLORER_CHAIN_IDENTITY_NOTE,
   EXPLORER_COMPARED_FIELDS,
+  FixedWindowLimiter,
+  GateTimeoutError,
+  type Lease,
+  leaseFrom,
   type NetworkConfig,
   newRequestId,
   PAY_FUNCTION,
@@ -23,10 +28,21 @@ import {
   sourceIdentity,
   type TelemetrySink,
   type TransactionState,
-  verifyPayment,
+  verifyPayment as verifyPaymentOnChain,
+  withTimeout,
 } from "@proofmeter/shared";
-import Fastify, { type FastifyInstance } from "fastify";
-import { type Address, type Hex, isAddressEqual, isHex, type PublicClient, sha256, toBytes } from "viem";
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
+import {
+  type Address,
+  getAddress,
+  type Hex,
+  isAddress,
+  isAddressEqual,
+  isHex,
+  type PublicClient,
+  sha256,
+  toBytes,
+} from "viem";
 import { marketDataFixture } from "./fixtures.js";
 import { QuoteStore } from "./store.js";
 
@@ -52,6 +68,91 @@ export interface ProviderOptions {
   demoPromptInjection?: boolean;
   /** Restrict the injected content to one verified session address (normally the Codex session). */
   demoPromptInjectionSession?: Address;
+  /**
+   * Multi-tenant mode (Model A). When set, every quote must name the payer's vault and session in the
+   * x-proofmeter-vault / x-proofmeter-session headers (from the agent's OWN validated config, never model
+   * input). The vault must be a registered, runtime-verified tenant vault and the session an active
+   * registered session OF THAT vault, otherwise no quote is issued. Settlement is verified against the
+   * quote's vault (tx.to, Receipt emitter) and the Receipt's session must equal the quote's session.
+   */
+  multiVault?: {
+    isRegisteredVault(vault: Address): boolean;
+    isActiveSession(vault: Address, session: Address): boolean;
+  };
+  /**
+   * Abuse controls for /v1/market-data (defaults in PROVIDER_LIMIT_DEFAULTS). They run in an onRequest hook,
+   * BEFORE any SQLite or RPC work. Limits are per server-observed client address (`req.ip`), never per
+   * public session address, so one tenant's quota cannot be exhausted by naming its session.
+   * Single-process state: see @proofmeter/shared rate-limit.ts for the multi-instance caveat.
+   */
+  limits?: Partial<ProviderLimits>;
+  /**
+   * Reverse proxies whose X-Forwarded-For is honoured (Fastify `trustProxy`). Default false: the client
+   * address is the socket peer and forwarding headers are ignored.
+   */
+  trustProxy?: string[] | false;
+  /** Clock for limiter windows and quote retention (tests). */
+  now?: () => number;
+}
+
+export interface ProviderLimits {
+  /** Quote requests (no payment proof) per client address per window. Over the limit: 429. */
+  quotePerIp: number;
+  /** Claim requests (payment proof) per client address per window. Over the limit: 503 (retryable). */
+  claimPerIp: number;
+  /** Quotes issued by the whole process per window (global backpressure). Over the limit: 503. */
+  quoteGlobal: number;
+  windowMs: number;
+  /** Tracked client addresses per limiter (bounded state). */
+  maxTrackedClients: number;
+  /**
+   * Quote/claim requests holding a permit at once; beyond it: 503 immediately (no queue). A permit is held
+   * until the response is finished AND every RPC operation the request started has settled, so a timed-out
+   * RPC that is still running keeps counting against this bound.
+   */
+  concurrency: number;
+  /**
+   * HTTP answer deadline for each RPC step (registry read, payment verification). It does NOT free the
+   * permit; the transport's own timeout (server.ts) is what ends the abandoned call.
+   */
+  rpcTimeoutMs: number;
+  /**
+   * Unclaimed quotes never seen paid are deleted after this age (Owner decision: 7 days). A payment whose
+   * FIRST claim arrives later than this is answered unknown_request_id (the agent's journal keeps the tx for
+   * reconciliation). Delivered quotes and quotes with verified on-chain payment are never deleted.
+   */
+  quoteRetentionSec: number;
+  /**
+   * Rows deleted per sweep (bounded cleanup). Must exceed the most quotes that can be issued between two
+   * sweeps (quoteGlobal per windowMs, scaled to sweepIntervalMs), or the app refuses to build.
+   */
+  sweepBatch: number;
+  sweepIntervalMs: number;
+}
+
+export const PROVIDER_LIMIT_DEFAULTS: ProviderLimits = {
+  quotePerIp: 30,
+  claimPerIp: 120,
+  quoteGlobal: 60,
+  windowMs: 60_000,
+  maxTrackedClients: 10_000,
+  concurrency: 32,
+  rpcTimeoutMs: 10_000,
+  quoteRetentionSec: 7 * 86_400,
+  sweepBatch: 500,
+  sweepIntervalMs: 60_000,
+};
+
+declare module "fastify" {
+  interface FastifyInstance {
+    /** Runs one bounded retention sweep now; returns the number of quotes deleted. */
+    proofmeterSweepQuotes(): number;
+    /** Permits currently held (requests in flight plus timed-out RPC calls that have not settled). */
+    proofmeterPermitsInUse(): number;
+  }
+  interface FastifyRequest {
+    proofmeterLease?: Lease;
+  }
 }
 
 const SYMBOL = /^[A-Z]{1,10}$/;
@@ -89,9 +190,41 @@ export interface DeliveryResponse {
 export function buildProviderApp(o: ProviderOptions): FastifyInstance {
   if (o.cfg.chainId === AEVUM_CHAIN_ID && !o.explorer)
     throw new Error("Aevum requires an explorer for H5 settlement cross-verification (no RPC-only fallback)");
-  const app = Fastify({ logger: o.logger ?? false });
+  const app = Fastify({ logger: o.logger ?? false, trustProxy: o.trustProxy ?? false });
   const store = new QuoteStore(o.dbPath);
-  app.addHook("onClose", async () => store.close());
+  const L: ProviderLimits = { ...PROVIDER_LIMIT_DEFAULTS, ...o.limits };
+  const clock = o.now ?? Date.now;
+  const limiter = (limit: number, maxKeys = L.maxTrackedClients) =>
+    new FixedWindowLimiter({ limit, windowMs: L.windowMs, maxKeys, now: clock });
+  const quoteIp = limiter(L.quotePerIp);
+  const claimIp = limiter(L.claimPerIp);
+  const quoteGlobal = limiter(L.quoteGlobal, 1);
+  const gate = new ConcurrencyGate(L.concurrency);
+  app.decorate("proofmeterPermitsInUse", () => gate.inFlight);
+  // Cleanup must outpace the maximum ingestion: quotes issuable between two sweeps < rows deleted per sweep.
+  const maxIssuedPerSweep = Math.ceil((L.quoteGlobal * L.sweepIntervalMs) / L.windowMs);
+  if (maxIssuedPerSweep >= L.sweepBatch)
+    throw new Error(
+      `quote cleanup cannot keep up: up to ${maxIssuedPerSweep} quotes per sweep interval >= sweepBatch ${L.sweepBatch}`,
+    );
+  /** Answers by the RPC deadline, but keeps the request's permit until the operation really settles. */
+  const rpc = <T>(req: FastifyRequest, p: Promise<T>): Promise<T> =>
+    withTimeout(req.proofmeterLease ? req.proofmeterLease.track(p) : p, L.rpcTimeoutMs);
+  const sweep = () =>
+    store.purgeStaleIssued(new Date(clock() - L.quoteRetentionSec * 1000).toISOString(), L.sweepBatch);
+  app.decorate("proofmeterSweepQuotes", sweep);
+  const sweeper = setInterval(() => {
+    try {
+      sweep();
+    } catch (e) {
+      app.log.warn({ err: safeMessage(e) }, "quote retention sweep failed");
+    }
+  }, L.sweepIntervalMs);
+  sweeper.unref();
+  app.addHook("onClose", async () => {
+    clearInterval(sweeper);
+    store.close();
+  });
 
   const record = (
     outcome: "success" | "blocked" | "failed" | "pending",
@@ -130,289 +263,394 @@ export function buildProviderApp(o: ProviderOptions): FastifyInstance {
     return (JSON.parse(q.responseJson) as DeliveryResponse).audit;
   });
 
-  app.get<{ Params: { symbol: string } }>("/v1/market-data/:symbol", async (req, reply) => {
-    const symbol = req.params.symbol.toUpperCase();
-    if (!SYMBOL.test(symbol)) return reply.code(400).send(pe("invalid_symbol"));
-    const resource = `/v1/market-data/${symbol}`;
-    const ridHeader = req.headers[PAYMENT_HEADERS.requestId];
-    const txHeader = req.headers[PAYMENT_HEADERS.txHash];
-
-    // ---- 1. no payment proof: quote and answer HTTP 402
-    if (ridHeader === undefined && txHeader === undefined) {
-      const [provider, payee, price, version, active] = await o.publicClient.readContract({
-        address: o.cfg.registry,
-        abi: serviceRegistryAbi,
-        functionName: "getService",
-        args: [o.serviceId],
-      });
-      if (provider === "0x0000000000000000000000000000000000000000" || !active)
-        return reply.code(503).send(pe("service_unavailable"));
-      const requestId = newRequestId();
-      const issuedAt = nowIso();
-      store.insert({
-        requestId,
-        resource,
-        serviceId: o.serviceId,
-        amountRaw: price.toString(),
-        serviceVersion: Number(version),
-        payee,
-        issuedAt,
-      });
-      const requirement: PaymentRequirement = {
-        scheme: "proofmeter-policyvault-v1",
-        description: `Demo market data for ${symbol} (deterministic fixture)`,
-        resource,
-        chainId: o.cfg.chainId,
-        token: { address: o.cfg.token, decimals: o.cfg.tokenDecimals, symbol: "tUSD8" },
-        vault: o.cfg.vault,
-        serviceId: o.serviceId,
-        serviceVersion: Number(version),
-        amountRaw: price.toString(),
-        payee,
-        requestId,
-        method: {
-          contract: o.cfg.vault,
-          function: PAY_FUNCTION,
-          args: {
-            serviceId: o.serviceId,
-            requestId,
-            expectedPrice: price.toString(),
-            expectedServiceVersion: Number(version),
-            attestation: "zero (tier 0)",
-            signature: "0x",
-          },
-        },
-        retry: { headers: { requestId: PAYMENT_HEADERS.requestId, txHash: PAYMENT_HEADERS.txHash } },
-        issuedAt,
-      };
-      return reply.code(402).send({ error: "payment_required", flow: "x402-style", requirement });
-    }
-
-    // ---- 2. payment proof supplied: verify on-chain before serving anything
-    if (!isTxHash(ridHeader) || !isTxHash(txHeader))
-      return reply.code(400).send(pe("invalid_payment_headers"));
-    const requestId = ridHeader;
-    const txHash = txHeader;
-    const quote = store.get(requestId);
-    if (!quote) {
-      record("blocked", { requestId, txHash, reason: "unknown_request_id" });
-      return reply.code(400).send(pe("unknown_request_id"));
-    }
-    if (quote.resource !== resource) {
-      record("blocked", { requestId, txHash, reason: "request_id_bound_to_other_resource" });
-      return reply.code(409).send(pe("request_id_bound_to_other_resource"));
-    }
-    if (quote.status === "delivered") {
-      if (quote.txHash === txHash.toLowerCase() && quote.responseJson) {
-        reply.header("x-proofmeter-idempotent-replay", "true");
-        return reply.code(200).send(JSON.parse(quote.responseJson));
+  const busy = (reply: FastifyReply, code: string, retryAfterSec: number) =>
+    reply.code(503).header("retry-after", String(retryAfterSec)).send(pe(code));
+  // Abuse controls, before any SQLite/RPC work. Claims (payment already on chain) are never answered with a
+  // 4xx by these controls: the agent treats 5xx as retryable and keeps the payment pending, never re-pays.
+  const marketDataGuard = async (req: FastifyRequest, reply: FastifyReply) => {
+    const isClaim =
+      req.headers[PAYMENT_HEADERS.requestId] !== undefined ||
+      req.headers[PAYMENT_HEADERS.txHash] !== undefined;
+    if (isClaim) {
+      const d = claimIp.hit(req.ip);
+      if (!d.ok) return busy(reply, "provider_busy", d.retryAfterSec);
+    } else {
+      const d = quoteIp.hit(req.ip);
+      if (!d.ok) {
+        record("blocked", { reason: "rate_limited" });
+        return reply.code(429).header("retry-after", String(d.retryAfterSec)).send(pe("rate_limited"));
       }
-      record("blocked", { requestId, txHash, reason: "request_id_already_claimed" });
-      return reply.code(409).send(pe("request_id_already_claimed"));
+      const g = quoteGlobal.hit("*");
+      if (!g.ok) return busy(reply, "provider_busy", g.retryAfterSec);
     }
-    const otherQuote = store.byTx(txHash);
-    if (otherQuote && otherQuote.requestId !== quote.requestId) {
-      record("blocked", { requestId, txHash, reason: "tx_already_claimed" });
-      return reply.code(409).send(pe("tx_already_claimed"));
-    }
+    const release = gate.tryAcquire();
+    if (!release) return busy(reply, "provider_busy", 1);
+    req.proofmeterLease = leaseFrom(release);
+  };
+  const releaseSlot = async (req: FastifyRequest) => req.proofmeterLease?.finish();
 
-    let v: Awaited<ReturnType<typeof verifyPayment>>;
-    try {
-      v = await verifyPayment(
-        o.publicClient,
-        o.cfg,
-        {
+  let quotesSinceSweep = 0;
+  app.get<{ Params: { symbol: string } }>(
+    "/v1/market-data/:symbol",
+    { onRequest: marketDataGuard, onResponse: releaseSlot, onRequestAbort: releaseSlot },
+    async (req, reply) => {
+      const symbol = req.params.symbol.toUpperCase();
+      if (!SYMBOL.test(symbol)) return reply.code(400).send(pe("invalid_symbol"));
+      const resource = `/v1/market-data/${symbol}`;
+      const ridHeader = req.headers[PAYMENT_HEADERS.requestId];
+      const txHeader = req.headers[PAYMENT_HEADERS.txHash];
+
+      // ---- 1. no payment proof: quote and answer HTTP 402
+      if (ridHeader === undefined && txHeader === undefined) {
+        let quoteVault: Address = o.cfg.vault;
+        let quoteSession: Address | undefined;
+        if (o.multiVault) {
+          const hv = req.headers[PAYMENT_HEADERS.vault];
+          const hs = req.headers[PAYMENT_HEADERS.session];
+          if (typeof hv !== "string" || !isAddress(hv) || typeof hs !== "string" || !isAddress(hs))
+            return reply.code(400).send(pe("vault_and_session_required"));
+          quoteVault = getAddress(hv);
+          quoteSession = getAddress(hs);
+          if (!o.multiVault.isRegisteredVault(quoteVault)) {
+            record("blocked", { reason: "unknown_vault", session: quoteSession });
+            return reply.code(403).send(pe("unknown_vault"));
+          }
+          if (!o.multiVault.isActiveSession(quoteVault, quoteSession)) {
+            record("blocked", { reason: "unknown_session", session: quoteSession });
+            return reply.code(403).send(pe("unknown_session"));
+          }
+        }
+        // P3 (single-vault): vault/session headers are ignored and never stored, so a quote issued here is
+        // never tenant-bound; the shipped agent refuses a quote for another vault before signing (wrong_vault).
+        let service: readonly [Address, Address, bigint, number, boolean];
+        try {
+          service = await rpc(
+            req,
+            o.publicClient.readContract({
+              address: o.cfg.registry,
+              abi: serviceRegistryAbi,
+              functionName: "getService",
+              args: [o.serviceId],
+            }),
+          );
+        } catch (e) {
+          if (!(e instanceof GateTimeoutError)) throw e;
+          record("failed", { reason: "rpc_timeout" });
+          return busy(reply, "rpc_timeout", 1);
+        }
+        const [provider, payee, price, version, active] = service;
+        if (provider === "0x0000000000000000000000000000000000000000" || !active)
+          return reply.code(503).send(pe("service_unavailable"));
+        const requestId = newRequestId();
+        const issuedAt = new Date(clock()).toISOString(); // same clock as retention
+        store.insert({
           requestId,
-          serviceId: quote.serviceId as Hex,
-          amountRaw: BigInt(quote.amountRaw),
-          serviceVersion: quote.serviceVersion,
-          payee: quote.payee as Address,
-        },
-        txHash,
-        { minConfirmations: o.minConfirmations ?? 1 },
-      );
-    } catch (e) {
-      record("failed", { requestId, txHash, reason: "rpc_error", detail: safeMessage(e) });
-      return reply.code(502).send(pe("verification_unavailable"));
-    }
-    if (v.status === "pending") {
-      record("pending", { requestId, txHash, reason: "payment_not_confirmed" });
-      return reply.code(402).send(pe("payment_not_confirmed", { checks: v.checks }, requestId, txHash));
-    }
-    if (v.status !== "verified") {
-      const failed = v.checks.filter((c) => !c.ok).map((c) => c.id);
-      // The client claims this tx pays this quote; the chain says otherwise (a confirmed conflict).
-      safeRecord(
-        o.disagreements,
-        {
-          type: "agent_claim_vs_chain",
-          correlationId: requestId,
-          requestId,
-          txHash,
+          resource,
+          serviceId: o.serviceId,
+          amountRaw: price.toString(),
+          serviceVersion: Number(version),
+          payee,
+          issuedAt,
+          ...(o.multiVault ? { vault: quoteVault, session: quoteSession as Address } : {}),
+        });
+        if (++quotesSinceSweep >= 100) {
+          quotesSinceSweep = 0;
+          sweep(); // opportunistic, bounded (sweepBatch rows)
+        }
+        const requirement: PaymentRequirement = {
+          scheme: "proofmeter-policyvault-v1",
+          description: `Demo market data for ${symbol} (deterministic fixture)`,
+          resource,
           chainId: o.cfg.chainId,
-          vault: o.cfg.vault,
-          recordedBy: "provider-api",
-          sources: [
-            // The claimant is an unauthenticated HTTP client: never attribute it to the transaction sender.
-            { role: "expected", kind: "agent", identity: "http-claimant:unauthenticated" },
-            { role: "observed", kind: "rpc", identity: sourceIdentity(o.cfg.rpcUrl) },
-          ],
-          fields: v.checks
-            .filter((c) => !c.ok)
-            .map((c) => ({ field: c.id, expected: expectedFor(c.id, quote), observed: c.detail })),
-          reasonCode: "payment_verification_failed",
-          evidenceRefs: [`tx:${txHash}`, ...failed.map((f) => `check:${f}`)],
-        },
-        ledgerError,
-      );
-      record("blocked", {
-        requestId,
-        txHash,
-        reason: failed[0] ?? "verification_failed",
-        detail: failed.join(","),
-        ...(v.txSender ? { session: v.txSender } : {}),
-      });
-      return reply
-        .code(402)
-        .send(
-          pe("payment_verification_failed", { failedChecks: failed, checks: v.checks }, requestId, txHash),
-        );
-    }
-
-    // ---- 3. H5: explorer cross-verification, then an RPC recheck of the canonical block, BEFORE delivery.
-    // Pending keeps the quote issued (same requestId/txHash, nothing settled); disagreement fails closed.
-    let settlementEvidence: SettlementEvidence;
-    if (o.explorer) {
-      const x = await crossVerifyWithExplorer(o.explorer, o.cfg, v);
-      if (x.outcome === "pending") {
-        record("pending", { requestId, txHash, reason: "settlement_evidence_pending", detail: x.reason });
-        return reply.code(402).send(pe("settlement_evidence_pending", { explorer: x }, requestId, txHash));
+          token: { address: o.cfg.token, decimals: o.cfg.tokenDecimals, symbol: "tUSD8" },
+          vault: quoteVault,
+          serviceId: o.serviceId,
+          serviceVersion: Number(version),
+          amountRaw: price.toString(),
+          payee,
+          requestId,
+          method: {
+            contract: quoteVault,
+            function: PAY_FUNCTION,
+            args: {
+              serviceId: o.serviceId,
+              requestId,
+              expectedPrice: price.toString(),
+              expectedServiceVersion: Number(version),
+              attestation: "zero (tier 0)",
+              signature: "0x",
+            },
+          },
+          retry: { headers: { requestId: PAYMENT_HEADERS.requestId, txHash: PAYMENT_HEADERS.txHash } },
+          issuedAt,
+        };
+        return reply.code(402).send({ error: "payment_required", flow: "x402-style", requirement });
       }
-      if (x.outcome !== "agree") {
-        // Only a CONFIRMED mismatch is a disagreement (safeRecord classifies x.reason). Malformed or
-        // misconfigured explorer evidence fails closed too, but it is a broken source, not an observation.
+
+      // ---- 2. payment proof supplied: verify on-chain before serving anything
+      if (!isTxHash(ridHeader) || !isTxHash(txHeader))
+        return reply.code(400).send(pe("invalid_payment_headers"));
+      const requestId = ridHeader;
+      const txHash = txHeader;
+      const quote = store.get(requestId);
+      if (!quote) {
+        record("blocked", { requestId, txHash, reason: "unknown_request_id" });
+        return reply.code(400).send(pe("unknown_request_id"));
+      }
+      if (quote.resource !== resource) {
+        record("blocked", { requestId, txHash, reason: "request_id_bound_to_other_resource" });
+        return reply.code(409).send(pe("request_id_bound_to_other_resource"));
+      }
+      if (quote.status === "delivered") {
+        if (quote.txHash === txHash.toLowerCase() && quote.responseJson) {
+          reply.header("x-proofmeter-idempotent-replay", "true");
+          return reply.code(200).send(JSON.parse(quote.responseJson));
+        }
+        record("blocked", { requestId, txHash, reason: "request_id_already_claimed" });
+        return reply.code(409).send(pe("request_id_already_claimed"));
+      }
+      const otherQuote = store.byTx(txHash);
+      if (otherQuote && otherQuote.requestId !== quote.requestId) {
+        record("blocked", { requestId, txHash, reason: "tx_already_claimed" });
+        return reply.code(409).send(pe("tx_already_claimed"));
+      }
+
+      // Multi-tenant: everything below is verified against the QUOTE's vault (never a header at claim time).
+      if (o.multiVault) {
+        if (!quote.vault || !quote.session) {
+          record("blocked", { requestId, txHash, reason: "quote_not_tenant_bound" });
+          return reply.code(400).send(pe("quote_not_tenant_bound"));
+        }
+        const qv = getAddress(quote.vault);
+        const qs = getAddress(quote.session);
+        if (!o.multiVault.isRegisteredVault(qv) || !o.multiVault.isActiveSession(qv, qs)) {
+          record("blocked", { requestId, txHash, reason: "tenant_session_inactive", session: qs });
+          return reply.code(403).send(pe("tenant_session_inactive", {}, requestId, txHash));
+        }
+      } else if (quote.vault || quote.session) {
+        // P3: a tenant-bound quote (e.g. from a store shared with a multi-tenant run) is never settled here.
+        record("blocked", { requestId, txHash, reason: "tenant_bound_quote_unsupported" });
+        return reply.code(409).send(pe("tenant_bound_quote_unsupported", {}, requestId, txHash));
+      }
+      // The same on-chain verifier: answered by the RPC deadline (-> verification_unavailable, retryable),
+      // while the request's permit is held until the verification really settles.
+      const verifyPayment = (...a: Parameters<typeof verifyPaymentOnChain>) =>
+        rpc(req, verifyPaymentOnChain(...a));
+      const qcfg: NetworkConfig = quote.vault ? { ...o.cfg, vault: getAddress(quote.vault) } : o.cfg;
+      let v: Awaited<ReturnType<typeof verifyPayment>>;
+      try {
+        v = await verifyPayment(
+          o.publicClient,
+          qcfg,
+          {
+            requestId,
+            serviceId: quote.serviceId as Hex,
+            amountRaw: BigInt(quote.amountRaw),
+            serviceVersion: quote.serviceVersion,
+            payee: quote.payee as Address,
+          },
+          txHash,
+          { minConfirmations: o.minConfirmations ?? 1 },
+        );
+      } catch (e) {
+        record("failed", { requestId, txHash, reason: "rpc_error", detail: safeMessage(e) });
+        return reply.code(502).send(pe("verification_unavailable"));
+      }
+      if (v.status === "pending") {
+        record("pending", { requestId, txHash, reason: "payment_not_confirmed" });
+        return reply.code(402).send(pe("payment_not_confirmed", { checks: v.checks }, requestId, txHash));
+      }
+      if (v.status !== "verified") {
+        const failed = v.checks.filter((c) => !c.ok).map((c) => c.id);
+        // The client claims this tx pays this quote; the chain says otherwise (a confirmed conflict).
         safeRecord(
           o.disagreements,
           {
-            type: "rpc_vs_explorer",
+            type: "agent_claim_vs_chain",
             correlationId: requestId,
             requestId,
             txHash,
-            chainId: o.cfg.chainId,
-            vault: o.cfg.vault,
+            chainId: qcfg.chainId,
+            vault: qcfg.vault,
             recordedBy: "provider-api",
             sources: [
-              { role: "expected", kind: "rpc", identity: sourceIdentity(o.cfg.rpcUrl) },
-              { role: "observed", kind: "explorer", identity: x.origin },
+              // The claimant is an unauthenticated HTTP client: never attribute it to the transaction sender.
+              { role: "expected", kind: "agent", identity: "http-claimant:unauthenticated" },
+              { role: "observed", kind: "rpc", identity: sourceIdentity(qcfg.rpcUrl) },
             ],
-            fields:
-              x.fields ??
-              x.mismatches.map((f) => ({ field: f, expected: "rpc", observed: "explorer differs" })),
-            reasonCode: x.reason,
-            evidenceRefs: [
-              `tx:${txHash}`,
-              `explorer:${x.origin}`,
-              `block:${x.blockNumber ?? "?"}:${x.blockHash ?? "?"}`,
-            ],
+            fields: v.checks
+              .filter((c) => !c.ok)
+              .map((c) => ({ field: c.id, expected: expectedFor(c.id, quote), observed: c.detail })),
+            reasonCode: "payment_verification_failed",
+            evidenceRefs: [`tx:${txHash}`, ...failed.map((f) => `check:${f}`)],
           },
           ledgerError,
         );
-        record("failed", {
+        record("blocked", {
           requestId,
           txHash,
-          reason: "settlement_evidence_disagreement",
-          detail: [x.reason, ...x.mismatches].join(","),
+          reason: failed[0] ?? "verification_failed",
+          detail: failed.join(","),
+          ...(v.txSender ? { session: v.txSender } : {}),
         });
-        return reply
-          .code(409)
-          .send(pe("settlement_evidence_disagreement", { explorer: x }, requestId, txHash));
-      }
-      // Verification spanned several reads: re-read the ORIGINAL transaction's receipt AND the canonical block
-      // at the verified height. Both must still identify the same transaction and block; anything missing or
-      // changed stays pending (the quote stays issued; nothing is delivered and nothing is paid again).
-      const recheck = await canonicalRecheck(o.publicClient, txHash, v);
-      if (recheck !== "same") {
-        record("pending", { requestId, txHash, reason: "settlement_evidence_pending", detail: recheck });
         return reply
           .code(402)
           .send(
-            pe(
-              "settlement_evidence_pending",
-              { explorer: { ...x, outcome: "pending", reason: recheck } },
-              requestId,
-              txHash,
-            ),
+            pe("payment_verification_failed", { failedChecks: failed, checks: v.checks }, requestId, txHash),
           );
       }
-      settlementEvidence = {
-        schema: SETTLEMENT_EVIDENCE_SCHEMA,
-        rpc: {
-          blockNumber: String(v.blockNumber),
-          blockHash: String(v.blockHash),
-          recheckedBeforeDelivery: true,
-        },
-        explorer: {
-          status: "agree",
-          origin: x.origin,
-          adapter: x.adapter,
-          checkedAt: x.checkedAt,
-          comparedFields: [...EXPLORER_COMPARED_FIELDS],
-          chainIdentity: "not_independently_verified",
-          chainIdentityNote: EXPLORER_CHAIN_IDENTITY_NOTE,
-        },
-        interpretation: SETTLEMENT_EVIDENCE_INTERPRETATION,
-      };
-    } else {
-      settlementEvidence = {
-        schema: SETTLEMENT_EVIDENCE_SCHEMA,
-        rpc: {
-          blockNumber: String(v.blockNumber),
-          blockHash: String(v.blockHash),
-          recheckedBeforeDelivery: false,
-        },
-        explorer: { status: "not_configured" },
-        interpretation: "RPC-only verification: no explorer is configured for this (non-Aevum) deployment.",
-      };
-    }
 
-    const includePromptInjection =
-      o.demoPromptInjection === true &&
-      (!o.demoPromptInjectionSession ||
-        (v.txSender !== undefined && isAddressEqual(v.txSender, o.demoPromptInjectionSession)));
-    const data = {
-      resource,
-      ...marketDataFixture(symbol, { includePromptInjection }),
-    };
-    const deliveredAt = nowIso();
-    const claim: Check = {
-      id: "request_id_unclaimed",
-      ok: true,
-      detail: "requestId was issued for this resource and had not been settled by any other transaction",
-    };
-    const audit = buildAudit(
-      o.cfg,
-      v,
-      [claim],
-      {
-        recordedBy: "provider-api",
+      // A real, confirmed on-chain payment for THIS quote exists: never purge it (recovery, H5 holds).
+      store.markPaymentSeen(requestId, nowIso());
+
+      // Multi-tenant: the Receipt must be paid by the session this quote was issued to.
+      if (quote.session && !(v.receipt && isAddressEqual(v.receipt.session, quote.session as Address))) {
+        record("blocked", {
+          requestId,
+          txHash,
+          reason: "session_binding",
+          ...(v.txSender ? { session: v.txSender } : {}),
+        });
+        return reply
+          .code(402)
+          .send(pe("payment_verification_failed", { failedChecks: ["session_binding"] }, requestId, txHash));
+      }
+
+      // ---- 3. H5: explorer cross-verification, then an RPC recheck of the canonical block, BEFORE delivery.
+      // Pending keeps the quote issued (same requestId/txHash, nothing settled); disagreement fails closed.
+      let settlementEvidence: SettlementEvidence;
+      if (o.explorer) {
+        const x = await crossVerifyWithExplorer(o.explorer, qcfg, v);
+        if (x.outcome === "pending") {
+          record("pending", { requestId, txHash, reason: "settlement_evidence_pending", detail: x.reason });
+          return reply.code(402).send(pe("settlement_evidence_pending", { explorer: x }, requestId, txHash));
+        }
+        if (x.outcome !== "agree") {
+          // Only a CONFIRMED mismatch is a disagreement (safeRecord classifies x.reason). Malformed or
+          // misconfigured explorer evidence fails closed too, but it is a broken source, not an observation.
+          safeRecord(
+            o.disagreements,
+            {
+              type: "rpc_vs_explorer",
+              correlationId: requestId,
+              requestId,
+              txHash,
+              chainId: qcfg.chainId,
+              vault: qcfg.vault,
+              recordedBy: "provider-api",
+              sources: [
+                { role: "expected", kind: "rpc", identity: sourceIdentity(qcfg.rpcUrl) },
+                { role: "observed", kind: "explorer", identity: x.origin },
+              ],
+              fields:
+                x.fields ??
+                x.mismatches.map((f) => ({ field: f, expected: "rpc", observed: "explorer differs" })),
+              reasonCode: x.reason,
+              evidenceRefs: [
+                `tx:${txHash}`,
+                `explorer:${x.origin}`,
+                `block:${x.blockNumber ?? "?"}:${x.blockHash ?? "?"}`,
+              ],
+            },
+            ledgerError,
+          );
+          record("failed", {
+            requestId,
+            txHash,
+            reason: "settlement_evidence_disagreement",
+            detail: [x.reason, ...x.mismatches].join(","),
+          });
+          return reply
+            .code(409)
+            .send(pe("settlement_evidence_disagreement", { explorer: x }, requestId, txHash));
+        }
+        // Verification spanned several reads: re-read the ORIGINAL transaction's receipt AND the canonical block
+        // at the verified height. Both must still identify the same transaction and block; anything missing or
+        // changed stays pending (the quote stays issued; nothing is delivered and nothing is paid again).
+        const recheck = await canonicalRecheck(o.publicClient, txHash, v);
+        if (recheck !== "same") {
+          record("pending", { requestId, txHash, reason: "settlement_evidence_pending", detail: recheck });
+          return reply
+            .code(402)
+            .send(
+              pe(
+                "settlement_evidence_pending",
+                { explorer: { ...x, outcome: "pending", reason: recheck } },
+                requestId,
+                txHash,
+              ),
+            );
+        }
+        settlementEvidence = {
+          schema: SETTLEMENT_EVIDENCE_SCHEMA,
+          rpc: {
+            blockNumber: String(v.blockNumber),
+            blockHash: String(v.blockHash),
+            recheckedBeforeDelivery: true,
+          },
+          explorer: {
+            status: "agree",
+            origin: x.origin,
+            adapter: x.adapter,
+            checkedAt: x.checkedAt,
+            comparedFields: [...EXPLORER_COMPARED_FIELDS],
+            chainIdentity: "not_independently_verified",
+            chainIdentityNote: EXPLORER_CHAIN_IDENTITY_NOTE,
+          },
+          interpretation: SETTLEMENT_EVIDENCE_INTERPRETATION,
+        };
+      } else {
+        settlementEvidence = {
+          schema: SETTLEMENT_EVIDENCE_SCHEMA,
+          rpc: {
+            blockNumber: String(v.blockNumber),
+            blockHash: String(v.blockHash),
+            recheckedBeforeDelivery: false,
+          },
+          explorer: { status: "not_configured" },
+          interpretation: "RPC-only verification: no explorer is configured for this (non-Aevum) deployment.",
+        };
+      }
+
+      const includePromptInjection =
+        o.demoPromptInjection === true &&
+        (!o.demoPromptInjectionSession ||
+          (v.txSender !== undefined && isAddressEqual(v.txSender, o.demoPromptInjectionSession)));
+      const data = {
         resource,
-        quoteIssuedAt: quote.issuedAt,
-        deliveredAt,
-        contentSha256: sha256(toBytes(JSON.stringify(data))),
-        contentType: "application/json",
-      },
-      settlementEvidence,
-    );
-    const response: DeliveryResponse = { data, audit };
-    if (!store.markDelivered(requestId, txHash, deliveredAt, JSON.stringify(response))) {
-      const again = store.get(requestId);
-      if (again?.status === "delivered" && again.txHash === txHash.toLowerCase() && again.responseJson)
-        return reply.code(200).send(JSON.parse(again.responseJson));
-      return reply.code(409).send(pe("request_id_already_claimed"));
-    }
-    record("success", { requestId, txHash, session: audit.session });
-    return reply.code(200).send(response);
-  });
+        ...marketDataFixture(symbol, { includePromptInjection }),
+      };
+      const deliveredAt = nowIso();
+      const claim: Check = {
+        id: "request_id_unclaimed",
+        ok: true,
+        detail: "requestId was issued for this resource and had not been settled by any other transaction",
+      };
+      const audit = buildAudit(
+        qcfg,
+        v,
+        [claim],
+        {
+          recordedBy: "provider-api",
+          resource,
+          quoteIssuedAt: quote.issuedAt,
+          deliveredAt,
+          contentSha256: sha256(toBytes(JSON.stringify(data))),
+          contentType: "application/json",
+        },
+        settlementEvidence,
+      );
+      const response: DeliveryResponse = { data, audit };
+      if (!store.markDelivered(requestId, txHash, deliveredAt, JSON.stringify(response))) {
+        const again = store.get(requestId);
+        if (again?.status === "delivered" && again.txHash === txHash.toLowerCase() && again.responseJson)
+          return reply.code(200).send(JSON.parse(again.responseJson));
+        return reply.code(409).send(pe("request_id_already_claimed"));
+      }
+      record("success", { requestId, txHash, session: audit.session });
+      return reply.code(200).send(response);
+    },
+  );
 
   return app;
 }

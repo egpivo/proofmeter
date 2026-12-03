@@ -37,12 +37,25 @@ describe("finality UX mirrors T5", () => {
       { name: "TimeoutError", message: "The request took too long" },
       Object.assign(new Error("outer"), { cause: rpc(-32602, "block tag finalized is not supported") }),
       Object.assign(new Error("outer"), { cause: rpc(-32602, "invalid params") }),
+      // nested: HTTP anywhere refuses; the innermost JSON-RPC error decides
+      { name: "HttpRequestError", status: 429, cause: rpc(-32602, "block tag finalized is not supported") },
+      { name: "HttpRequestError", status: 503, cause: rpc(-32602, "block tag finalized is not supported") },
+      { ...rpc(-32602, "block tag finalized is not supported"), cause: rpc(-32602, "invalid params") },
+      { ...rpc(-32602, "invalid params"), cause: rpc(-32602, "block tag finalized is not supported") },
+      {
+        ...rpc(-32602, "outer"),
+        cause: {
+          name: "HttpRequestError",
+          status: 503,
+          cause: rpc(-32602, "block tag safe is not supported"),
+        },
+      },
       new Error("fetch failed"),
       null,
       "unsupported",
     ];
     for (const c of cases) expect(dashboardIsUnsupported(c), JSON.stringify(c)).toBe(serverIsUnsupported(c));
     // and exactly the explicit wording counts
-    expect(cases.filter((c) => serverIsUnsupported(c))).toHaveLength(4);
+    expect(cases.filter((c) => serverIsUnsupported(c))).toHaveLength(5);
   });
 });

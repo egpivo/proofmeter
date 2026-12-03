@@ -35,7 +35,12 @@ export const DEFAULT_FINALITY: FinalityPolicy = { tags: ["finalized", "safe"], c
  * could not answer. Mirrored by apps/dashboard/src/tenant/finality.ts (an integration test checks parity).
  */
 export function isUnsupportedBlockTagError(e: unknown): boolean {
-  for (let cur: unknown = e, depth = 0; cur && typeof cur === "object" && depth < 8; depth++) {
+  // Walk the WHOLE cause chain: any HTTP status anywhere (429, 503, ...) means transport trouble, never
+  // evidence about the tag. Otherwise only the INNERMOST JSON-RPC error object (numeric code) is judged,
+  // by its explicit text alone; a code by itself (-32601 / -32602) is never evidence.
+  let innermost: { details?: unknown; message?: unknown } | undefined;
+  for (let cur: unknown = e, depth = 0; cur && typeof cur === "object"; depth++) {
+    if (depth >= 16) return false; // pathological chain: no decision
     const x = cur as {
       code?: unknown;
       status?: unknown;
@@ -43,15 +48,13 @@ export function isUnsupportedBlockTagError(e: unknown): boolean {
       message?: unknown;
       cause?: unknown;
     };
-    // the innermost JSON-RPC error object (numeric code, not an HTTP error) decides; its CODE alone is never
-    // evidence (-32601 / -32602 do not say which parameter or tag failed): only its explicit TEXT counts
-    if (typeof x.code === "number" && x.status === undefined) {
-      const text = `${typeof x.details === "string" ? x.details : ""} ${typeof x.message === "string" ? x.message : ""}`;
-      return UNSUPPORTED_TAG_TEXT.test(text);
-    }
+    if (x.status !== undefined) return false;
+    if (typeof x.code === "number") innermost = x;
     cur = x.cause;
   }
-  return false;
+  if (!innermost) return false;
+  const text = `${typeof innermost.details === "string" ? innermost.details : ""} ${typeof innermost.message === "string" ? innermost.message : ""}`;
+  return UNSUPPORTED_TAG_TEXT.test(text);
 }
 /** Explicit "this block tag is not supported" wording only. "block not found", "invalid params" etc. are not. */
 const UNSUPPORTED_TAG_TEXT =

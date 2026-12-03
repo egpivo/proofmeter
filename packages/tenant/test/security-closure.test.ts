@@ -412,6 +412,27 @@ describe("T5 finality policy", () => {
       code: "chain_unavailable",
     });
   });
+  it("nested errors: any HTTP status anywhere refuses; only the innermost JSON-RPC error is judged", () => {
+    const rpcErr = (message: string, cause?: unknown) =>
+      Object.assign(new Error(message), { code: -32602, ...(cause ? { cause } : {}) });
+    const httpErr = (status: number, cause?: unknown) =>
+      Object.assign(new Error(`HTTP ${status}`), {
+        name: "HttpRequestError",
+        status,
+        ...(cause ? { cause } : {}),
+      });
+    const unsupported = "block tag finalized is not supported";
+    expect(isUnsupportedBlockTagError(httpErr(429, rpcErr(unsupported)))).toBe(false);
+    expect(isUnsupportedBlockTagError(httpErr(503, rpcErr(unsupported)))).toBe(false);
+    expect(isUnsupportedBlockTagError(rpcErr(unsupported, rpcErr("invalid params")))).toBe(false);
+    expect(isUnsupportedBlockTagError(rpcErr("invalid params", rpcErr(unsupported)))).toBe(true);
+    expect(isUnsupportedBlockTagError(rpcErr("outer", httpErr(503, rpcErr(unsupported))))).toBe(false);
+    expect(
+      isUnsupportedBlockTagError(
+        Object.assign(new Error("x"), { cause: httpErr(429, { message: unsupported }) }),
+      ),
+    ).toBe(false);
+  });
   it("only explicit unsupported-tag wording counts (viem cause chain walked); codes alone never do", () => {
     const wrapped = (inner: Error | undefined) => Object.assign(new Error("outer"), { cause: inner });
     expect(isUnsupportedBlockTagError(wrapped(tagError("finalized", "unsupported")))).toBe(true);

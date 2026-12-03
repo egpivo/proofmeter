@@ -45663,6 +45663,19 @@ var init_esm = __esm({
 });
 
 // packages/shared/dist/config.js
+function assertPinnedAevumConfig(cfg) {
+  if (cfg.chainId !== AEVUM_CHAIN_ID)
+    return;
+  const bad = [];
+  if (!isAddressEqual(cfg.token, AEVUM_TESTNET.token))
+    bad.push("token");
+  if (!isAddressEqual(cfg.registry, AEVUM_TESTNET.registry))
+    bad.push("registry");
+  if (cfg.tokenDecimals !== AEVUM_TESTNET.tokenDecimals)
+    bad.push("tokenDecimals");
+  if (bad.length)
+    throw new Error(`network config for chain ${AEVUM_CHAIN_ID} does not match the pinned deployment: ${bad.join(", ")}`);
+}
 function chainFor(cfg) {
   return defineChain({
     id: cfg.chainId,
@@ -46164,7 +46177,10 @@ var init_payment = __esm({
     };
     PAYMENT_HEADERS = {
       requestId: "x-proofmeter-request-id",
-      txHash: "x-proofmeter-tx"
+      txHash: "x-proofmeter-tx",
+      /** Multi-tenant quote binding: the agent's OWN configured vault and session (never model input). */
+      vault: "x-proofmeter-vault",
+      session: "x-proofmeter-session"
     };
     PaymentRequirementSchema = external_exports.object({
       scheme: external_exports.literal("proofmeter-policyvault-v1"),
@@ -46198,6 +46214,13 @@ var init_payment = __esm({
       flow: external_exports.literal("x402-style"),
       requirement: PaymentRequirementSchema
     });
+  }
+});
+
+// packages/shared/dist/rate-limit.js
+var init_rate_limit = __esm({
+  "packages/shared/dist/rate-limit.js"() {
+    "use strict";
   }
 });
 
@@ -46400,6 +46423,7 @@ var init_dist = __esm({
     init_ops();
     init_outcome();
     init_payment();
+    init_rate_limit();
     init_settlement();
     init_summaries();
     init_telemetry();
@@ -46468,6 +46492,97 @@ var init_audit_store = __esm({
         return r !== void 0;
       }
     };
+  }
+});
+
+// packages/mcp-server/src/capability.ts
+function unsupportedCapability(c) {
+  throw new Error(`unsupported ProofMeter capability ${String(c)}`);
+}
+function parseProofmeterCapability(raw) {
+  if (raw === void 0 || raw === "") {
+    throw new Error(
+      "PROOFMETER_CAPABILITY is required (plugin_readonly, plugin_session or owner_live); refusing to start"
+    );
+  }
+  return assertKnownCapability(raw);
+}
+function assertKnownCapability(value) {
+  if (typeof value === "string" && PROOFMETER_CAPABILITIES.includes(value)) {
+    return value;
+  }
+  throw new Error(
+    `unknown PROOFMETER_CAPABILITY ${String(value)} (expected plugin_readonly, plugin_session or owner_live)`
+  );
+}
+function allowedTools(capability) {
+  switch (capability) {
+    case "plugin_readonly":
+      return ["list_services", "get_budget", "get_receipts"];
+    case "plugin_session":
+      return ["list_services", "get_budget", "pay_and_call", "recover_payment", "get_receipts"];
+    case "owner_live":
+      return ["list_services", "get_budget", "pay_and_call", "recover_payment", "get_receipts"];
+    default:
+      return unsupportedCapability(capability);
+  }
+}
+function usesPaymentJournal(capability) {
+  switch (capability) {
+    case "plugin_readonly":
+      return false;
+    case "plugin_session":
+      return true;
+    case "owner_live":
+      return true;
+    default:
+      return unsupportedCapability(capability);
+  }
+}
+function assertSignerCapabilityConsistency(signer, capabilityRaw, runtime) {
+  const mode = signer ?? "anvil-unlocked";
+  const unset = capabilityRaw === void 0 || capabilityRaw === "";
+  const readonlyMismatch = (got) => new Error(
+    `PROOFMETER_SIGNER=readonly requires PROOFMETER_CAPABILITY=plugin_readonly (got ${got}). Refusing to start before any journal, WAL or lease access.`
+  );
+  if (mode === "readonly" && unset) throw readonlyMismatch("unset");
+  const capability = parseProofmeterCapability(capabilityRaw);
+  if (mode === "readonly" && capability !== "plugin_readonly") throw readonlyMismatch(capability);
+  switch (capability) {
+    case "plugin_readonly":
+      if (mode !== "readonly") {
+        throw new Error(
+          `PROOFMETER_CAPABILITY=plugin_readonly requires PROOFMETER_SIGNER=readonly (got ${mode})`
+        );
+      }
+      return capability;
+    case "plugin_session":
+      if (runtime !== "codex") {
+        throw new Error(
+          `PROOFMETER_CAPABILITY=plugin_session is Codex-only (got runtime ${runtime ?? "unset"})`
+        );
+      }
+      if (mode !== "keystore") {
+        throw new Error(
+          `PROOFMETER_CAPABILITY=plugin_session requires PROOFMETER_SIGNER=keystore (got ${mode})`
+        );
+      }
+      return capability;
+    case "owner_live":
+      return capability;
+    default:
+      return unsupportedCapability(capability);
+  }
+}
+var PROOFMETER_CAPABILITIES;
+var init_capability = __esm({
+  "packages/mcp-server/src/capability.ts"() {
+    "use strict";
+    PROOFMETER_CAPABILITIES = [
+      "plugin_readonly",
+      "plugin_session",
+      "owner_live"
+    ];
   }
 });
 
@@ -46921,6 +47036,28 @@ function verifyRuntimeCode(code, e) {
         return new SigningBoundaryRefusal("immutable_mismatch", `${i.name} at byte ${r.start}`);
   return void 0;
 }
+function tenantPolicyVaultExpectation(t) {
+  if (!isAddress(t.vault) || !isAddress(t.owner)) throw new Error("tenant vault and owner must be addresses");
+  const vault = getAddress(t.vault);
+  const owner = getAddress(t.owner);
+  const zero = "0x0000000000000000000000000000000000000000";
+  if (vault === zero || owner === zero) throw new Error("tenant vault and owner must be non-zero");
+  if (vault === owner) throw new Error("tenant vault and owner must differ");
+  return Object.freeze(
+    policyVaultExpectation(
+      {
+        chainId: AEVUM_POLICY_VAULT_INPUTS.chainId,
+        token: AEVUM_POLICY_VAULT_INPUTS.token,
+        registry: AEVUM_POLICY_VAULT_INPUTS.registry,
+        eip712Name: AEVUM_POLICY_VAULT_INPUTS.eip712Name,
+        eip712Version: AEVUM_POLICY_VAULT_INPUTS.eip712Version,
+        vault,
+        owner
+      },
+      AEVUM_POLICY_VAULT_BUILD
+    )
+  );
+}
 function createLiveSigningBoundary(o) {
   const expectation = o.expectation ?? AEVUM_POLICY_VAULT_EXPECTATION;
   const expectedSigner = getAddress(o.expectedSigner);
@@ -47081,6 +47218,7 @@ var init_agent = __esm({
     init_dist();
     init_esm();
     init_audit_store();
+    init_capability();
     init_finality();
     init_journal();
     init_signing_boundary();
@@ -47165,8 +47303,8 @@ var init_agent = __esm({
     ProofMeterAgent = class {
       constructor(o) {
         this.o = o;
-        this.capability = o.capability ?? "owner_live";
-        if (this.capability === "plugin_readonly") {
+        this.capability = assertKnownCapability(o.capability);
+        if (!usesPaymentJournal(this.capability)) {
           if (!o.mcpDbPath) throw new Error("plugin_readonly requires mcpDbPath");
           this.journalImpl = void 0;
         } else {
@@ -47205,7 +47343,7 @@ var init_agent = __esm({
        * A process killed while holding it blocks the session only until the lease expires.
        */
       withSession(fn) {
-        if (this.capability === "plugin_readonly" || !this.journalImpl) {
+        if (!usesPaymentJournal(this.capability) || !this.journalImpl) {
           throw new PaymentRefused(
             "plugin_readonly",
             "preflight",
@@ -47361,7 +47499,7 @@ var init_agent = __esm({
       }
       // ------------------------------------------------------------------ pay_and_call
       async payAndCall(resourcePath, maxAmountRaw) {
-        if (this.capability === "plugin_readonly") {
+        if (!usesPaymentJournal(this.capability)) {
           throw new PaymentRefused("plugin_readonly", "preflight", "ordinary plugin cannot quote or pay", {
             transactionState: "not_signed"
           });
@@ -47447,7 +47585,7 @@ var init_agent = __esm({
        * or broadcasts. Returns the journal rows' states afterwards.
        */
       async reconcilePending() {
-        if (this.capability === "plugin_readonly") {
+        if (!usesPaymentJournal(this.capability)) {
           throw new PaymentRefused("plugin_readonly", "preflight", "plugin cannot run startup reconciliation", {
             transactionState: "not_signed"
           });
@@ -47463,7 +47601,10 @@ var init_agent = __esm({
         const target = resolveProviderResource(this.o.providerUrl, resourcePath);
         if (!target) throw new PaymentRefused("invalid_resource", "preflight");
         const url2 = target.toString();
-        const first = await f(url2, { redirect: "manual" });
+        const first = await f(url2, {
+          redirect: "manual",
+          headers: { [PAYMENT_HEADERS.vault]: cfg.vault, [PAYMENT_HEADERS.session]: signer.address }
+        });
         if (first.status !== 402)
           throw new PaymentRefused("expected_http_402", "preflight", `got ${first.status}`);
         const parsed = PaymentRequiredBodySchema.safeParse(await first.json());
@@ -47706,7 +47847,7 @@ var init_agent = __esm({
        * stored audit. Anything else is refused with the payment still standing.
        */
       async recoverPayment(requestId, txHash) {
-        if (this.capability === "plugin_readonly") {
+        if (!usesPaymentJournal(this.capability)) {
           throw new PaymentRefused("plugin_readonly", "preflight", "plugin cannot recover payments", {
             transactionState: "not_signed"
           });
@@ -48352,7 +48493,7 @@ var init_agent = __esm({
       // ------------------------------------------------------------------ get_receipts
       async getReceipts(limit = 20) {
         const { cfg, publicClient } = this.o;
-        const store = this.capability === "plugin_readonly" ? AuditStore.openReadOnly(this.o.mcpDbPath) : this.o.audits;
+        const store = !usesPaymentJournal(this.capability) ? AuditStore.openReadOnly(this.o.mcpDbPath) : this.o.audits;
         try {
           const audits = store.listForSession(this.address, limit);
           const out = [];
@@ -48377,7 +48518,7 @@ var init_agent = __esm({
           }
           return { session: this.address, count: out.length, receipts: out };
         } finally {
-          if (this.capability === "plugin_readonly") store.close();
+          if (!usesPaymentJournal(this.capability)) store.close();
         }
       }
     };
@@ -64151,41 +64292,43 @@ __export(tools_exports, {
   createMcpServer: () => createMcpServer
 });
 function createMcpServer(agent) {
+  const allowed = new Set(allowedTools(assertKnownCapability(agent.capability)));
   const server = new McpServer({ name: "proofmeter", version: "0.3.0" });
-  const pluginReadonly = agent.capability === "plugin_readonly";
-  server.registerTool(
-    "list_services",
-    {
-      title: "List paid services",
-      description: "Active services registered in the ProofMeter ServiceRegistry, with price, version and payee.",
-      inputSchema: {}
-    },
-    async () => {
-      try {
-        return json2(await agent.listServices());
-      } catch (e) {
-        return fail(e);
+  if (allowed.has("list_services"))
+    server.registerTool(
+      "list_services",
+      {
+        title: "List paid services",
+        description: "Active services registered in the ProofMeter ServiceRegistry, with price, version and payee.",
+        inputSchema: {}
+      },
+      async () => {
+        try {
+          return json2(await agent.listServices());
+        } catch (e) {
+          return fail(e);
+        }
       }
-    }
-  );
-  server.registerTool(
-    "get_budget",
-    {
-      title: "Get budget",
-      description: "Shared Owner budget (vault balance, owner cap/spent/remaining, decaying velocity accumulator) and this runtime's own session limits, plus a `meter` block (accumulator, velocityCap, estimatedRetryAfterSec [derived estimate], remainingSessionBudget, remainingOwnerBudget) so the agent can check before paying.",
-      inputSchema: {
-        amountRaw: external_exports.string().regex(/^[0-9]+$/).optional().describe("Payment size for estimatedRetryAfterSec (defaults to this session's perTxCap)")
+    );
+  if (allowed.has("get_budget"))
+    server.registerTool(
+      "get_budget",
+      {
+        title: "Get budget",
+        description: "Shared Owner budget (vault balance, owner cap/spent/remaining, decaying velocity accumulator) and this runtime's own session limits, plus a `meter` block (accumulator, velocityCap, estimatedRetryAfterSec [derived estimate], remainingSessionBudget, remainingOwnerBudget) so the agent can check before paying.",
+        inputSchema: {
+          amountRaw: external_exports.string().regex(/^[0-9]+$/).optional().describe("Payment size for estimatedRetryAfterSec (defaults to this session's perTxCap)")
+        }
+      },
+      async ({ amountRaw }) => {
+        try {
+          return json2(await agent.getBudget(amountRaw ? BigInt(amountRaw) : void 0));
+        } catch (e) {
+          return fail(e);
+        }
       }
-    },
-    async ({ amountRaw }) => {
-      try {
-        return json2(await agent.getBudget(amountRaw ? BigInt(amountRaw) : void 0));
-      } catch (e) {
-        return fail(e);
-      }
-    }
-  );
-  if (!pluginReadonly)
+    );
+  if (allowed.has("pay_and_call"))
     server.registerTool(
       "pay_and_call",
       {
@@ -64204,7 +64347,7 @@ function createMcpServer(agent) {
         }
       }
     );
-  if (!pluginReadonly)
+  if (allowed.has("recover_payment"))
     server.registerTool(
       "recover_payment",
       {
@@ -64223,21 +64366,22 @@ function createMcpServer(agent) {
         }
       }
     );
-  server.registerTool(
-    "get_receipts",
-    {
-      title: "Get verified receipts",
-      description: "Audit JSON for this runtime's previous payments, each re-verified against the chain (verified / rejected / pending).",
-      inputSchema: { limit: external_exports.number().int().min(1).max(100).optional() }
-    },
-    async ({ limit }) => {
-      try {
-        return json2(await agent.getReceipts(limit ?? 20));
-      } catch (e) {
-        return fail(e);
+  if (allowed.has("get_receipts"))
+    server.registerTool(
+      "get_receipts",
+      {
+        title: "Get verified receipts",
+        description: "Audit JSON for this runtime's previous payments, each re-verified against the chain (verified / rejected / pending).",
+        inputSchema: { limit: external_exports.number().int().min(1).max(100).optional() }
+      },
+      async ({ limit }) => {
+        try {
+          return json2(await agent.getReceipts(limit ?? 20));
+        } catch (e) {
+          return fail(e);
+        }
       }
-    }
-  );
+    );
   return server;
 }
 var json2, fail;
@@ -64248,6 +64392,7 @@ var init_tools = __esm({
     init_dist();
     init_zod();
     init_agent();
+    init_capability();
     json2 = (v) => ({
       content: [
         {
@@ -64801,43 +64946,7 @@ var TelemetryStore = class {
 init_esm();
 init_agent();
 init_audit_store();
-
-// packages/mcp-server/src/capability.ts
-function parseProofmeterCapability(raw) {
-  if (raw === void 0 || raw === "") return "owner_live";
-  if (raw === "plugin_readonly" || raw === "plugin_session" || raw === "owner_live") return raw;
-  throw new Error(
-    `unknown PROOFMETER_CAPABILITY ${raw} (expected plugin_readonly, plugin_session or owner_live)`
-  );
-}
-function assertSignerCapabilityConsistency(signer, capabilityRaw, runtime) {
-  const capability = parseProofmeterCapability(capabilityRaw);
-  const mode = signer ?? "anvil-unlocked";
-  if (mode === "readonly" && capability !== "plugin_readonly") {
-    const got = capabilityRaw === void 0 || capabilityRaw === "" ? "unset" : capabilityRaw;
-    throw new Error(
-      `PROOFMETER_SIGNER=readonly requires PROOFMETER_CAPABILITY=plugin_readonly (got ${got}). Refusing to start before any journal, WAL or lease access.`
-    );
-  }
-  if (capability === "plugin_readonly" && mode !== "readonly") {
-    throw new Error(
-      `PROOFMETER_CAPABILITY=plugin_readonly requires PROOFMETER_SIGNER=readonly (got ${mode})`
-    );
-  }
-  if (capability === "plugin_session") {
-    if (runtime !== "codex") {
-      throw new Error(
-        `PROOFMETER_CAPABILITY=plugin_session is Codex-only (got runtime ${runtime ?? "unset"})`
-      );
-    }
-    if (mode !== "keystore") {
-      throw new Error(
-        `PROOFMETER_CAPABILITY=plugin_session requires PROOFMETER_SIGNER=keystore (got ${mode})`
-      );
-    }
-  }
-  return capability;
-}
+init_capability();
 
 // packages/mcp-server/src/keystore-signer.ts
 init_dist();
@@ -65281,14 +65390,16 @@ async function main() {
     process.env.PROOFMETER_CAPABILITY,
     runtime
   );
-  const pluginReadonly = capability === "plugin_readonly";
   const pluginSession = capability === "plugin_session";
-  const pluginManaged = pluginReadonly || pluginSession;
+  const pluginManaged = isPluginManaged(capability);
   const cfgPath = process.env.PROOFMETER_NETWORK_JSON;
-  const cfg = cfgPath ? (() => {
+  const baseCfg = cfgPath ? (() => {
     const j = JSON.parse(readFileSync3(cfgPath, "utf8"));
     return { ...j, deploymentBlock: BigInt(j.deploymentBlock) };
   })() : AEVUM_TESTNET;
+  const tenant = tenantVaultFromEnv(process.env);
+  const cfg = tenant ? { ...baseCfg, vault: tenant.vault } : baseCfg;
+  assertPinnedAevumConfig(cfg);
   if (pluginSession) {
     if (cfg.chainId !== AEVUM_CHAIN_ID || process.env.PROOFMETER_ENABLE_LIVE_SIGNING !== String(AEVUM_CHAIN_ID)) {
       throw new Error(
@@ -65333,27 +65444,39 @@ async function main() {
     chain: chainFor(cfg),
     transport: http(cfg.rpcUrl)
   });
-  const signer = await buildSigner(cfg, publicClient, addr2, capability);
-  const agent = pluginReadonly ? new ProofMeterAgent({
-    cfg,
-    publicClient,
-    signer,
-    runtime,
-    providerUrl: process.env.PROOFMETER_PROVIDER_URL ?? "http://127.0.0.1:8402",
-    capability: "plugin_readonly",
-    mcpDbPath: mcpDb
-  }) : new ProofMeterAgent({
-    cfg,
-    publicClient,
-    signer,
-    runtime,
-    providerUrl: process.env.PROOFMETER_PROVIDER_URL ?? "http://127.0.0.1:8402",
-    capability: pluginSession ? "plugin_session" : "owner_live",
-    audits: new AuditStore(mcpDb),
-    telemetry: new TelemetryStore(opsDb),
-    disagreements: new DisagreementLedger(ledgerDb, { mustNotAlias: [mcpDb, opsDb] })
-  });
-  if (!pluginReadonly) {
+  const signer = await buildSigner(cfg, publicClient, addr2, capability, tenant);
+  const providerUrl = process.env.PROOFMETER_PROVIDER_URL ?? "http://127.0.0.1:8402";
+  let agent;
+  switch (capability) {
+    case "plugin_readonly":
+      agent = new ProofMeterAgent({
+        cfg,
+        publicClient,
+        signer,
+        runtime,
+        providerUrl,
+        capability,
+        mcpDbPath: mcpDb
+      });
+      break;
+    case "plugin_session":
+    case "owner_live":
+      agent = new ProofMeterAgent({
+        cfg,
+        publicClient,
+        signer,
+        runtime,
+        providerUrl,
+        capability,
+        audits: new AuditStore(mcpDb),
+        telemetry: new TelemetryStore(opsDb),
+        disagreements: new DisagreementLedger(ledgerDb, { mustNotAlias: [mcpDb, opsDb] })
+      });
+      break;
+    default:
+      throw new Error(`unsupported ProofMeter capability ${String(capability)}`);
+  }
+  if (usesPaymentJournal(capability)) {
     try {
       const open2 = await agent.reconcilePending();
       if (open2.length > 0)
@@ -65367,7 +65490,29 @@ async function main() {
   const { createMcpServer: createMcpServer2 } = await Promise.resolve().then(() => (init_tools(), tools_exports));
   await createMcpServer2(agent).connect(new StdioServerTransport());
 }
-async function buildSigner(cfg, client, addr2, capability) {
+function isPluginManaged(capability) {
+  switch (capability) {
+    case "plugin_readonly":
+    case "plugin_session":
+      return true;
+    case "owner_live":
+      return false;
+    default:
+      throw new Error(`unsupported ProofMeter capability ${String(capability)}`);
+  }
+}
+function tenantVaultFromEnv(env) {
+  const vault = env.PROOFMETER_TENANT_VAULT;
+  const owner = env.PROOFMETER_TENANT_OWNER;
+  if (vault === void 0 && owner === void 0) return void 0;
+  if (!vault || !owner || !isAddress(vault) || !isAddress(owner))
+    throw new Error("PROOFMETER_TENANT_VAULT and PROOFMETER_TENANT_OWNER must both be public addresses");
+  const session = env.PROOFMETER_SESSION_ADDRESS ?? "";
+  if (isAddressEqual(vault, owner) || isAddress(session) && (isAddressEqual(session, vault) || isAddressEqual(session, owner)))
+    throw new Error("tenant vault, tenant owner and session address must all differ");
+  return { vault: getAddress(vault), owner: getAddress(owner) };
+}
+async function buildSigner(cfg, client, addr2, capability, tenant) {
   const mode = process.env.PROOFMETER_SIGNER ?? "anvil-unlocked";
   if (mode === "readonly") return readOnlyPluginSigner(addr2);
   if (mode === "anvil-unlocked") return anvilUnlockedSigner(addr2);
@@ -65383,13 +65528,19 @@ async function buildSigner(cfg, client, addr2, capability) {
   });
   const live = process.env.PROOFMETER_ENABLE_LIVE_SIGNING;
   let liveBoundary;
+  if (tenant && !isAddressEqual(vaultOwner, tenant.owner))
+    throw new Error("tenant vault's on-chain owner() is not the declared tenant Owner; refusing to start");
   if (cfg.chainId === AEVUM_CHAIN_ID) {
-    if (!isAddressEqual(cfg.vault, AEVUM_POLICY_VAULT_EXPECTATION.address))
-      throw new Error("configured vault is not the PolicyVault pinned by deployments/aevum-testnet.json");
+    const expectation = tenant ? tenantPolicyVaultExpectation(tenant) : AEVUM_POLICY_VAULT_EXPECTATION;
+    if (!isAddressEqual(cfg.vault, expectation.address))
+      throw new Error(
+        tenant ? "configured vault is not the tenant vault" : "configured vault is not the PolicyVault pinned by deployments/aevum-testnet.json"
+      );
     const rpc = createPublicClient({ chain: chainFor(cfg), transport: http(cfg.rpcUrl, { retryCount: 0 }) });
     liveBoundary = createLiveSigningBoundary({
       rpc: { request: (a) => rpc.request(a) },
-      expectedSigner: addr2
+      expectedSigner: addr2,
+      expectation
     });
   }
   return keystoreSessionSigner({

@@ -3,6 +3,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import {
   AEVUM_TESTNET,
+  assertPinnedAevumConfig,
   BlockscoutExplorer,
   chainFor,
   DEMO_SERVICE_ID,
@@ -49,6 +50,8 @@ async function main() {
         return { ...j, deploymentBlock: BigInt(j.deploymentBlock) };
       })()
     : AEVUM_TESTNET;
+  // Aevum: token, registry and decimals must be the pinned deployment's, or quotes and verification diverge
+  assertPinnedAevumConfig(cfg);
   const dbPath = process.env.PROVIDER_DB ?? ".proofmeter/provider.sqlite";
   const opsPath = process.env.OPS_DB ?? ".proofmeter/ops.sqlite";
   const ledgerPath = process.env.DISAGREEMENT_DB ?? ".proofmeter/provider-disagreements.sqlite";

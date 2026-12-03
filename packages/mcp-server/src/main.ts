@@ -6,6 +6,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import {
   AEVUM_CHAIN_ID,
   AEVUM_TESTNET,
+  assertPinnedAevumConfig,
   chainFor,
   type NetworkConfig,
   policyVaultAbi,
@@ -98,6 +99,8 @@ async function main() {
   // chain stay those of the network config, and H2 re-verifies the vault identity before every signature.
   const tenant = tenantVaultFromEnv(process.env);
   const cfg: NetworkConfig = tenant ? { ...baseCfg, vault: tenant.vault } : baseCfg;
+  // Aevum: token, registry and decimals must be the pinned deployment's (quote/preflight/verification read them)
+  assertPinnedAevumConfig(cfg);
   if (pluginSession) {
     if (
       cfg.chainId !== AEVUM_CHAIN_ID ||

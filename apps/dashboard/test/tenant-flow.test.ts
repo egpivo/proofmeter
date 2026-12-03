@@ -25,7 +25,7 @@ const OWNER = "0x2C58AfB04FD526618F06006C39EE5923b546C716";
 const OTHER = "0xaFF4162a12273309944E3a9E018b9e3E1c269eCA";
 const VAULT = "0x4444444444444444444444444444444444444444";
 const TOKEN = "0x3333333333333333333333333333333333333333";
-const SESSION = "0x7777777777777777777777777777777777777777";
+const SESSION: `0x${string}` = "0x7777777777777777777777777777777777777777";
 const CHAIN = 44005;
 /** Test double standing in for durable browser storage. */
 const durableKV = () => new MemoryKV({ simulateDurable: true });
@@ -314,6 +314,7 @@ describe("D3 durable progress: a reload never repeats a transaction", () => {
       session: async () => ({ generation: 0n, revoked: false }),
     };
     const targets = {
+      session: SESSION,
       depositRaw: 100_000n,
       ownerCapRaw: 100_000n,
       velocityCapRaw: 30_000n,
@@ -334,6 +335,7 @@ describe("D3 durable progress: a reload never repeats a transaction", () => {
       session: async () => ({ generation: 0n, revoked: false }),
     };
     const done = await policyDoneOnChain(view, {
+      session: SESSION,
       depositRaw: 100_000n,
       ownerCapRaw: 1n,
       velocityCapRaw: 1n,
@@ -368,6 +370,19 @@ describe("D3 durable progress: a reload never repeats a transaction", () => {
     expect(store(kv, "0x5555555555555555555555555555555555555555").get("approve")).toBeUndefined();
   });
 
+  it("a confirmed createSession for an earlier (revoked) session does not mark a NEW session as done", async () => {
+    const eth = new FakeWallet();
+    const kv = durableKV();
+    const old = "0x8888888888888888888888888888888888888888";
+    const oldTx = plan(old)[4] as ReturnType<typeof plan>[number];
+    await send(eth, kv, oldTx);
+    expect(store(kv).get(oldTx.id)?.status).toBe("confirmed");
+    const done = new Set(["approve", "deposit", "ownerCap", "velocity"]);
+    const st = await policyStatus(eth, store(kv), plan(SESSION), done);
+    expect(st.next?.tx.id).toBe(`createSession:${SESSION}`);
+    expect(st.steps[4]?.action.kind).toBe("ready");
+  });
+
   it("a refused session that was revoked on chain is reported, not recreated", async () => {
     const view: PolicyChainView = {
       allowance: async () => 0n,
@@ -377,7 +392,7 @@ describe("D3 durable progress: a reload never repeats a transaction", () => {
       session: async () => ({ generation: 1n, revoked: true }),
     };
     await expect(
-      policyDoneOnChain(view, { depositRaw: 1n, ownerCapRaw: 1n, velocityCapRaw: 1n, halfLifeSec: 1n }),
+      policyDoneOnChain(view, { session: SESSION, depositRaw: 1n, ownerCapRaw: 1n, velocityCapRaw: 1n, halfLifeSec: 1n }),
     ).rejects.toThrow(/already used and revoked/);
   });
 });

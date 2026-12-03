@@ -1,5 +1,5 @@
 import { type Address, getAddress, type Hex, isAddress, numberToHex, zeroAddress } from "viem";
-import type { PlannedTx } from "./onboarding.js";
+import { createSessionStepId, type PlannedTx } from "./onboarding.js";
 import type { Eip1193 } from "./wallet.js";
 
 /*
@@ -401,6 +401,7 @@ export interface PolicyChainView {
 }
 
 export interface PolicyTargets {
+  session: Address;
   depositRaw: bigint;
   ownerCapRaw: bigint;
   velocityCapRaw: bigint;
@@ -426,7 +427,7 @@ export async function policyDoneOnChain(view: PolicyChainView, t: PolicyTargets)
   } else if (allowance >= t.depositRaw) done.add("approve");
   if (cap === t.ownerCapRaw) done.add("ownerCap");
   if (vel.cap === t.velocityCapRaw && vel.halfLife === t.halfLifeSec) done.add("velocity");
-  if (sess.generation > 0n && !sess.revoked) done.add("createSession");
+  if (sess.generation > 0n && !sess.revoked) done.add(createSessionStepId(t.session));
   if (sess.generation > 0n && sess.revoked)
     throw new Error(
       "This session address was already used and revoked on this vault; create a new session key.",

@@ -500,7 +500,7 @@ function Onboarding(props: { api: TenantApi; me: Me; reload: () => void; config:
         owner: ctx.owner,
         session: check.address,
       });
-      const done = await policyDoneOnChain(view, targets);
+      const done = await policyDoneOnChain(view, { ...targets, session: check.address });
       const status = await policyStatus(w.eth, policyStore, txs, done);
       setPolicy({ ...status, session: check.address });
       if (!status.next && !status.blockedBy) {

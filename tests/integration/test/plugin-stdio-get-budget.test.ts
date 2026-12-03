@@ -121,8 +121,17 @@ async function withClient(
     },
     stderr: "pipe",
   });
+  let stderr = "";
+  transport.stderr?.on("data", (d: Buffer) => {
+    stderr += d.toString();
+  });
   const client = new Client({ name: "plugin-pack", version: "0" });
-  await client.connect(transport);
+  try {
+    await client.connect(transport);
+  } catch (e) {
+    // surface the server's own startup refusal (it exits before the MCP handshake)
+    throw new Error(`${e instanceof Error ? e.message : String(e)}\nserver stderr: ${stderr}`);
+  }
   try {
     const tools = (await client.listTools()).tools.map((t) => t.name).sort();
     const call = async (name: string, args: Record<string, unknown> = {}) => {
@@ -209,19 +218,25 @@ describe("packaged plugin stdio MCP", () => {
     rmSync(outside, { recursive: true, force: true });
   });
 
-  it("anvil-unlocked plugin path cannot sign on chain 44005", async () => {
-    await withClient(
-      "claude",
-      {
-        PROOFMETER_ENABLE_LIVE_SIGNING: "44005",
-        PROOFMETER_SIGNER: "keystore",
-        PROOFMETER_SESSION_ADDRESS: fx.accounts.claude.address,
-        PROOFMETER_NETWORK_JSON: join(dir, "aevum-shaped.json"),
-      },
-      async (call) => {
-        await expect(call("pay_and_call", { resource: "/v1/market-data/ETH" })).rejects.toThrow();
-      },
-    );
+  it("keystore signer with an Aevum-shaped config naming non-pinned token/registry is refused at startup (no tools, no signing)", async () => {
+    // A chain-44005 config naming fixture (non-pinned) token/registry is refused at startup by
+    // assertPinnedAevumConfig, before any tool exists: the server never reaches a signing path.
+    let started = false;
+    await expect(
+      withClient(
+        "claude",
+        {
+          PROOFMETER_ENABLE_LIVE_SIGNING: "44005",
+          PROOFMETER_SIGNER: "keystore",
+          PROOFMETER_SESSION_ADDRESS: fx.accounts.claude.address,
+          PROOFMETER_NETWORK_JSON: join(dir, "aevum-shaped.json"),
+        },
+        async () => {
+          started = true;
+        },
+      ),
+    ).rejects.toThrow(/network config for chain 44005 does not match the pinned deployment: token, registry/);
+    expect(started).toBe(false);
   });
 
   it("does not write journals into PLUGIN_ROOT", async () => {

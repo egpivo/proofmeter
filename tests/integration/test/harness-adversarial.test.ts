@@ -107,6 +107,7 @@ function agentFor(
 ) {
   const audits = new AuditStore(join(dir, dbFile));
   const agent = new ProofMeterAgent({
+    capability: "owner_live",
     cfg: fx.cfg,
     publicClient: fx.publicClient,
     signer: injectedAccountSigner(acct),

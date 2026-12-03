@@ -12,6 +12,9 @@ export interface QuoteRow {
   txHash: string | null;
   deliveredAt: string | null;
   responseJson: string | null;
+  /** Multi-tenant: the vault and session this quote is bound to (null for legacy single-vault quotes). */
+  vault: string | null;
+  session: string | null;
 }
 
 /** Persistent quote and delivery state. A tx hash can settle at most one quote (UNIQUE). */
@@ -25,12 +28,27 @@ export class QuoteStore {
         service_version INTEGER NOT NULL, payee TEXT NOT NULL, issued_at TEXT NOT NULL,
         status TEXT NOT NULL CHECK (status IN ('issued','delivered')),
         tx_hash TEXT UNIQUE, delivered_at TEXT, response_json TEXT);`);
+    // migration (additive): multi-tenant quote binding columns, nullable for existing rows
+    const cols = (this.db.prepare("PRAGMA table_info(quotes)").all() as Array<{ name: string }>).map(
+      (c) => c.name,
+    );
+    if (!cols.includes("vault")) this.db.exec("ALTER TABLE quotes ADD COLUMN vault TEXT");
+    if (!cols.includes("session")) this.db.exec("ALTER TABLE quotes ADD COLUMN session TEXT");
+    // retention: set once the claim path has RPC-verified a real on-chain payment for this quote
+    if (!cols.includes("payment_seen_at")) this.db.exec("ALTER TABLE quotes ADD COLUMN payment_seen_at TEXT");
+    this.db.exec("CREATE INDEX IF NOT EXISTS quotes_issued_age ON quotes(status, issued_at)");
   }
-  insert(q: Omit<QuoteRow, "status" | "txHash" | "deliveredAt" | "responseJson">): void {
+  insert(
+    q: Omit<QuoteRow, "status" | "txHash" | "deliveredAt" | "responseJson" | "vault" | "session"> & {
+      vault?: string;
+      session?: string;
+    },
+  ): void {
     this.db
       .prepare(
-        `INSERT INTO quotes (request_id, resource, service_id, amount_raw, service_version, payee, issued_at, status)
-         VALUES (?,?,?,?,?,?,?,'issued')`,
+        `INSERT INTO quotes (request_id, resource, service_id, amount_raw, service_version, payee, issued_at, status,
+           vault, session)
+         VALUES (?,?,?,?,?,?,?,'issued',?,?)`,
       )
       .run(
         q.requestId.toLowerCase(),
@@ -40,6 +58,8 @@ export class QuoteStore {
         q.serviceVersion,
         q.payee,
         q.issuedAt,
+        q.vault?.toLowerCase() ?? null,
+        q.session?.toLowerCase() ?? null,
       );
   }
   get(requestId: string): QuoteRow | undefined {
@@ -68,6 +88,34 @@ export class QuoteStore {
       return false; // UNIQUE(tx_hash) violation: tx already settled another quote
     }
   }
+  /**
+   * Marks that a confirmed on-chain payment for this quote was RPC-verified. Such a quote is never purged,
+   * even while it is still `issued` (for example held for H5 explorer evidence): it is needed for recovery.
+   */
+  markPaymentSeen(requestId: string, at: string): void {
+    this.db
+      .prepare("UPDATE quotes SET payment_seen_at = COALESCE(payment_seen_at, ?) WHERE request_id = ?")
+      .run(at, requestId.toLowerCase());
+  }
+  /**
+   * Deletes at most `limit` quotes that were issued before `cutoffIso`, never claimed (status `issued`,
+   * no tx hash) and never seen paid. Delivered quotes (idempotent replay, audits, tx uniqueness) and any
+   * quote with verified payment evidence are kept. Bounded: one indexed DELETE of at most `limit` rows.
+   */
+  purgeStaleIssued(cutoffIso: string, limit: number): number {
+    const r = this.db
+      .prepare(
+        `DELETE FROM quotes WHERE rowid IN (
+           SELECT rowid FROM quotes
+           WHERE status = 'issued' AND issued_at < ? AND tx_hash IS NULL AND payment_seen_at IS NULL
+           ORDER BY issued_at LIMIT ?)`,
+      )
+      .run(cutoffIso, limit);
+    return Number(r.changes);
+  }
+  count(): number {
+    return Number((this.db.prepare("SELECT count(*) AS n FROM quotes").get() as { n: number }).n);
+  }
   close(): void {
     this.db.close();
   }
@@ -86,5 +134,7 @@ function map(r: Record<string, unknown>): QuoteRow {
     txHash: (r.tx_hash as string | null) ?? null,
     deliveredAt: (r.delivered_at as string | null) ?? null,
     responseJson: (r.response_json as string | null) ?? null,
+    vault: (r.vault as string | null) ?? null,
+    session: (r.session as string | null) ?? null,
   };
 }

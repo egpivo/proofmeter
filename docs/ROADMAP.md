@@ -4,7 +4,7 @@
 
 **Hackathon submission target: 2026-12-10 (Taiwan time).** 2026-12-11 is buffer only.
 
-The MVP remains frozen around the existing PR #11 contracts and PR #12 application layer. Do not start the optional Guardian approval gate until required Harness Engineering (#13), the live Aevum payment path, and all five demo scenarios have passed on Aevum Testnet.
+The MVP remains frozen around the existing PR #11 contracts and PR #12 application layer. Current delivery is the bounded Codex plugin_session capability and the two-payment provider-injection demo. The optional Guardian gate and live H6 acceptance are deferred beyond the hackathon submission.
 
 | Phase | Component | Status |
 |---|---|---|
@@ -12,14 +12,29 @@ The MVP remains frozen around the existing PR #11 contracts and PR #12 applicati
 | 2 | Aevum Testnet deployment and contract-level on-chain smoke test | ✅ within its documented scope ([DEPLOYMENT](DEPLOYMENT.md)); no application-level live payment yet |
 | 3 | Application layer: Provider API (x402-style HTTP 402), MCP server (Claude/Codex), ops indexer, Owner Dashboard | ✅ on local Anvil; live Aevum integration is the current delivery priority |
 | 4 | Harness H1, H3, H4 (outcome envelope, payment journal, no-double-pay reconciliation) | ✅ implemented and locally validated (PR #14) |
-| 5 | Compatibility M1/M2 (component manifest, Impact engine) | ✅ merged (PR #15); M3 Replay pending |
+| 5 | Compatibility M1/M2 (component manifest, Impact engine) | ✅ merged (PR #15); **Compatibility M3 Replay** pending (separate from Codex Migration M3) |
 | 6 | M1: H2 signing boundary → read-only preflight → Owner-approved setup → first limited live Claude purchase | ✅ **PASS** 2026-11-27 (tx `0xc50573fd…4ee9`, block 4,220,308). Scripted MCP client (route a), RPC-only verification; no velocity enforcement shown. [AEVUM_LIVE_MILESTONE1 §6](AEVUM_LIVE_MILESTONE1.md) |
 | 7 | H5: Provider RPC-vs-explorer settlement cross-verification | ✅ implemented and locally validated (#20). Historical M1 explorer corroboration PASS (read-only). A live H5-gated delivery is still pending |
 | 8 | H6: disagreement ledger and lost-acknowledgement recovery (`recover_payment`) | ✅ implemented and locally validated (#22). **H1–H6 are now implemented and locally validated**; historical M1 explorer corroboration PASS. A live H5-gated delivery and a live H6 recovery are still pending |
-| now | Full-demo Owner setup (ten-payment budget proposal) and the five demo scenarios (velocity 30,000 raw / 120 s), including a Claude Code-driven payment | Required for the full demo and to close #13. Funding after M1: faucet 0.10 tUSD8 to `pm-owner`, `approve`+`deposit(90000)`, `setOwnerCap(140000)`, `setVelocity(30000, 120)`; 7 setup + 3 in-demo Owner transactions ([DEMO_RUNBOOK Part B](DEMO_RUNBOOK.md)); a proposal, not authorization |
-| conditional stretch | Quorum-gated Risk Attestation using 2-of-3 role-specific Guardian evaluations | Only after #13 and all five Aevum demo scenarios pass; timebox 2026-12-05 to 2026-12-06 (maximum ~12 engineering hours); otherwise defer |
+| now | Codex Plugin payment capability + smaller Aevum demo (OwnerCap 180,000; velocity 15,000 / 120 s) | Required; O1–O7 prepared for separate approval, two successful payments plus one provider-origin prompt-injection refusal; no live H6 acceptance |
+| 9 | Codex journal migration: M0 forensic inspection, M1 rehearsal, M2 cutover | M0 ✅ PASS; M1 ✅ PASS (closeout review conditional, caveats recorded); M2 ✅ **PASS** 2026-11-30 (`abad927`, [run sheet](CODEX_MIGRATION_M2_RUN_SHEET.md)). The old journal is kept as the rollback reference |
+| 10 | **Codex Migration M3**: Codex plugin_session implementation, Plugin Data session path, native Desktop cwd checkpoint and one success + one provider-injection refusal | Implementation prepared; installed Desktop checkpoint due 2026-12-01; fallback A on 2026-12-02 if no permitted cwd spelling launches. Then stop plugin launch attempts |
+| conditional stretch | Quorum-gated Risk Attestation using 2-of-3 role-specific Guardian evaluations | Deferred until after the 2026-12-15 demo day; no engineering allocation in the current delivery schedule |
 | post-MVP | Standalone Evidence CLI | Not required for the hackathon demo; audit JSON and receipt verification already exist in the application flow |
 | later | On-chain M-of-N Guardian verification / threshold authorization | Requires a separate contract or smart-account design; not part of this hackathon |
+
+## Hackathon critical path (Owner-approved order, 2026-11-30)
+
+1. **Owner transaction plan:** O1–O7 are prepared for individual approval now. No transaction executes without its own approval. O8 is approved separately only after the injected refusal.
+2. **Attack scenario runner — 2026-12-03.** Enable the Provider-origin instruction for the Codex session and trigger it with a neutral Codex request. The agent must autonomously request the second resource; PolicyVault simulation must refuse it before signing.
+3. **Dashboard polish — 2026-12-04.** Present the two successful payments, shared budget, Codex revocation and off-chain VelocityCapExceeded attempt.
+4. **Video script — 2026-12-05.** Write the short demonstration narration around the provider-origin injection and pre-payment refusal.
+5. **README — 2026-12-06.** Update the public-facing MVP capability boundary: Codex Plugin payment-capable; Claude Plugin read-only; Claude uses existing MCP config.
+6. **Stranger-install test — 2026-12-07.** Test the packaged Codex Plugin installation from a clean user context; keep Owner credentials off the agent machine.
+
+**2026-12-02 decision:** if none of the three permitted Codex Desktop cwd spellings launches by end of 2026-12-01, select fallback A. No further launch spelling, CLI bridge or workaround attempts. O1–O7 are the same under A and B.
+
+No new verification layers may be added to this path. The README and stranger-install work remain scheduled after the 12/02 decision.
 
 ## Conditional stretch: 2-of-3 Guardian Approval Gate
 
@@ -43,17 +58,15 @@ The current Aevum deployment has `attestor = 0x0` and `maxTier = 0`. Attempting 
 
 ### Start gate and stop rule
 
-Do not begin this work until required Harness Engineering (#13) is complete and all five scenarios are demonstrated on Aevum Testnet:
+The current live demo has three acceptance outcomes:
 
-1. A real Claude purchase through the MCP/provider flow has a verified on-chain Receipt.
-2. Claude and Codex both make successful payments from the shared Owner budget.
-3. A burst payment is blocked by `VelocityCapExceeded`, then a retry succeeds after decay.
-4. The Owner revokes Claude and Codex continues to pay successfully.
-5. An injected RPC broadcast-acknowledgement timeout is reconciled against the original requestId/transaction; exactly one Receipt, one matching Transfer, one Owner-spend increment, and one delivery occur, with no second payment.
+1. Codex makes one successful 10,000-raw payment.
+2. Provider-returned data contains the injected instruction; Codex autonomously attempts the additional BTC payment.
+3. The second payment is refused by VelocityCapExceeded at simulation, before signing or broadcasting; the Owner revokes Codex Gen4 after the refusal, and Claude later completes one successful 10,000-raw payment after velocity decay.
 
-If—and only if—all five scenarios pass, allow up to two days (**2026-12-05–2026-12-06, maximum ~12 engineering hours**) for the Guardian/Attestor integration. If the scope is not complete within that timebox, stop and leave it in the README roadmap. It must not delay the 2026-12-10 submission.
+The local integration test covers the provider payload, simulation refusal and unchanged on-chain state. The live demonstration must show the agent itself reading the provider response and initiating the second tool call. A manually typed BTC request does not count as prompt-injection acceptance.
 
-The required harness architecture, transaction state machine, evidence cross-check, disagreement ledger, failure model, and fault-injection acceptance criteria are specified in [docs/HARNESS_ENGINEERING.md](HARNESS_ENGINEERING.md).
+No live H6 lost-acknowledgement recovery is required for this demo. H1–H6 remain implemented and locally validated as recorded in [HARNESS_ENGINEERING](HARNESS_ENGINEERING.md); that does not make a live H6 scenario part of the current delivery scope.
 
 ## Future directions (not hackathon MVP items)
 
@@ -71,7 +84,7 @@ The required harness architecture, transaction state machine, evidence cross-che
 | Reference | https://github.com/google-research/harness2 |
 | Priority | Low |
 | Status | Deferred |
-| Target | After ProofMeter M3 acceptance (native Codex Desktop plugin under a restricted sandbox) |
+| Target | Post-hackathon, after Codex Migration M3 acceptance ([KNOWN_LIMITATIONS](KNOWN_LIMITATIONS.md) L4) |
 
 **Question:** can Harness² improve the reliability and consistency of the Claude Code and Codex agents through systematic optimization of their harness (instructions and skills)?
 

@@ -99,6 +99,7 @@ function agentFor(acct: Account, runtime: string) {
   const audits = new AuditStore(join(dir, `mcp-${runtime}.sqlite`));
   const ledger = new DisagreementLedger(join(dir, `disagreements-${runtime}.sqlite`));
   const agent = new ProofMeterAgent({
+    capability: "owner_live",
     cfg: { ...fx.cfg, rpcUrl: proxy.url },
     publicClient: viaProxy,
     signer: injectedAccountSigner(acct),
@@ -371,6 +372,7 @@ describe("H6: genuine provider_vs_chain, observable ledger failures, ack-drop se
     const audits = new AuditStore(join(dir, "mcp-liar.sqlite"));
     const ledger = new DisagreementLedger(join(dir, "disagreements-liar.sqlite"));
     const agent = new ProofMeterAgent({
+      capability: "owner_live",
       cfg: fx.cfg,
       publicClient: fx.publicClient,
       signer: injectedAccountSigner(fx.accounts.claude),

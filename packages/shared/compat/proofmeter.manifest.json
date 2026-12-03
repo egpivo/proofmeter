@@ -463,7 +463,7 @@
         },
         {
           "file": "packages/provider-api/src/app.ts",
-          "symbol": "const data = { resource, ...marketDataFixture(symbol) }",
+          "symbol": "...marketDataFixture(symbol, { includePromptInjection })",
           "role": "implementation"
         }
       ],
@@ -2117,7 +2117,7 @@
           "evidence": [
             {
               "file": "packages/provider-api/src/app.ts",
-              "symbol": "const data = { resource, ...marketDataFixture(symbol) }",
+              "symbol": "...marketDataFixture(symbol, { includePromptInjection })",
               "role": "implementation"
             }
           ]

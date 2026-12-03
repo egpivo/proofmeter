@@ -50,7 +50,7 @@ import {
   WaitForTransactionReceiptTimeoutError,
 } from "viem";
 import { AuditStore } from "./audit-store.js";
-import type { ProofmeterCapability } from "./capability.js";
+import { assertKnownCapability, type ProofmeterCapability, usesPaymentJournal } from "./capability.js";
 import { DEFAULT_FINALITY, type FinalityPolicy, finalHead, isFinalCanonical } from "./finality.js";
 import { type JournalRow, LeaseLostError, PaymentJournal, UnresolvedExistsError } from "./journal.js";
 import type { SessionSigner } from "./signer.js";
@@ -65,10 +65,11 @@ export interface AgentOptions {
   /** Base URL of the Provider API, e.g. http://127.0.0.1:8402 */
   providerUrl: string;
   /**
-   * Execution policy. `plugin_readonly` never opens a writable journal, never takes the session
-   * lease, and never reconciles. Defaults to `owner_live`.
+   * Execution policy. `plugin_readonly` never opens a writable journal, takes a session lease,
+   * or reconciles. `plugin_session` is the bounded Codex Plugin payment capability. Required: there is
+   * no default, and an unknown value throws in the constructor.
    */
-  capability?: ProofmeterCapability;
+  capability: ProofmeterCapability;
   /** Canonical MCP_DB path; opened read-only on demand for get_receipts in plugin_readonly. */
   mcpDbPath?: string;
   /** Required for owner_live. Omitted in plugin_readonly (lazy read-only open for receipts). */
@@ -251,22 +252,22 @@ export class ProofMeterAgent {
   private leaseLost = false;
 
   constructor(private readonly o: AgentOptions) {
-    this.capability = o.capability ?? "owner_live";
-    if (this.capability === "plugin_readonly") {
+    this.capability = assertKnownCapability(o.capability);
+    if (!usesPaymentJournal(this.capability)) {
       if (!o.mcpDbPath) throw new Error("plugin_readonly requires mcpDbPath");
       this.journalImpl = undefined;
     } else {
-      if (!o.audits) throw new Error("owner_live requires an AuditStore");
+      if (!o.audits) throw new Error("payment-capable mode requires an AuditStore");
       this.journalImpl = o.journal ?? new PaymentJournal(o.audits.db);
     }
   }
 
   private requireAudits(): AuditStore {
-    if (!this.o.audits) throw new Error("owner_live requires an AuditStore");
+    if (!this.o.audits) throw new Error("payment-capable mode requires an AuditStore");
     return this.o.audits;
   }
 
-  /** Owner-live payment journal. Unavailable in plugin_readonly (never opened). */
+  /** Payment journal. Unavailable in plugin_readonly (never opened). */
   get journal(): PaymentJournal {
     if (!this.journalImpl) {
       throw new PaymentRefused("plugin_readonly", "preflight", "plugin has no payment journal", {
@@ -287,7 +288,7 @@ export class ProofMeterAgent {
    * A process killed while holding it blocks the session only until the lease expires.
    */
   private withSession<T>(fn: () => Promise<T>): Promise<T> {
-    if (this.capability === "plugin_readonly" || !this.journalImpl) {
+    if (!usesPaymentJournal(this.capability) || !this.journalImpl) {
       throw new PaymentRefused(
         "plugin_readonly",
         "preflight",
@@ -450,7 +451,7 @@ export class ProofMeterAgent {
 
   // ------------------------------------------------------------------ pay_and_call
   async payAndCall(resourcePath: string, maxAmountRaw?: bigint): Promise<PayResult> {
-    if (this.capability === "plugin_readonly") {
+    if (!usesPaymentJournal(this.capability)) {
       throw new PaymentRefused("plugin_readonly", "preflight", "ordinary plugin cannot quote or pay", {
         transactionState: "not_signed",
       });
@@ -548,7 +549,7 @@ export class ProofMeterAgent {
   async reconcilePending(): Promise<
     Array<{ requestId: string; state: TransactionState; txHash: string | null }>
   > {
-    if (this.capability === "plugin_readonly") {
+    if (!usesPaymentJournal(this.capability)) {
       throw new PaymentRefused("plugin_readonly", "preflight", "plugin cannot run startup reconciliation", {
         transactionState: "not_signed",
       });
@@ -574,7 +575,12 @@ export class ProofMeterAgent {
 
     // 1-2. request the resource and expect HTTP 402. Redirects are never followed: a 3xx is not a 402
     // and is refused, so a Provider (or anything in front of it) cannot move us to another origin.
-    const first = await f(url, { redirect: "manual" });
+    // Multi-tenant quote binding: the vault comes from this agent's own validated config (cfg.vault) and
+    // the session is this signer; neither is ever taken from tool arguments or the model.
+    const first = await f(url, {
+      redirect: "manual",
+      headers: { [PAYMENT_HEADERS.vault]: cfg.vault, [PAYMENT_HEADERS.session]: signer.address },
+    });
     if (first.status !== 402)
       throw new PaymentRefused("expected_http_402", "preflight", `got ${first.status}`);
     const parsed = PaymentRequiredBodySchema.safeParse(await first.json());
@@ -685,7 +691,7 @@ export class ProofMeterAgent {
     if (!isAddressEqual(payee, q.payee as Address)) refuse("payee_mismatch", "preflight");
 
     const v = { address: cfg.vault, abi: policyVaultAbi } as const;
-    const [s, allowed, ownerCap, ownerSpent, balance, used, block] = await Promise.all([
+    const [s, allowed, ownerCap, ownerSpent, used, block] = await Promise.all([
       publicClient.readContract({ ...v, functionName: "getSession", args: [signer.address] }),
       publicClient.readContract({
         ...v,
@@ -694,12 +700,6 @@ export class ProofMeterAgent {
       }),
       publicClient.readContract({ ...v, functionName: "ownerCap" }),
       publicClient.readContract({ ...v, functionName: "ownerSpent" }),
-      publicClient.readContract({
-        address: cfg.token,
-        abi: erc20Abi,
-        functionName: "balanceOf",
-        args: [cfg.vault],
-      }),
       publicClient.readContract({
         ...v,
         functionName: "isRequestIdUsed",
@@ -716,9 +716,11 @@ export class ProofMeterAgent {
     if (s.spent + amount > s.sessionCap) refuse("SessionCapExceeded", "preflight");
     if (ownerSpent + amount > ownerCap) refuse("OwnerCapExceeded", "preflight");
     if (used) refuse("DuplicateRequestId", "preflight");
-    if (balance < amount) refuse("InsufficientVaultBalance", "preflight");
+    // The vault balance is deliberately not pre-checked here: PolicyVault.pay checks velocity before the
+    // vault balance, so the read-only simulation below is the authority for which rule rejects first.
+    // An insufficient balance still refuses at stage "simulation", before any signing.
 
-    // 5. simulate the exact payment (catches velocity and anything else the vault enforces)
+    // 5. simulate the exact payment (catches velocity, vault balance and anything else the vault enforces)
     const args = [
       q.serviceId as Hex,
       q.requestId as Hex,
@@ -862,7 +864,7 @@ export class ProofMeterAgent {
    * stored audit. Anything else is refused with the payment still standing.
    */
   async recoverPayment(requestId: string, txHash: string): Promise<PayResult> {
-    if (this.capability === "plugin_readonly") {
+    if (!usesPaymentJournal(this.capability)) {
       throw new PaymentRefused("plugin_readonly", "preflight", "plugin cannot recover payments", {
         transactionState: "not_signed",
       });
@@ -1531,7 +1533,7 @@ export class ProofMeterAgent {
     const delivered = this.journal.tx(() => {
       if (!this.journal.transition(row.requestId, ["rpc_verified"], "delivered", { reason: null }))
         return false;
-      if (!this.o.audits) throw new Error("owner_live requires an AuditStore");
+      if (!this.o.audits) throw new Error("payment-capable mode requires an AuditStore");
       this.o.audits.put(audit);
       return true;
     });
@@ -1633,10 +1635,9 @@ export class ProofMeterAgent {
   // ------------------------------------------------------------------ get_receipts
   async getReceipts(limit = 20) {
     const { cfg, publicClient } = this.o;
-    const store =
-      this.capability === "plugin_readonly"
-        ? AuditStore.openReadOnly(this.o.mcpDbPath as string)
-        : (this.o.audits as AuditStore);
+    const store = !usesPaymentJournal(this.capability)
+      ? AuditStore.openReadOnly(this.o.mcpDbPath as string)
+      : (this.o.audits as AuditStore);
     try {
       const audits = store.listForSession(this.address, limit);
       const out: Array<{ verification: string; failedChecks: string[]; audit: AuditRecord }> = [];
@@ -1661,7 +1662,7 @@ export class ProofMeterAgent {
       }
       return { session: this.address, count: out.length, receipts: out };
     } finally {
-      if (this.capability === "plugin_readonly") store.close();
+      if (!usesPaymentJournal(this.capability)) store.close();
     }
   }
 }

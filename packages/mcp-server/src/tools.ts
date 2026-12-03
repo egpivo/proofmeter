@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { buildOutcome, safeMessage } from "@proofmeter/shared";
 import { z } from "zod";
 import { PaymentRefused, type ProofMeterAgent } from "./agent.js";
+import { allowedTools, assertKnownCapability, type ProofmeterToolName } from "./capability.js";
 
 const json = (v: unknown) => ({
   content: [
@@ -43,55 +44,57 @@ const fail = (e: unknown) => {
 };
 
 /**
- * Registers ProofMeter tools. `plugin_readonly` exposes only list_services, get_budget and
- * get_receipts. Owner Live MCP registers all five, including pay_and_call and recover_payment.
- * Outputs never contain key material.
+ * Registers exactly the tools in `allowedTools(capability)` (capability.ts): `plugin_readonly` gets
+ * list_services, get_budget and get_receipts; `plugin_session` (Codex only) and `owner_live` get all
+ * five. An unknown capability throws before any tool is registered. Outputs never contain key material.
  */
 export function createMcpServer(agent: ProofMeterAgent): McpServer {
+  const allowed = new Set<ProofmeterToolName>(allowedTools(assertKnownCapability(agent.capability)));
   const server = new McpServer({ name: "proofmeter", version: "0.3.0" });
-  const pluginReadonly = agent.capability === "plugin_readonly";
 
-  server.registerTool(
-    "list_services",
-    {
-      title: "List paid services",
-      description:
-        "Active services registered in the ProofMeter ServiceRegistry, with price, version and payee.",
-      inputSchema: {},
-    },
-    async () => {
-      try {
-        return json(await agent.listServices());
-      } catch (e) {
-        return fail(e);
-      }
-    },
-  );
-
-  server.registerTool(
-    "get_budget",
-    {
-      title: "Get budget",
-      description:
-        "Shared Owner budget (vault balance, owner cap/spent/remaining, decaying velocity accumulator) and this runtime's own session limits, plus a `meter` block (accumulator, velocityCap, estimatedRetryAfterSec [derived estimate], remainingSessionBudget, remainingOwnerBudget) so the agent can check before paying.",
-      inputSchema: {
-        amountRaw: z
-          .string()
-          .regex(/^[0-9]+$/)
-          .optional()
-          .describe("Payment size for estimatedRetryAfterSec (defaults to this session's perTxCap)"),
+  if (allowed.has("list_services"))
+    server.registerTool(
+      "list_services",
+      {
+        title: "List paid services",
+        description:
+          "Active services registered in the ProofMeter ServiceRegistry, with price, version and payee.",
+        inputSchema: {},
       },
-    },
-    async ({ amountRaw }) => {
-      try {
-        return json(await agent.getBudget(amountRaw ? BigInt(amountRaw) : undefined));
-      } catch (e) {
-        return fail(e);
-      }
-    },
-  );
+      async () => {
+        try {
+          return json(await agent.listServices());
+        } catch (e) {
+          return fail(e);
+        }
+      },
+    );
 
-  if (!pluginReadonly)
+  if (allowed.has("get_budget"))
+    server.registerTool(
+      "get_budget",
+      {
+        title: "Get budget",
+        description:
+          "Shared Owner budget (vault balance, owner cap/spent/remaining, decaying velocity accumulator) and this runtime's own session limits, plus a `meter` block (accumulator, velocityCap, estimatedRetryAfterSec [derived estimate], remainingSessionBudget, remainingOwnerBudget) so the agent can check before paying.",
+        inputSchema: {
+          amountRaw: z
+            .string()
+            .regex(/^[0-9]+$/)
+            .optional()
+            .describe("Payment size for estimatedRetryAfterSec (defaults to this session's perTxCap)"),
+        },
+      },
+      async ({ amountRaw }) => {
+        try {
+          return json(await agent.getBudget(amountRaw ? BigInt(amountRaw) : undefined));
+        } catch (e) {
+          return fail(e);
+        }
+      },
+    );
+
+  if (allowed.has("pay_and_call"))
     server.registerTool(
       "pay_and_call",
       {
@@ -119,7 +122,7 @@ export function createMcpServer(agent: ProofMeterAgent): McpServer {
       },
     );
 
-  if (!pluginReadonly)
+  if (allowed.has("recover_payment"))
     server.registerTool(
       "recover_payment",
       {
@@ -140,22 +143,23 @@ export function createMcpServer(agent: ProofMeterAgent): McpServer {
       },
     );
 
-  server.registerTool(
-    "get_receipts",
-    {
-      title: "Get verified receipts",
-      description:
-        "Audit JSON for this runtime's previous payments, each re-verified against the chain (verified / rejected / pending).",
-      inputSchema: { limit: z.number().int().min(1).max(100).optional() },
-    },
-    async ({ limit }) => {
-      try {
-        return json(await agent.getReceipts(limit ?? 20));
-      } catch (e) {
-        return fail(e);
-      }
-    },
-  );
+  if (allowed.has("get_receipts"))
+    server.registerTool(
+      "get_receipts",
+      {
+        title: "Get verified receipts",
+        description:
+          "Audit JSON for this runtime's previous payments, each re-verified against the chain (verified / rejected / pending).",
+        inputSchema: { limit: z.number().int().min(1).max(100).optional() },
+      },
+      async ({ limit }) => {
+        try {
+          return json(await agent.getReceipts(limit ?? 20));
+        } catch (e) {
+          return fail(e);
+        }
+      },
+    );
 
   return server;
 }

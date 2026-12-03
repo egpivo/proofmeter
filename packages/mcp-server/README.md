@@ -45,9 +45,9 @@ Local Claude Code / Codex Desktop **plugins** that launch this same stdio server
 ## Use with Claude Code / Codex (local anvil)
 ```bash
 pnpm build && pnpm --filter @proofmeter/integration-tests demo:local   # in another terminal
-claude mcp add proofmeter-claude -- env PROOFMETER_RUNTIME=claude \
+claude mcp add proofmeter-claude -- env PROOFMETER_RUNTIME=claude PROOFMETER_CAPABILITY=owner_live \
   PROOFMETER_SESSION_ADDRESS=0x70997970C51812dc3A010C7d01b50e0d17dc79C8 \
   PROOFMETER_NETWORK_JSON=$PWD/.proofmeter/local-network.json \
   PROOFMETER_PROVIDER_URL=http://127.0.0.1:8402 node $PWD/packages/mcp-server/dist/main.js
 ```
-For Codex, configure the same command in its MCP settings with `PROOFMETER_RUNTIME=codex` and `PROOFMETER_SESSION_ADDRESS=0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC`. These are anvil's public dev account addresses, not secrets.
+For Codex, configure the same command in its MCP settings with `PROOFMETER_RUNTIME=codex`, `PROOFMETER_CAPABILITY=owner_live` and `PROOFMETER_SESSION_ADDRESS=0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC`. These are anvil's public dev account addresses, not secrets.

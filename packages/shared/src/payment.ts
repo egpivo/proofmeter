@@ -22,6 +22,9 @@ export const ZERO_ATTESTATION = {
 export const PAYMENT_HEADERS = {
   requestId: "x-proofmeter-request-id",
   txHash: "x-proofmeter-tx",
+  /** Multi-tenant quote binding: the agent's OWN configured vault and session (never model input). */
+  vault: "x-proofmeter-vault",
+  session: "x-proofmeter-session",
 } as const;
 
 /** Body of an HTTP 402 response. "x402-style": not an official x402 facilitator integration. */

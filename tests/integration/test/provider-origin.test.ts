@@ -129,6 +129,7 @@ function agentFor(acct: Account, dbFile: string, url = providerUrl) {
   const audits = new AuditStore(join(dir, dbFile));
   const spy = spyFetch();
   const agent = new ProofMeterAgent({
+    capability: "owner_live",
     cfg: fx.cfg,
     publicClient: fx.publicClient,
     signer: injectedAccountSigner(acct),
@@ -357,6 +358,7 @@ describe("B2: the quote must be for the requested resource before anything is si
       return fetch(input, init);
     };
     const agent = new ProofMeterAgent({
+      capability: "owner_live",
       cfg: fx.cfg,
       publicClient: fx.publicClient,
       signer: injectedAccountSigner(acct),
@@ -383,6 +385,7 @@ describe("B2: the quote must be for the requested resource before anything is si
     expect(agent.journal.unresolved(acct.address)).toEqual([]);
     // the user's resource was not rewritten: a later honest call for ETH still works
     const ok = new ProofMeterAgent({
+      capability: "owner_live",
       cfg: fx.cfg,
       publicClient: fx.publicClient,
       signer: injectedAccountSigner(acct),

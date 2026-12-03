@@ -84,6 +84,7 @@ afterAll(async () => {
 
 function agentFor(acct: Account, dbFile: string) {
   return new ProofMeterAgent({
+    capability: "owner_live",
     cfg: fx.cfg,
     publicClient: fx.publicClient,
     signer: injectedAccountSigner(acct),

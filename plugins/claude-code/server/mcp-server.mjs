@@ -47170,7 +47170,7 @@ var init_agent = __esm({
           if (!o.mcpDbPath) throw new Error("plugin_readonly requires mcpDbPath");
           this.journalImpl = void 0;
         } else {
-          if (!o.audits) throw new Error("owner_live requires an AuditStore");
+          if (!o.audits) throw new Error("payment-capable mode requires an AuditStore");
           this.journalImpl = o.journal ?? new PaymentJournal(o.audits.db);
         }
       }
@@ -47183,10 +47183,10 @@ var init_agent = __esm({
       owner = randomUUID2();
       leaseLost = false;
       requireAudits() {
-        if (!this.o.audits) throw new Error("owner_live requires an AuditStore");
+        if (!this.o.audits) throw new Error("payment-capable mode requires an AuditStore");
         return this.o.audits;
       }
-      /** Owner-live payment journal. Unavailable in plugin_readonly (never opened). */
+      /** Payment journal. Unavailable in plugin_readonly (never opened). */
       get journal() {
         if (!this.journalImpl) {
           throw new PaymentRefused("plugin_readonly", "preflight", "plugin has no payment journal", {
@@ -47552,7 +47552,7 @@ var init_agent = __esm({
         if (Number(version5) !== q.serviceVersion) refuse("ServiceVersionMismatch", "preflight");
         if (!isAddressEqual(payee, q.payee)) refuse("payee_mismatch", "preflight");
         const v = { address: cfg.vault, abi: policyVaultAbi };
-        const [s, allowed, ownerCap, ownerSpent, balance, used, block] = await Promise.all([
+        const [s, allowed, ownerCap, ownerSpent, used, block] = await Promise.all([
           publicClient.readContract({ ...v, functionName: "getSession", args: [signer.address] }),
           publicClient.readContract({
             ...v,
@@ -47561,12 +47561,6 @@ var init_agent = __esm({
           }),
           publicClient.readContract({ ...v, functionName: "ownerCap" }),
           publicClient.readContract({ ...v, functionName: "ownerSpent" }),
-          publicClient.readContract({
-            address: cfg.token,
-            abi: erc20Abi,
-            functionName: "balanceOf",
-            args: [cfg.vault]
-          }),
           publicClient.readContract({
             ...v,
             functionName: "isRequestIdUsed",
@@ -47583,7 +47577,6 @@ var init_agent = __esm({
         if (s.spent + amount > s.sessionCap) refuse("SessionCapExceeded", "preflight");
         if (ownerSpent + amount > ownerCap) refuse("OwnerCapExceeded", "preflight");
         if (used) refuse("DuplicateRequestId", "preflight");
-        if (balance < amount) refuse("InsufficientVaultBalance", "preflight");
         const args = [
           q.serviceId,
           q.requestId,
@@ -48275,7 +48268,7 @@ var init_agent = __esm({
         const delivered = this.journal.tx(() => {
           if (!this.journal.transition(row.requestId, ["rpc_verified"], "delivered", { reason: null }))
             return false;
-          if (!this.o.audits) throw new Error("owner_live requires an AuditStore");
+          if (!this.o.audits) throw new Error("payment-capable mode requires an AuditStore");
           this.o.audits.put(audit);
           return true;
         });
@@ -64294,7 +64287,7 @@ var init_tools = __esm({
 // packages/mcp-server/src/main.ts
 import { existsSync as existsSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync3 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname as dirname3, join as join2 } from "node:path";
+import { dirname as dirname3, isAbsolute as isAbsolute2, join as join2 } from "node:path";
 
 // node_modules/.pnpm/@modelcontextprotocol+sdk@1.32.2_zod@4.6.7/node_modules/@modelcontextprotocol/sdk/dist/esm/server/stdio.js
 import process2 from "node:process";
@@ -64812,22 +64805,36 @@ init_audit_store();
 // packages/mcp-server/src/capability.ts
 function parseProofmeterCapability(raw) {
   if (raw === void 0 || raw === "") return "owner_live";
-  if (raw === "plugin_readonly" || raw === "owner_live") return raw;
-  throw new Error(`unknown PROOFMETER_CAPABILITY ${raw} (expected plugin_readonly or owner_live)`);
+  if (raw === "plugin_readonly" || raw === "plugin_session" || raw === "owner_live") return raw;
+  throw new Error(
+    `unknown PROOFMETER_CAPABILITY ${raw} (expected plugin_readonly, plugin_session or owner_live)`
+  );
 }
-function assertSignerCapabilityConsistency(signer, capabilityRaw) {
+function assertSignerCapabilityConsistency(signer, capabilityRaw, runtime) {
   const capability = parseProofmeterCapability(capabilityRaw);
   const mode = signer ?? "anvil-unlocked";
   if (mode === "readonly" && capability !== "plugin_readonly") {
     const got = capabilityRaw === void 0 || capabilityRaw === "" ? "unset" : capabilityRaw;
     throw new Error(
-      `PROOFMETER_SIGNER=readonly requires PROOFMETER_CAPABILITY=plugin_readonly (got ${got}). Refusing to start before any journal, WAL or lease access. Owner Live MCP uses PROOFMETER_SIGNER=keystore or anvil-unlocked with owner_live.`
+      `PROOFMETER_SIGNER=readonly requires PROOFMETER_CAPABILITY=plugin_readonly (got ${got}). Refusing to start before any journal, WAL or lease access.`
     );
   }
   if (capability === "plugin_readonly" && mode !== "readonly") {
     throw new Error(
       `PROOFMETER_CAPABILITY=plugin_readonly requires PROOFMETER_SIGNER=readonly (got ${mode})`
     );
+  }
+  if (capability === "plugin_session") {
+    if (runtime !== "codex") {
+      throw new Error(
+        `PROOFMETER_CAPABILITY=plugin_session is Codex-only (got runtime ${runtime ?? "unset"})`
+      );
+    }
+    if (mode !== "keystore") {
+      throw new Error(
+        `PROOFMETER_CAPABILITY=plugin_session requires PROOFMETER_SIGNER=keystore (got ${mode})`
+      );
+    }
   }
   return capability;
 }
@@ -65271,24 +65278,38 @@ async function main() {
   if (!addr2 || !isAddress(addr2)) throw new Error("PROOFMETER_SESSION_ADDRESS must be a public address");
   const capability = assertSignerCapabilityConsistency(
     process.env.PROOFMETER_SIGNER,
-    process.env.PROOFMETER_CAPABILITY
+    process.env.PROOFMETER_CAPABILITY,
+    runtime
   );
   const pluginReadonly = capability === "plugin_readonly";
+  const pluginSession = capability === "plugin_session";
+  const pluginManaged = pluginReadonly || pluginSession;
   const cfgPath = process.env.PROOFMETER_NETWORK_JSON;
   const cfg = cfgPath ? (() => {
     const j = JSON.parse(readFileSync3(cfgPath, "utf8"));
     return { ...j, deploymentBlock: BigInt(j.deploymentBlock) };
   })() : AEVUM_TESTNET;
+  if (pluginSession) {
+    if (cfg.chainId !== AEVUM_CHAIN_ID || process.env.PROOFMETER_ENABLE_LIVE_SIGNING !== String(AEVUM_CHAIN_ID)) {
+      throw new Error(
+        "proofmeter plugin: plugin_session requires Aevum chain 44005 and PROOFMETER_ENABLE_LIVE_SIGNING=44005"
+      );
+    }
+    if (!process.env.PLUGIN_ROOT || !isAbsolute2(process.env.PLUGIN_ROOT)) {
+      throw new Error("proofmeter plugin: Codex PLUGIN_ROOT must be an absolute path");
+    }
+  }
   const mcpDb = process.env.MCP_DB ?? `.proofmeter/mcp-${runtime}.sqlite`;
   const opsDb = process.env.OPS_DB ?? ".proofmeter/ops.sqlite";
   const ledgerDb = process.env.PROOFMETER_DISAGREEMENT_DB ?? join2(dirname3(mcpDb), `disagreements-${runtime}.sqlite`);
-  if (!pluginReadonly) {
+  if (!pluginManaged) {
     for (const p of [mcpDb, opsDb, ledgerDb]) {
       const d = dirname3(p);
       if (!existsSync2(d)) mkdirSync2(d, { recursive: true });
     }
   } else {
-    for (const p of [mcpDb]) {
+    const paths = pluginSession ? [mcpDb, opsDb, ledgerDb] : [mcpDb];
+    for (const p of paths) {
       const d = dirname3(p);
       if (!existsSync2(d)) {
         throw new Error(
@@ -65296,18 +65317,23 @@ async function main() {
         );
       }
     }
+    if (pluginSession && !existsSync2(mcpDb)) {
+      throw new Error(
+        `proofmeter plugin: canonical M2 Codex journal is missing at ${mcpDb}; refusing to create a new payment journal`
+      );
+    }
   }
   bindSessionDatabase(
     process.env.PROOFMETER_SESSION_REGISTRY_DIR ?? join2(homedir(), ".proofmeter", "sessions"),
     addr2,
     mcpDb,
-    { createIfMissing: !pluginReadonly }
+    { createIfMissing: !pluginManaged }
   );
   const publicClient = createPublicClient({
     chain: chainFor(cfg),
     transport: http(cfg.rpcUrl)
   });
-  const signer = await buildSigner(cfg, publicClient, addr2);
+  const signer = await buildSigner(cfg, publicClient, addr2, capability);
   const agent = pluginReadonly ? new ProofMeterAgent({
     cfg,
     publicClient,
@@ -65322,7 +65348,7 @@ async function main() {
     signer,
     runtime,
     providerUrl: process.env.PROOFMETER_PROVIDER_URL ?? "http://127.0.0.1:8402",
-    capability: "owner_live",
+    capability: pluginSession ? "plugin_session" : "owner_live",
     audits: new AuditStore(mcpDb),
     telemetry: new TelemetryStore(opsDb),
     disagreements: new DisagreementLedger(ledgerDb, { mustNotAlias: [mcpDb, opsDb] })
@@ -65341,7 +65367,7 @@ async function main() {
   const { createMcpServer: createMcpServer2 } = await Promise.resolve().then(() => (init_tools(), tools_exports));
   await createMcpServer2(agent).connect(new StdioServerTransport());
 }
-async function buildSigner(cfg, client, addr2) {
+async function buildSigner(cfg, client, addr2, capability) {
   const mode = process.env.PROOFMETER_SIGNER ?? "anvil-unlocked";
   if (mode === "readonly") return readOnlyPluginSigner(addr2);
   if (mode === "anvil-unlocked") return anvilUnlockedSigner(addr2);
@@ -65372,7 +65398,7 @@ async function buildSigner(cfg, client, addr2) {
     passwordFile,
     expectedAddress: addr2,
     forbiddenAddresses: [...FORBIDDEN_SIGNERS, vaultOwner],
-    forbiddenDirs: [process.cwd()],
+    forbiddenDirs: capability === "plugin_session" ? [process.env.PLUGIN_ROOT] : [process.cwd()],
     policy: {
       chainId: cfg.chainId,
       vault: cfg.vault,

@@ -89,13 +89,16 @@ describe("plugin packaging", () => {
     expect(JSON.stringify(mcp)).not.toMatch(/ENABLE_LIVE_SIGNING|KEYSTORE|SIGNER|user_config/);
     const cm = JSON.parse(readFileSync(join(plugins, "codex/mcp.json"), "utf8")) as {
       mcpServers: {
-        "proofmeter-codex": { type: string; cwd: string; env: Record<string, string> };
+        "proofmeter-codex": { type: string; cwd: string; args: string[]; env: Record<string, string> };
       };
     };
     expect(cm.mcpServers["proofmeter-codex"].type).toBe("stdio");
+    expect(cm.mcpServers["proofmeter-codex"].args).toEqual(["server/launch.mjs", "codex"]);
+    expect(cm.mcpServers["proofmeter-codex"].cwd).toBe("./");
     expect(cm.mcpServers["proofmeter-codex"].env.PROOFMETER_PLUGIN_SESSION_FILE).toBe(
       ["$", "{PLUGIN_DATA}/session.json"].join(""),
     );
+    expect(cm.mcpServers["proofmeter-codex"].env.PROOFMETER_PLUGIN_PAYMENT).toBe("1");
     expect(JSON.stringify(cm)).not.toMatch(/env_vars/);
   });
 
@@ -183,6 +186,65 @@ describe("plugin env isolation", () => {
     expect(() => isolatePluginEnv(env2, { runtime: "claude", home })).toThrow(/must stay inside/);
     rmSync(home, { recursive: true, force: true });
     rmSync(data, { recursive: true, force: true });
+  });
+
+  it("Codex payment mode reads only the expanded Plugin Data session and selects the Codex session keystore", () => {
+    const home = mkdtempSync(join(tmpdir(), "pm-codex-payment-home-"));
+    const pluginRoot = mkdtempSync(join(tmpdir(), "pm-codex-payment-plugin-"));
+    const pluginData = mkdtempSync(join(tmpdir(), "pm-codex-plugin-data-"));
+    try {
+      const dataRoot = seedPluginData(home, "codex");
+      const sessionFile = join(pluginData, "session.json");
+      writeFileSync(sessionFile, JSON.stringify({ runtime: "codex", sessionAddress: SESSION }));
+      const env: Record<string, string | undefined> = {
+        PROOFMETER_PLUGIN_PAYMENT: "1",
+        PROOFMETER_PLUGIN_SESSION_FILE: sessionFile,
+        PROOFMETER_SIGNER: "readonly",
+        PROOFMETER_CAPABILITY: "plugin_readonly",
+        PROOFMETER_ENABLE_LIVE_SIGNING: "99999",
+        PROOFMETER_KEYSTORE_PATH: "/untrusted/owner-key",
+        PROOFMETER_KEYSTORE_PASSWORD_FILE: "/untrusted/owner-password",
+      };
+      isolatePluginEnv(env, { runtime: "codex", home, pluginRoot });
+      expect(env.PROOFMETER_SESSION_ADDRESS).toBe(SESSION);
+      expect(env.PLUGIN_ROOT).toBe(pluginRoot);
+      expect(env.MCP_DB).toBe(join(realpathSync(dataRoot), "mcp-codex.sqlite"));
+      expect(env.PROOFMETER_SIGNER).toBe("keystore");
+      expect(env.PROOFMETER_CAPABILITY).toBe("plugin_session");
+      expect(env.PROOFMETER_ENABLE_LIVE_SIGNING).toBe("44005");
+      expect(env.PROOFMETER_KEYSTORE_PATH).toBe(join(home, ".foundry", "keystores", "pm-codex"));
+      expect(env.PROOFMETER_KEYSTORE_PASSWORD_FILE).toBe(
+        join(home, ".proofmeter", "secrets", "pm-codex.password"),
+      );
+      expect(env.PROOFMETER_MAX_PAYMENT_RAW).toBe("10000");
+      expect(env.PROOFMETER_PLUGIN_PAYMENT).toBeUndefined();
+      expect(env.PROOFMETER_KEYSTORE_PATH).not.toContain("pm-owner");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(pluginRoot, { recursive: true, force: true });
+      rmSync(pluginData, { recursive: true, force: true });
+    }
+  });
+
+  it("Codex payment mode fails closed when Plugin Data is not expanded and never enables Claude", () => {
+    const home = mkdtempSync(join(tmpdir(), "pm-codex-payment-fail-"));
+    const pluginRoot = mkdtempSync(join(tmpdir(), "pm-codex-payment-plugin-"));
+    try {
+      seedPluginData(home, "codex");
+      seedPluginData(home, "claude");
+      expect(() =>
+        isolatePluginEnv({ PROOFMETER_PLUGIN_PAYMENT: "1" }, { runtime: "codex", home, pluginRoot }),
+      ).toThrow(/requires the expanded.*PLUGIN_DATA/);
+      expect(() =>
+        isolatePluginEnv({ PROOFMETER_PLUGIN_PAYMENT: "1" }, { runtime: "claude", home, pluginRoot }),
+      ).toThrow(/Claude plugin is read-only/);
+      expect(() =>
+        isolatePluginEnv({ PROOFMETER_PLUGIN_PAYMENT: "true" }, { runtime: "codex", home, pluginRoot }),
+      ).toThrow(/must be 0 or 1/);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(pluginRoot, { recursive: true, force: true });
+    }
   });
 
   it("does not mkdir ~/.proofmeter and requires Owner-precreated 0700 plugin-data", () => {

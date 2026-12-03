@@ -79,6 +79,7 @@ afterAll(async () => {
 function agentFor(acct: Account, runtime: string, dbFile: string, o: { receiptTimeoutMs?: number } = {}) {
   const audits = new AuditStore(join(dir, dbFile));
   const agent = new ProofMeterAgent({
+    capability: "owner_live",
     cfg: { ...fx.cfg, rpcUrl: proxy.url },
     publicClient: viaProxy,
     signer: injectedAccountSigner(acct),
@@ -405,6 +406,7 @@ describe("structured refusals", () => {
   it("provider unreachable before quoting -> retryable, not_signed", async () => {
     const audits = new AuditStore(join(dir, "mcp-down.sqlite"));
     const agent = new ProofMeterAgent({
+      capability: "owner_live",
       cfg: fx.cfg,
       publicClient: fx.publicClient,
       signer: injectedAccountSigner(fx.accounts.claude),

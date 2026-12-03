@@ -1,7 +1,7 @@
 import type { OpsSession, SummaryItem } from "@proofmeter/shared";
 import { useCallback, useEffect, useState } from "react";
 import type { Address } from "viem";
-import { type DashboardData, loadDashboard } from "./api.js";
+import { type ApiAuth, type DashboardData, loadDashboard } from "./api.js";
 import { BudgetBarBlock, TimelineBlock, VelocityGauge } from "./blocks.js";
 import { formatTime, formatUnits, shortHex } from "./format.js";
 import { revokeWithInjectedWallet } from "./revoke.js";
@@ -12,19 +12,23 @@ const SOURCE_LABEL: Record<SummaryItem["source"], string> = {
   derived: "Derived summary",
 };
 
-export function App() {
+/**
+ * Owner Dashboard. With `auth` (tenant mode) every /ops call carries the Auth0 access token and the API
+ * answers for the caller's own vault only; `onRevoked` lets the tenant API record an on-chain revocation.
+ */
+export function App(props: { auth?: ApiAuth; onRevoked?: (session: Address) => Promise<void> } = {}) {
   const [data, setData] = useState<DashboardData>();
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
 
   const refresh = useCallback(() => {
-    loadDashboard()
+    loadDashboard(props.auth)
       .then((d) => {
         setData(d);
         setError(undefined);
       })
       .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
-  }, []);
+  }, [props.auth]);
   useEffect(() => {
     refresh();
     const t = setInterval(refresh, 15_000);
@@ -63,6 +67,7 @@ export function App() {
       setNotice(
         `Revocation submitted for ${s.label}: ${txHash}. Status updates after the indexer catches up.`,
       );
+      if (props.onRevoked) await props.onRevoked(s.address as Address);
       refresh();
     } catch (e) {
       setNotice(`Revoke not sent: ${e instanceof Error ? e.message : String(e)}`);

@@ -6,6 +6,11 @@ export default defineConfig({
   plugins: [react()],
   resolve: { conditions: ["source"] },
   ssr: { resolve: { conditions: ["source"] } },
-  server: { proxy: { "/ops": process.env.OPS_API_URL ?? "http://127.0.0.1:8403" } },
-  test: { include: ["test/**/*.test.ts"], environment: "node" },
+  // Multi-tenant mode: TENANT_API_URL serves both /api (onboarding) and /ops (the caller's own vault), same origin.
+  server: {
+    proxy: process.env.TENANT_API_URL
+      ? { "/api": process.env.TENANT_API_URL, "/ops": process.env.TENANT_API_URL }
+      : { "/ops": process.env.OPS_API_URL ?? "http://127.0.0.1:8403" },
+  },
+  test: { include: ["test/**/*.test.ts", "test/**/*.test.tsx"], environment: "node" },
 });

@@ -1,0 +1,35 @@
+{
+  "name": "@proofmeter/tenant",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "proofmeter-tenant-api": "./dist/main.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.test.json",
+    "test": "vitest run",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@proofmeter/mcp-server": "workspace:*",
+    "@proofmeter/ops-indexer": "workspace:*",
+    "@proofmeter/shared": "workspace:*",
+    "fastify": "5.12.8",
+    "jose": "6.2.17",
+    "viem": "2.57.17"
+  },
+  "devDependencies": {
+    "@proofmeter/testkit": "workspace:*",
+    "@types/node": "22.20.5",
+    "vitest": "5.1.0"
+  }
+}

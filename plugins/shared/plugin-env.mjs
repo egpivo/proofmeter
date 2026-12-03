@@ -21,6 +21,7 @@ const SIGNING_KEYS = [
   "PROOFMETER_MAX_FEE_WEI",
 ];
 
+const TENANT_KEYS = ["PROOFMETER_TENANT_VAULT", "PROOFMETER_TENANT_OWNER"];
 const PLACEHOLDER = /\$\{/;
 const ADDR = /^0x[a-fA-F0-9]{40}$/;
 const SIDECARS = ["-wal", "-shm", "-journal"];
@@ -217,7 +218,23 @@ export function readSessionFile(file, expectedRuntime) {
   }
   const mcpDb = typeof (j.mcpDb ?? j.mcp_db) === "string" ? (j.mcpDb ?? j.mcp_db) : undefined;
   const opsDb = typeof (j.opsDb ?? j.ops_db) === "string" ? (j.opsDb ?? j.ops_db) : undefined;
-  return { addr, mcpDb, opsDb };
+  // Multi-tenant (Model A): the reviewer's own PolicyVault and its proven Owner, both public addresses.
+  // Both or neither; all three addresses must be distinct. Never keys.
+  const vault = j.vaultAddress;
+  const owner = j.ownerAddress;
+  if ((vault === undefined) !== (owner === undefined)) {
+    throw new Error("proofmeter plugin: session file needs both vaultAddress and ownerAddress, or neither");
+  }
+  if (vault !== undefined) {
+    if (typeof vault !== "string" || !ADDR.test(vault) || typeof owner !== "string" || !ADDR.test(owner)) {
+      throw new Error("proofmeter plugin: vaultAddress and ownerAddress must be public 0x addresses");
+    }
+    const all = [addr, vault, owner].map((a) => a.toLowerCase());
+    if (new Set(all).size !== 3) {
+      throw new Error("proofmeter plugin: sessionAddress, vaultAddress and ownerAddress must all differ");
+    }
+  }
+  return { addr, mcpDb, opsDb, vault, owner };
 }
 
 /**
@@ -248,6 +265,8 @@ export function isolatePluginEnv(env, { runtime, home = osHomedir(), pluginRoot 
 
   env.PROOFMETER_RUNTIME = runtime;
   for (const key of SIGNING_KEYS) delete env[key];
+  // tenant vault identity may only come from the Plugin Data session.json (set below), never the environment
+  for (const key of TENANT_KEYS) delete env[key];
   const keep = [
     "PROOFMETER_SESSION_ADDRESS",
     "PROOFMETER_PLUGIN_SESSION_FILE",
@@ -306,6 +325,10 @@ export function isolatePluginEnv(env, { runtime, home = osHomedir(), pluginRoot 
       );
     }
     addr = fromFile.addr;
+    if (fromFile.vault) {
+      env.PROOFMETER_TENANT_VAULT = fromFile.vault;
+      env.PROOFMETER_TENANT_OWNER = fromFile.owner;
+    }
     env.MCP_DB = join(dataDir, "mcp-codex.sqlite");
     env.OPS_DB = join(dataDir, "ops-codex.sqlite");
     env.PROOFMETER_DISAGREEMENT_DB = join(dataDir, "disagreements-codex.sqlite");

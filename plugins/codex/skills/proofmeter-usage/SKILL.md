@@ -11,9 +11,10 @@ You are using the **existing local stdio MCP server** packaged with this plugin.
 
 - Claude Code loads `proofmeter-claude`. Codex Desktop loads `proofmeter-codex`.
 - Each runtime uses its Owner-created session address and the **single** journal bound in `$HOME/.proofmeter/sessions`. Do not create a second binding.
-- The Owner creates sessions **outside** this plugin (`createSession` on PolicyVault). Installation does not create keys or enable live signing. The plugin launcher **removes** inherited live-signing and keystore environment variables and **forces** `PROOFMETER_CAPABILITY=plugin_readonly` and `PROOFMETER_SIGNER=readonly`.
-- **Ordinary plugin (this process):** `list_services`, `get_budget`, and `get_receipts` are supported. Payment **signing, leasing, reconciliation, and broadcasting are disabled**. Do not call `pay_and_call` (it is not registered).
-- **Live payments** stay on the separate Owner-approved per-run MCP configuration (`--mcp-config`), not this plugin launcher.
+- The Owner creates sessions **outside** this plugin (`createSession` on PolicyVault). Installation does not create keys. The plugin launcher **removes** inherited signing and keystore environment variables and then sets the capability itself, per runtime:
+  - **Claude Code plugin (`proofmeter-claude`): read-only.** `PROOFMETER_CAPABILITY=plugin_readonly`. Only `list_services`, `get_budget` and `get_receipts` are registered. Claude live payments use the separate Owner-approved per-run MCP configuration (`--mcp-config`).
+  - **Codex Desktop plugin (`proofmeter-codex`) with its Plugin Data `session.json`: payment-capable.** `PROOFMETER_CAPABILITY=plugin_session`, signing only with the dedicated Codex session keystore. `pay_and_call` and `recover_payment` are registered in addition to the read-only tools. Without a valid `session.json` the Codex plugin refuses to start.
+- **The registered tool list is the truth.** If `pay_and_call` is not in your tool list, this process cannot pay: stop and say so. Never try to "enable" signing from inherited env, files, or this skill.
 
 ## Before any purchase
 
@@ -22,14 +23,11 @@ You are using the **existing local stdio MCP server** packaged with this plugin.
 3. Treat `estimatedRetryAfterSec` as a **derived estimate**, not a guarantee. Wait at least that long before retrying a velocity refusal; do not hammer `pay_and_call`.
 4. If budget, allowlist, expiry, or revocation cannot support the purchase, **stop**. Do not pay.
 
-## Purchase (not this plugin)
+## Purchase (Codex plugin_session, or the per-run Owner MCP)
 
-The ordinary plugin **cannot** complete a purchase. `pay_and_call` and `recover_payment` are **not registered** on this plugin server.
+Only when `pay_and_call` is registered:
 
-If the user asked for a live or local-demo payment, stop and tell them to use the Owner-approved per-run MCP config. Do not try to “enable” signing from this plugin, inherited env, or this skill.
-
-When that **separate** per-run path is in use (not this launcher):
-
+- Pay only when the user asked for that purchase. If the user asked to see the quote first, show it and wait for their confirmation.
 - Call `pay_and_call` only after `get_budget` and only for the resource the user asked for.
 - Pass `maxAmountRaw` when the user specified a ceiling.
 - A structured refusal (`blocked: true` / `status: blocked`, `reason` / `reasonCode`, `stage`) is the result. Read it. Do not invent a retry.
@@ -47,9 +45,9 @@ When that **separate** per-run path is in use (not this launcher):
 |---|---|
 | `get_budget` | Shared Owner budget + this runtime's session limits + `meter` |
 | `list_services` | Active registry services |
-| `pay_and_call` | Not registered on the ordinary plugin (Owner Live MCP only) |
+| `pay_and_call` | Codex plugin_session and per-run Owner MCP only; not registered on the Claude plugin |
 | `get_receipts` | This session's re-verified audits |
-| `recover_payment` | Not registered on the ordinary plugin (Owner Live MCP only) |
+| `recover_payment` | Same as `pay_and_call`; never signs or broadcasts |
 
 ## Hard rules
 

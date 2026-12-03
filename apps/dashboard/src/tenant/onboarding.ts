@@ -107,7 +107,7 @@ export function policyTxs(p: PolicyPlan): PlannedTx[] {
       ],
     },
     {
-      id: "createSession",
+      id: createSessionStepId(p.session),
       title: "Create the Codex payment session",
       to: p.vault,
       data: encodeFunctionData({
@@ -125,6 +125,14 @@ export function policyTxs(p: PolicyPlan): PlannedTx[] {
       ],
     },
   ];
+}
+
+/**
+ * Progress id of the createSession step. It names the session address, so a confirmed createSession for an
+ * earlier (since revoked) session is never mistaken for the new session's transaction.
+ */
+export function createSessionStepId(session: Address): string {
+  return `createSession:${session.toLowerCase()}`;
 }
 
 export function revokeSessionTx(vault: Address, session: Address): PlannedTx {

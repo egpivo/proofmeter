@@ -14,23 +14,35 @@ describe("finality UX mirrors T5", () => {
   });
 
   it("same unsupported-tag vs transient classification on both sides", () => {
+    const rpc = (code: number, message: string) => ({ code, message });
     const cases: unknown[] = [
-      { code: -32601, message: "method not found" },
-      { code: -32602, message: "invalid params" },
-      { code: -39001, message: "Unknown block" },
-      { code: -32000, message: "finalized block not found" },
-      { code: -32000, message: "safe block not found" },
-      { code: -32000, message: "header not found" },
-      { code: -32005, message: "limit exceeded" },
-      { code: -32603, message: "internal error" },
-      { name: "HttpRequestError", status: 429, code: -32602 },
+      rpc(-32602, "block tag finalized is not supported"), // the only kind that may fall back
+      rpc(-32602, "unsupported block tag: safe"),
+      rpc(-32602, "invalid block tag"),
+      rpc(-32601, "method not found"),
+      rpc(-32602, "invalid params"),
+      rpc(-39001, "Unknown block"),
+      rpc(-32000, "finalized block not found"),
+      rpc(-32000, "safe block not found"),
+      rpc(-32000, "header not found"),
+      rpc(-32005, "limit exceeded"),
+      rpc(-32603, "internal error"),
+      {
+        name: "HttpRequestError",
+        status: 429,
+        code: -32602,
+        message: "block tag finalized is not supported",
+      },
       { name: "HttpRequestError", status: 503 },
       { name: "TimeoutError", message: "The request took too long" },
-      Object.assign(new Error("outer"), { cause: { code: -32602, message: "invalid params" } }),
+      Object.assign(new Error("outer"), { cause: rpc(-32602, "block tag finalized is not supported") }),
+      Object.assign(new Error("outer"), { cause: rpc(-32602, "invalid params") }),
       new Error("fetch failed"),
       null,
       "unsupported",
     ];
     for (const c of cases) expect(dashboardIsUnsupported(c), JSON.stringify(c)).toBe(serverIsUnsupported(c));
+    // and exactly the explicit wording counts
+    expect(cases.filter((c) => serverIsUnsupported(c))).toHaveLength(4);
   });
 });

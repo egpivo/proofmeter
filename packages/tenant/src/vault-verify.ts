@@ -43,8 +43,9 @@ export function isUnsupportedBlockTagError(e: unknown): boolean {
       message?: unknown;
       cause?: unknown;
     };
+    // the innermost JSON-RPC error object (numeric code, not an HTTP error) decides; its CODE alone is never
+    // evidence (-32601 / -32602 do not say which parameter or tag failed): only its explicit TEXT counts
     if (typeof x.code === "number" && x.status === undefined) {
-      if (UNSUPPORTED_TAG_CODES.has(x.code)) return true;
       const text = `${typeof x.details === "string" ? x.details : ""} ${typeof x.message === "string" ? x.message : ""}`;
       return UNSUPPORTED_TAG_TEXT.test(text);
     }
@@ -52,9 +53,9 @@ export function isUnsupportedBlockTagError(e: unknown): boolean {
   }
   return false;
 }
-const UNSUPPORTED_TAG_CODES = new Set([-32601, -32602, -39001]);
+/** Explicit "this block tag is not supported" wording only. "block not found", "invalid params" etc. are not. */
 const UNSUPPORTED_TAG_TEXT =
-  /unknown block|(finalized|safe) block not found|invalid block (tag|number)|block tag .*(not supported|unsupported)|(finalized|safe).*not (supported|available)/i;
+  /\b(unsupported|not supported)\b.*\b(block tag|finalized|safe)\b|\b(block tag|finalized|safe)\b.*\b(unsupported|not supported)\b|\binvalid block tag\b/i;
 
 /** The chain could not answer consistently: retry later, never decide (maps to HTTP 503). */
 export class ChainUnavailableError extends RegistryError {
@@ -80,7 +81,8 @@ export async function finalBlock(
       if (isUnsupportedBlockTagError(e)) continue;
       throw new ChainUnavailableError(`${tag} block unavailable`);
     }
-    if (n === null || n === undefined) continue;
+    // a null / numberless answer is not "unsupported": the tag exists but could not be read
+    if (n === null || n === undefined) throw new ChainUnavailableError(`${tag} block missing in response`);
     // a finality tag above head is an inconsistent answer: fail closed
     if (n > head) throw new ChainUnavailableError(`${tag} block ${n} is above head ${head}`);
     return n < floor

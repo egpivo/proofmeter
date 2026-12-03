@@ -24,11 +24,46 @@ const hex = (n: bigint | number) => `0x${n.toString(16)}`;
 
 interface Chain {
   head: bigint;
-  finalized?: bigint | "unsupported" | "timeout";
-  safe?: bigint | "unsupported" | "timeout";
+  finalized?: bigint | TagFailure;
+  safe?: bigint | TagFailure;
   finalizedTs?: number;
   receipt?: "none" | "ok" | "reverted";
   down?: boolean;
+}
+
+/** RPC answers for a block tag. Only "unsupported" is an explicit unsupported-tag error. */
+type TagFailure =
+  | "unsupported"
+  | "invalid_params"
+  | "method_not_found"
+  | "not_found"
+  | "null"
+  | "malformed"
+  | "timeout"
+  | "http429"
+  | "http503";
+function tagError(tag: string, f: TagFailure): Error | undefined {
+  const rpc = (code: number, message: string) => Object.assign(new Error(message), { code });
+  const http = (status: number) =>
+    Object.assign(new Error(`HTTP ${status}`), { name: "HttpRequestError", status });
+  switch (f) {
+    case "unsupported":
+      return rpc(-32602, `block tag ${tag} is not supported`);
+    case "invalid_params":
+      return rpc(-32602, "invalid params");
+    case "method_not_found":
+      return rpc(-32601, "the method eth_getBlockByNumber does not exist/is not available");
+    case "not_found":
+      return rpc(-32000, `${tag} block not found`);
+    case "timeout":
+      return Object.assign(new Error("The request took too long to respond."), { name: "TimeoutError" });
+    case "http429":
+      return http(429);
+    case "http503":
+      return http(503);
+    default:
+      return undefined; // "null" / "malformed": an answer, not an error
+  }
 }
 
 function fakeEth(c: Chain) {
@@ -48,11 +83,15 @@ function fakeEth(c: Chain) {
       if (method === "eth_getBlockByNumber") {
         const tag = (params as [string])[0];
         const v = tag === "finalized" ? c.finalized : tag === "safe" ? c.safe : undefined;
-        // EIP-1193 shape: a JSON-RPC error object for an unsupported tag; a plain transport error otherwise
-        if (v === "unsupported") throw Object.assign(new Error("invalid block tag"), { code: -32602 });
-        if (v === "timeout") throw new Error("request timed out");
-        if (v === undefined) return null;
-        return { number: hex(v), timestamp: hex(c.finalizedTs ?? Math.floor(NOW / 1000) - 60) };
+        // an absent tag in the fixture is an explicitly unsupported tag
+        const f: bigint | TagFailure = v ?? "unsupported";
+        if (typeof f === "string") {
+          const err = tagError(tag, f);
+          if (err) throw err;
+          return f === "null" ? null : { number: null, timestamp: "0x0" };
+        }
+        const b = f;
+        return { number: hex(b), timestamp: hex(c.finalizedTs ?? Math.floor(NOW / 1000) - 60) };
       }
       throw new Error(`unexpected ${method}`);
     }),
@@ -137,11 +176,37 @@ describe("readDeploymentProgress mirrors T5", () => {
     await expect(readDeploymentProgress(eth, TX, NOW)).rejects.toThrow(/above head/);
   });
 
-  it("a transient finalized failure is unavailable: it never falls back to safe or confirmations", async () => {
-    const { eth } = fakeEth({ head: DEPLOY + 50n, finalized: "timeout", safe: DEPLOY + 40n });
-    await expect(readDeploymentProgress(eth, TX, NOW)).rejects.toThrow(/timed out/);
-    const noTags = fakeEth({ head: DEPLOY + 50n, finalized: "timeout", safe: "timeout" });
-    await expect(readDeploymentProgress(noTags.eth, TX, NOW)).rejects.toThrow();
+  it("explicitly unsupported finalized -> safe; both unsupported -> confirmation floor", async () => {
+    const p = await readDeploymentProgress(
+      fakeEth({ head: DEPLOY + 50n, finalized: "unsupported", safe: DEPLOY }).eth,
+      TX,
+      NOW,
+    );
+    expect(p).toMatchObject({ finalityTag: "safe", state: "ready" });
+    const q = await readDeploymentProgress(
+      fakeEth({ head: DEPLOY + 50n, finalized: "unsupported", safe: "unsupported" }).eth,
+      TX,
+      NOW,
+    );
+    expect(q.finalityTag).toBeUndefined();
+    expect(q.state).toBe("ready");
+  });
+
+  it.each([
+    "invalid_params",
+    "method_not_found",
+    "not_found",
+    "null",
+    "malformed",
+    "timeout",
+    "http429",
+    "http503",
+  ] as const)("finalized answer %s is unavailable: never a fallback to safe or confirmations", async (f) => {
+    const { eth } = fakeEth({ head: DEPLOY + 50n, finalized: f, safe: DEPLOY });
+    await expect(readDeploymentProgress(eth, TX, NOW)).rejects.toThrow();
+    // with finalized unsupported, the same answers for safe are unavailable too
+    const s2 = fakeEth({ head: DEPLOY + 50n, finalized: "unsupported", safe: f });
+    await expect(readDeploymentProgress(s2.eth, TX, NOW)).rejects.toThrow();
   });
 
   it("a transient safe failure while finalized answers changes nothing (safe is display-only)", async () => {
@@ -151,13 +216,17 @@ describe("readDeploymentProgress mirrors T5", () => {
     expect(p.safe).toBeUndefined();
   });
 
-  it("only an explicit unsupported-tag JSON-RPC error counts as unsupported", () => {
-    expect(isUnsupportedBlockTagError({ code: -32602, message: "invalid params" })).toBe(true);
-    expect(isUnsupportedBlockTagError({ code: -32000, message: "finalized block not found" })).toBe(true);
-    expect(isUnsupportedBlockTagError(new Error("request timed out"))).toBe(false);
-    expect(isUnsupportedBlockTagError({ code: -32005, message: "limit exceeded" })).toBe(false);
-    expect(isUnsupportedBlockTagError({ code: -32000, message: "header not found" })).toBe(false);
-    expect(isUnsupportedBlockTagError({ status: 503, code: -32602 })).toBe(false);
+  it("only explicit unsupported-tag wording counts; JSON-RPC codes alone never do", () => {
+    expect(isUnsupportedBlockTagError(tagError("finalized", "unsupported"))).toBe(true);
+    for (const f of [
+      "invalid_params",
+      "method_not_found",
+      "not_found",
+      "timeout",
+      "http429",
+      "http503",
+    ] as const)
+      expect(isUnsupportedBlockTagError(tagError("finalized", f)), f).toBe(false);
   });
 
   it("no receipt → submitted; status 0 → reverted", async () => {

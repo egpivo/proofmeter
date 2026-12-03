@@ -68,8 +68,9 @@ export function isUnsupportedBlockTagError(e: unknown): boolean {
       message?: unknown;
       cause?: unknown;
     };
+    // the innermost JSON-RPC error object (numeric code, not an HTTP error) decides; its CODE alone is never
+    // evidence (-32601 / -32602 do not say which parameter or tag failed): only its explicit TEXT counts
     if (typeof x.code === "number" && x.status === undefined) {
-      if (UNSUPPORTED_TAG_CODES.has(x.code)) return true;
       const text = `${typeof x.details === "string" ? x.details : ""} ${typeof x.message === "string" ? x.message : ""}`;
       return UNSUPPORTED_TAG_TEXT.test(text);
     }
@@ -77,9 +78,9 @@ export function isUnsupportedBlockTagError(e: unknown): boolean {
   }
   return false;
 }
-const UNSUPPORTED_TAG_CODES = new Set([-32601, -32602, -39001]);
+/** Explicit "this block tag is not supported" wording only. "block not found", "invalid params" etc. are not. */
 const UNSUPPORTED_TAG_TEXT =
-  /unknown block|(finalized|safe) block not found|invalid block (tag|number)|block tag .*(not supported|unsupported)|(finalized|safe).*not (supported|available)/i;
+  /\b(unsupported|not supported)\b.*\b(block tag|finalized|safe)\b|\b(block tag|finalized|safe)\b.*\b(unsupported|not supported)\b|\binvalid block tag\b/i;
 
 async function block(eth: Eip1193, tag: string): Promise<BlockRef | undefined> {
   let b: RawBlock;
@@ -89,7 +90,9 @@ async function block(eth: Eip1193, tag: string): Promise<BlockRef | undefined> {
     if (isUnsupportedBlockTagError(e)) return undefined; // tag unsupported: try the next tag
     throw e; // transient: the caller shows "RPC temporarily unavailable"
   }
-  if (!b?.number) return undefined;
+  // null / malformed is NOT "unsupported" (same as the server): unavailable, never a fallback
+  if (!b || typeof b.number !== "string" || typeof b.timestamp !== "string")
+    throw new Error(`${tag} block missing or malformed in response`);
   return { number: BigInt(b.number), timestamp: Number(BigInt(b.timestamp ?? "0x0")) };
 }
 

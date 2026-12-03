@@ -274,8 +274,8 @@ describe("F1 database file permissions", () => {
 // ---------------------------------------------------------------------------------------------------- T5
 interface Chain {
   head: bigint;
-  finalized?: bigint | "unsupported" | "timeout";
-  safe?: bigint | "unsupported" | "timeout";
+  finalized?: bigint | TagFailure;
+  safe?: bigint | TagFailure;
   receipt?: Record<string, unknown> | "missing" | "rpc_down";
   canonical: Record<string, Hex>;
   code: Hex;
@@ -292,6 +292,41 @@ const expectation: ExpectationFor = (t) => ({
   maskedRuntimeKeccak: keccak256(RUNTIME),
   immutables: [],
 });
+/** RPC answers for a block tag. Only "unsupported" is an explicit unsupported-tag error. */
+type TagFailure =
+  | "unsupported"
+  | "invalid_params"
+  | "method_not_found"
+  | "not_found"
+  | "null"
+  | "malformed"
+  | "timeout"
+  | "http429"
+  | "http503";
+function tagError(tag: string, f: TagFailure): Error | undefined {
+  const rpc = (code: number, message: string) => Object.assign(new Error(message), { code });
+  const http = (status: number) =>
+    Object.assign(new Error(`HTTP ${status}`), { name: "HttpRequestError", status });
+  switch (f) {
+    case "unsupported":
+      return rpc(-32602, `block tag ${tag} is not supported`);
+    case "invalid_params":
+      return rpc(-32602, "invalid params");
+    case "method_not_found":
+      return rpc(-32601, "the method eth_getBlockByNumber does not exist/is not available");
+    case "not_found":
+      return rpc(-32000, `${tag} block not found`);
+    case "timeout":
+      return Object.assign(new Error("The request took too long to respond."), { name: "TimeoutError" });
+    case "http429":
+      return http(429);
+    case "http503":
+      return http(503);
+    default:
+      return undefined; // "null" / "malformed": an answer, not an error
+  }
+}
+
 function stub(c: Chain): PublicClient {
   return {
     getChainId: async () => c.chainId,
@@ -299,12 +334,14 @@ function stub(c: Chain): PublicClient {
     getBlock: async (a: { blockTag?: "finalized" | "safe"; blockNumber?: bigint }) => {
       if (a.blockTag) {
         const v = c[a.blockTag];
-        // viem shape: a JSON-RPC InvalidParams error (code, no HTTP status) for an unsupported tag
-        if (v === undefined || v === "unsupported")
-          throw Object.assign(new Error(`unsupported tag ${a.blockTag}`), { code: -32602 });
-        if (v === "timeout")
-          throw Object.assign(new Error("The request took too long"), { name: "TimeoutError" });
-        return { number: v };
+        const f: bigint | TagFailure = v ?? "unsupported"; // absent in the fixture = explicitly unsupported
+        if (typeof f === "string") {
+          const err = tagError(a.blockTag, f);
+          if (err) throw err;
+          if (f === "null") return null as never;
+          return { number: null };
+        }
+        return { number: f };
       }
       return { number: a.blockNumber, hash: c.canonical[String(a.blockNumber)] ?? H(0xdead) };
     },
@@ -353,13 +390,20 @@ describe("T5 finality policy", () => {
       source: "12 confirmations",
     });
   });
-  it("a transient tag failure is chain_unavailable: never a fallback to safe or confirmations", async () => {
-    await expect(finalBlock(stub(chain({ finalized: "timeout" })))).rejects.toMatchObject({
+  it.each([
+    "invalid_params",
+    "method_not_found",
+    "not_found",
+    "null",
+    "malformed",
+    "timeout",
+    "http429",
+    "http503",
+  ] as const)("%s for a tag is chain_unavailable: never a fallback to safe or confirmations", async (f) => {
+    await expect(finalBlock(stub(chain({ finalized: f })))).rejects.toMatchObject({
       code: "chain_unavailable",
     });
-    await expect(
-      finalBlock(stub(chain({ finalized: "unsupported", safe: "timeout" }))),
-    ).rejects.toMatchObject({
+    await expect(finalBlock(stub(chain({ finalized: "unsupported", safe: f })))).rejects.toMatchObject({
       code: "chain_unavailable",
     });
   });
@@ -368,17 +412,19 @@ describe("T5 finality policy", () => {
       code: "chain_unavailable",
     });
   });
-  it("only explicit unsupported-tag JSON-RPC errors are unsupported (viem cause chain walked)", () => {
-    const wrapped = (inner: object) => Object.assign(new Error("outer"), { cause: inner });
-    expect(isUnsupportedBlockTagError(wrapped({ code: -32602, message: "invalid params" }))).toBe(true);
-    expect(isUnsupportedBlockTagError({ code: -39001, message: "Unknown block" })).toBe(true);
-    expect(isUnsupportedBlockTagError({ code: -32000, message: "finalized block not found" })).toBe(true);
-    expect(isUnsupportedBlockTagError(wrapped({ name: "TimeoutError", message: "took too long" }))).toBe(
-      false,
-    );
-    expect(isUnsupportedBlockTagError({ name: "HttpRequestError", status: 503, code: -32602 })).toBe(false);
-    expect(isUnsupportedBlockTagError({ code: -32005, message: "limit exceeded" })).toBe(false);
-    expect(isUnsupportedBlockTagError({ code: -32000, message: "header not found" })).toBe(false);
+  it("only explicit unsupported-tag wording counts (viem cause chain walked); codes alone never do", () => {
+    const wrapped = (inner: Error | undefined) => Object.assign(new Error("outer"), { cause: inner });
+    expect(isUnsupportedBlockTagError(wrapped(tagError("finalized", "unsupported")))).toBe(true);
+    for (const f of [
+      "invalid_params",
+      "method_not_found",
+      "not_found",
+      "timeout",
+      "http429",
+      "http503",
+    ] as const)
+      expect(isUnsupportedBlockTagError(wrapped(tagError("finalized", f))), f).toBe(false);
+    expect(isUnsupportedBlockTagError({ code: -39001, message: "Unknown block" })).toBe(false);
   });
   it("registration: a receipt RPC failure is chain_unavailable (retryable), not deploy_tx_not_found", async () => {
     const v = (c: Chain) =>

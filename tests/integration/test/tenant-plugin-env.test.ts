@@ -1,0 +1,93 @@
+/**
+ * M4 — Codex per-user session descriptor (vaultAddress + ownerAddress) in the plugin environment.
+ * Imports the plugin SOURCE (plugins/shared/plugin-env.mjs) directly: no packing, no bundle regeneration.
+ */
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+
+// biome-ignore lint/suspicious/noExplicitAny: untyped .mjs plugin source
+const pe: any = await import(new URL("../../../plugins/shared/plugin-env.mjs", import.meta.url).href);
+const SESSION = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
+const VAULT = "0x1111111111111111111111111111111111111111";
+const OWNER = "0x2222222222222222222222222222222222222222";
+const cleanup: string[] = [];
+afterEach(() => {
+  for (const d of cleanup.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+function codexEnv(descriptor: Record<string, unknown>, extra: Record<string, string> = {}) {
+  const home = mkdtempSync(join(tmpdir(), "pm-tenant-home-"));
+  const pluginRoot = mkdtempSync(join(tmpdir(), "pm-tenant-plugin-"));
+  const pluginData = mkdtempSync(join(tmpdir(), "pm-tenant-data-"));
+  cleanup.push(home, pluginRoot, pluginData);
+  const data = pe.pluginDataDir(home, "codex");
+  mkdirSync(data, { recursive: true, mode: 0o700 });
+  chmodSync(data, 0o700);
+  mkdirSync(join(home, ".proofmeter", "sessions"), { recursive: true, mode: 0o700 });
+  const sessionFile = join(pluginData, "session.json");
+  writeFileSync(sessionFile, JSON.stringify(descriptor));
+  const env: Record<string, string | undefined> = {
+    PROOFMETER_PLUGIN_PAYMENT: "1",
+    PROOFMETER_PLUGIN_SESSION_FILE: sessionFile,
+    ...extra,
+  };
+  return { env, run: () => pe.isolatePluginEnv(env, { runtime: "codex", home, pluginRoot }), home };
+}
+
+describe("M4 Codex descriptor: vault and Owner from session.json only", () => {
+  it("v2 descriptor (as served by /api/codex-descriptor) exports the tenant vault and Owner", () => {
+    const { env, run, home } = codexEnv({
+      schema: "proofmeter.codex-session/v2",
+      runtime: "codex",
+      sessionAddress: SESSION,
+      vaultAddress: VAULT,
+      ownerAddress: OWNER,
+      chainId: 44005,
+      note: "no keys",
+    });
+    run();
+    expect(env.PROOFMETER_SESSION_ADDRESS).toBe(SESSION);
+    expect(env.PROOFMETER_TENANT_VAULT).toBe(VAULT);
+    expect(env.PROOFMETER_TENANT_OWNER).toBe(OWNER);
+    // unchanged plugin restrictions: local session keystore, plugin_session capability, live chain only
+    expect(env.PROOFMETER_SIGNER).toBe("keystore");
+    expect(env.PROOFMETER_CAPABILITY).toBe("plugin_session");
+    expect(env.PROOFMETER_KEYSTORE_PATH).toBe(join(home, ".foundry", "keystores", "pm-codex"));
+    expect(env.PROOFMETER_MAX_PAYMENT_RAW).toBe("10000");
+  });
+  it("legacy descriptor (no vault/Owner) keeps today's behaviour: no tenant variables", () => {
+    const { env, run } = codexEnv({ runtime: "codex", sessionAddress: SESSION });
+    run();
+    expect(env.PROOFMETER_TENANT_VAULT).toBeUndefined();
+    expect(env.PROOFMETER_TENANT_OWNER).toBeUndefined();
+  });
+  it("tenant variables from the outside environment are stripped (only session.json may set them)", () => {
+    const { env, run } = codexEnv(
+      { runtime: "codex", sessionAddress: SESSION },
+      { PROOFMETER_TENANT_VAULT: VAULT, PROOFMETER_TENANT_OWNER: OWNER },
+    );
+    run();
+    expect(env.PROOFMETER_TENANT_VAULT).toBeUndefined();
+    expect(env.PROOFMETER_TENANT_OWNER).toBeUndefined();
+    const v2 = codexEnv(
+      { runtime: "codex", sessionAddress: SESSION, vaultAddress: VAULT, ownerAddress: OWNER },
+      { PROOFMETER_TENANT_VAULT: "0x3333333333333333333333333333333333333333" },
+    );
+    v2.run();
+    expect(v2.env.PROOFMETER_TENANT_VAULT).toBe(VAULT);
+  });
+  it.each([
+    [{ vaultAddress: VAULT }, /both vaultAddress and ownerAddress/],
+    [{ ownerAddress: OWNER }, /both vaultAddress and ownerAddress/],
+    [{ vaultAddress: "0x12", ownerAddress: OWNER }, /public 0x addresses/],
+    [{ vaultAddress: VAULT, ownerAddress: VAULT }, /must all differ/],
+    [{ vaultAddress: SESSION, ownerAddress: OWNER }, /must all differ/],
+    [{ vaultAddress: VAULT, ownerAddress: SESSION }, /must all differ/],
+    [{ vaultAddress: VAULT, ownerAddress: OWNER, ownerPrivateKey: "0xabc" }, /secret fields/],
+  ])("invalid descriptor %j is refused", (extra, err) => {
+    const { run } = codexEnv({ runtime: "codex", sessionAddress: SESSION, ...extra });
+    expect(run).toThrow(err);
+  });
+});

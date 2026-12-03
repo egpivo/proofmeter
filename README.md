@@ -42,7 +42,7 @@ pnpm lint && pnpm typecheck && pnpm test && pnpm build
 Everything runs against **local anvil only**. The live Aevum vault's owner cap is exhausted by the smoke test, and live signing is disabled. To reproduce locally:
 ```bash
 pnpm --filter @proofmeter/integration-tests demo:local   # anvil :8545 + fresh deployment -> .proofmeter/local-*.json
-PROOFMETER_NETWORK_JSON=$PWD/.proofmeter/local-network.json node packages/provider-api/dist/server.js
+PROOFMETER_PROVIDER_MODE=single-vault PROOFMETER_NETWORK_JSON=$PWD/.proofmeter/local-network.json node packages/provider-api/dist/server.js
 PROOFMETER_NETWORK_JSON=$PWD/.proofmeter/local-network.json \
   PROOFMETER_SESSION_LABELS="$(cat .proofmeter/local-labels.json)" node packages/ops-indexer/dist/main.js
 OPS_API_URL=http://127.0.0.1:8403 pnpm --filter @proofmeter/dashboard dev

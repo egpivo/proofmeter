@@ -154,7 +154,7 @@ Shell access cannot be fenced off completely by path rules, so keep Bash prompts
 
 **Run (after approval of the payment itself).** Terminal 1 starts the provider (read-only):
 ```bash
-pnpm build && node packages/provider-api/dist/server.js
+pnpm build && PROOFMETER_PROVIDER_MODE=single-vault node packages/provider-api/dist/server.js
 ```
 
 **Pinned MCP database (required before either MCP process starts).** The Claude session's live journal is fixed to one absolute path:

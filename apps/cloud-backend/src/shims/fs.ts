@@ -7,7 +7,8 @@
  */
 import { dropVirtualFile, virtualFileExists } from "./sqlite.js";
 
-type RealFs = Record<string, (...a: any[]) => any>;
+// biome-ignore lint/suspicious/noExplicitAny: thin pass-through to the real node:fs (Node mode only)
+type RealFs = Record<string, any>;
 let mode: "node" | "workers" = "node";
 export function setFsMode(m: "node" | "workers"): void {
   mode = m;

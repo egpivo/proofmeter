@@ -26,6 +26,9 @@ importers:
 
   apps/cloud-backend:
     dependencies:
+      '@proofmeter/mcp-server':
+        specifier: workspace:*
+        version: link:../../packages/mcp-server
       '@proofmeter/ops-indexer':
         specifier: workspace:*
         version: link:../../packages/ops-indexer

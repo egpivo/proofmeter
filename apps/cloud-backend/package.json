@@ -4,13 +4,14 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "vitest run",
+    "test": "vitest run -c vitest.acceptance.config.ts",
     "test:acceptance": "vitest run -c vitest.acceptance.config.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy"
   },
   "dependencies": {
+    "@proofmeter/mcp-server": "workspace:*",
     "@proofmeter/ops-indexer": "workspace:*",
     "@proofmeter/provider-api": "workspace:*",
     "@proofmeter/shared": "workspace:*",

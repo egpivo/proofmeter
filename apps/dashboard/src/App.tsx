@@ -84,7 +84,7 @@ export function App(
   return (
     <main className="wrap">
       <header>
-        <h1>ProofMeter · Owner</h1>
+        <h1>{props.readOnly === true ? "ProofMeter · Vault" : "ProofMeter · Owner"}</h1>
         <p className="muted">
           {o.network.name} (chain {o.network.chainId}) · vault <code>{shortHex(o.network.vault)}</code> ·
           owner <code>{shortHex(o.network.owner)}</code> · block {o.onchain.readAtBlock} · indexed to{" "}

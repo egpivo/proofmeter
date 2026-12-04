@@ -128,3 +128,53 @@ describe("demo signature fuse: maxSignaturesPerProcess from session.json only", 
     expect(run).toThrow(/maxSignaturesPerProcess/);
   });
 });
+
+describe("hosted Provider: providerUrl from session.json only", () => {
+  const HOSTED = "https://provider.example.test";
+  it("absent: PROOFMETER_PROVIDER_URL stays unset, so the MCP server keeps its localhost default", () => {
+    const { env, run } = codexEnv({ runtime: "codex", sessionAddress: SESSION });
+    run();
+    expect(env.PROOFMETER_PROVIDER_URL).toBeUndefined();
+  });
+  it.each([HOSTED, `${HOSTED}/`, "https://provider.example.test:8443"])(
+    "valid https origin %s is selected",
+    (u) => {
+      const { env, run } = codexEnv({ runtime: "codex", sessionAddress: SESSION, providerUrl: u });
+      run();
+      expect(env.PROOFMETER_PROVIDER_URL).toBe(new URL(u).origin);
+    },
+  );
+  it("an inherited environment value cannot override session.json", () => {
+    const { env, run } = codexEnv(
+      { runtime: "codex", sessionAddress: SESSION, providerUrl: HOSTED },
+      { PROOFMETER_PROVIDER_URL: "https://attacker.example.test" },
+    );
+    run();
+    expect(env.PROOFMETER_PROVIDER_URL).toBe(HOSTED);
+  });
+  it.each([
+    ["http", "http://provider.example.test"],
+    ["credentials", "https://user:pw@provider.example.test"],
+    ["username only", "https://user@provider.example.test"],
+    ["query", "https://provider.example.test/?x=1"],
+    ["empty query", "https://provider.example.test/?"],
+    ["fragment", "https://provider.example.test/#f"],
+    ["path", "https://provider.example.test/v1"],
+    ["other scheme", "file:///etc/passwd"],
+    ["not a URL", "provider.example.test"],
+    ["whitespace", " https://provider.example.test"],
+    ["empty", ""],
+    ["non-string", 42],
+  ])("rejects %s", (_name, u) => {
+    const { run } = codexEnv({ runtime: "codex", sessionAddress: SESSION, providerUrl: u });
+    expect(run).toThrow(/providerUrl must be an https:\/\/ origin/);
+  });
+  it("the error never echoes the URL", () => {
+    const { run } = codexEnv({
+      runtime: "codex",
+      sessionAddress: SESSION,
+      providerUrl: "http://secret-host.example.test",
+    });
+    expect(run).toThrow(expect.objectContaining({ message: expect.not.stringContaining("secret-host") }));
+  });
+});

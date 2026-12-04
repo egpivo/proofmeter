@@ -6,6 +6,7 @@ import { applyServiceUmask, assertPrivateDbFiles } from "@proofmeter/shared/node
 import { createPublicClient, http, type PublicClient } from "viem";
 import { buildTenantApi } from "./api.js";
 import { remoteJwks } from "./auth.js";
+import { parseCorsOrigins } from "./cors.js";
 import { DeploymentGuard } from "./deployments.js";
 import { VaultIndexers } from "./indexers.js";
 import { TenantRegistry } from "./registry.js";
@@ -22,6 +23,8 @@ import { parseViewers } from "./viewers.js";
  *   PROOFMETER_TRUSTED_PROXIES optional comma-separated reverse-proxy addresses whose X-Forwarded-For is
  *                        honoured for rate limiting (unset: socket peer only; wildcards refused)
  *   TENANT_VIEWERS       optional read-only viewers: `<iss|sub>=<0xVault>` entries separated by `;`
+ *   TENANT_CORS_ORIGINS  optional comma-separated exact https:// browser origins allowed cross-origin (e.g. the
+ *                        hosted Dashboard). Unset: CORS off, same-origin only (local Vite proxy setup).
  *   PORT                 default 8404; binds 127.0.0.1 only (put a TLS reverse proxy in front for hosting)
  * Only chain 44005 is supported: vault runtime verification uses the pinned Aevum build (H2).
  */
@@ -63,6 +66,7 @@ async function main() {
     trustProxy: parseTrustedProxies(process.env.PROOFMETER_TRUSTED_PROXIES),
     deployments,
     viewers: parseViewers(process.env.TENANT_VIEWERS),
+    corsOrigins: parseCorsOrigins(process.env.TENANT_CORS_ORIGINS),
   });
   const every = Number(process.env.SYNC_INTERVAL_SEC ?? 30) * 1000;
   let running = false;

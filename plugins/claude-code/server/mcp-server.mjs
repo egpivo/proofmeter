@@ -46574,6 +46574,13 @@ function assertSignerCapabilityConsistency(signer, capabilityRaw, runtime) {
       return unsupportedCapability(capability);
   }
 }
+function maxSignaturesFromEnv(raw) {
+  if (raw === void 0 || raw === "") return {};
+  const n = Number(raw);
+  if (!/^[0-9]+$/.test(raw) || !Number.isInteger(n) || n < 1 || n > 1e3)
+    throw new Error("PROOFMETER_MAX_SIGNATURES_PER_PROCESS must be an integer from 1 to 1000");
+  return { maxSignatures: n };
+}
 var PROOFMETER_CAPABILITIES;
 var init_capability = __esm({
   "packages/mcp-server/src/capability.ts"() {
@@ -47320,6 +47327,8 @@ var init_agent = __esm({
       /** Lease owner identity of this agent instance (not the session key). */
       owner = randomUUID2();
       leaseLost = false;
+      /** Payment signatures attempted by this process (see AgentOptions.maxSignatures). */
+      signatures = 0;
       requireAudits() {
         if (!this.o.audits) throw new Error("payment-capable mode requires an AuditStore");
         return this.o.audits;
@@ -47746,6 +47755,9 @@ var init_agent = __esm({
         this.journal.transition(q.requestId, ["validated"], "simulated", {}, this.owner);
         ctx.stage = "signing";
         if (this.leaseLost) refuse("session_busy", "signing", "payment lease lost before signing");
+        if (this.o.maxSignatures !== void 0 && this.signatures >= this.o.maxSignatures)
+          refuse("signature_budget_exhausted", "signing", `limit ${this.o.maxSignatures} per process`);
+        this.signatures++;
         const wallet = createWalletClient({
           account: signer.account,
           chain: chainFor(cfg),
@@ -65470,7 +65482,8 @@ async function main() {
         capability,
         audits: new AuditStore(mcpDb),
         telemetry: new TelemetryStore(opsDb),
-        disagreements: new DisagreementLedger(ledgerDb, { mustNotAlias: [mcpDb, opsDb] })
+        disagreements: new DisagreementLedger(ledgerDb, { mustNotAlias: [mcpDb, opsDb] }),
+        ...maxSignaturesFromEnv(process.env.PROOFMETER_MAX_SIGNATURES_PER_PROCESS)
       });
       break;
     default:

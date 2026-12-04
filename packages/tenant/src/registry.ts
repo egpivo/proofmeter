@@ -1,5 +1,6 @@
 import { chmodSync, existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { atomic } from "@proofmeter/shared";
 import { type Address, getAddress, type Hex, isAddress, isHex, recoverMessageAddress } from "viem";
 import {
   buildSiweMessage,
@@ -122,13 +123,9 @@ export class TenantRegistry {
   }
 
   private tx<T>(fn: () => T): T {
-    this.db.exec("BEGIN IMMEDIATE");
     try {
-      const r = fn();
-      this.db.exec("COMMIT");
-      return r;
+      return atomic(this.db, fn);
     } catch (e) {
-      this.db.exec("ROLLBACK");
       throw uniqueConflict(e) ?? e;
     }
   }

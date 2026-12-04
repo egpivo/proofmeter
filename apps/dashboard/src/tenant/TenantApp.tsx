@@ -20,7 +20,7 @@ import {
   submitStep,
   validateSessionAddress,
 } from "./flow.js";
-import { ImportSessionForm, ImportVaultForm } from "./importExisting.js";
+import { ImportSessionForm, ImportVaultForm, importBlockedReason } from "./importExisting.js";
 import { deployVaultTx, type PlannedTx, policyTxs } from "./onboarding.js";
 import { assertPinnedVault, PINNED_VAULT, pinnedDeployment } from "./pinned.js";
 import { createRegister } from "./register.js";
@@ -207,11 +207,23 @@ function InFlight(props: { action: StepAction; onCheck: () => void; onNotSent: (
   );
 }
 
+/** Durable step records of one store for the import guard; unreadable storage counts as a problem. */
+function stepRecords(store: ProgressStore): { records: Array<{ id: string; status: string }>; bad: boolean } {
+  try {
+    return { records: Object.entries(store.all()).map(([id, r]) => ({ id, status: r.status })), bad: false };
+  } catch {
+    return { records: [], bad: true };
+  }
+}
+
 function Onboarding(props: { api: TenantApi; me: Me; reload: () => void; config: TenantConfig }) {
   const { api, me, reload, config } = props;
   const expectedChainId = config.chainId;
   const w = useOwnerWallet(expectedChainId);
   const [busy, setBusy] = useState(false);
+  // an existing-vault/session registration is in flight: every transaction action is locked meanwhile
+  const [importing, setImporting] = useState(false);
+  const locked = busy || importing;
   const [msg, setMsg] = useState<string>();
   // D3: durable storage or nothing. Never an in-memory fallback for Owner transactions.
   const storage = useMemo(() => browserKV(), []);
@@ -224,6 +236,7 @@ function Onboarding(props: { api: TenantApi; me: Me; reload: () => void; config:
   const ctx = owner ? { owner, chainId: expectedChainId } : undefined;
   const legacy = requiresLegacyTx(expectedChainId);
   const run = async (fn: () => Promise<void>) => {
+    if (importing) return; // never start a transaction action while a registration request is in flight
     setBusy(true);
     setMsg(undefined);
     try {
@@ -318,7 +331,7 @@ function Onboarding(props: { api: TenantApi; me: Me; reload: () => void; config:
         </p>
         <button
           type="button"
-          disabled={busy}
+          disabled={locked}
           onClick={() =>
             run(async () => {
               const eth = w.eth ?? (await w.connectWallet());
@@ -366,7 +379,7 @@ function Onboarding(props: { api: TenantApi; me: Me; reload: () => void; config:
       </p>
       <button
         type="button"
-        disabled={busy}
+        disabled={locked}
         onClick={() =>
           run(async () => {
             activeStore?.reset();
@@ -408,7 +421,7 @@ function Onboarding(props: { api: TenantApi; me: Me; reload: () => void; config:
         {w.eth && (a?.kind === "pending" || a?.kind === "unknown") && (
           <InFlight
             action={a}
-            busy={busy}
+            busy={locked}
             onCheck={() => run(checkDeploy)}
             onNotSent={() =>
               run(async () => {
@@ -421,13 +434,13 @@ function Onboarding(props: { api: TenantApi; me: Me; reload: () => void; config:
         {w.eth &&
           (a?.kind === "ready" || a?.kind === "retry") &&
           (deployTx ? (
-            <ConfirmTx tx={deployTx} busy={busy || !canSend} onConfirm={() => send(a.kind === "retry")} />
+            <ConfirmTx tx={deployTx} busy={locked || !canSend} onConfirm={() => send(a.kind === "retry")} />
           ) : (
             <>
               {a.kind === "retry" && <p className="err">Your previous deployment reverted ({a.txHash}).</p>}
               <button
                 type="button"
-                disabled={busy || !canSend}
+                disabled={locked || !canSend}
                 onClick={() =>
                   run(async () => {
                     // D2: the server's deploy info is only COMPARED with the pinned build; the pinned
@@ -444,7 +457,17 @@ function Onboarding(props: { api: TenantApi; me: Me; reload: () => void; config:
             </>
           ))}
         {msg && <p className="muted">{msg}</p>}
-        <ImportVaultForm api={api} onDone={reload} />
+        <ImportVaultForm
+          api={api}
+          onDone={reload}
+          onBusyChange={setImporting}
+          blockedReason={importBlockedReason({
+            busy,
+            storageProblem: !!storageProblem || stepRecords(deployStore).bad,
+            records: stepRecords(deployStore).records,
+            confirmedBlocks: true,
+          })}
+        />
       </section>
     );
   }
@@ -518,7 +541,18 @@ function Onboarding(props: { api: TenantApi; me: Me; reload: () => void; config:
           as the plugin's local keystore) and paste only its <b>public address</b> here. Amounts are raw tUSD8
           units (6 decimals).
         </p>
-        <ImportSessionForm api={api} owner={ctx.owner} vault={vault} onDone={reload} />
+        <ImportSessionForm
+          api={api}
+          owner={ctx.owner}
+          vault={vault}
+          onDone={reload}
+          onBusyChange={setImporting}
+          blockedReason={importBlockedReason({
+            busy,
+            storageProblem: !!storageProblem || stepRecords(policyStore).bad,
+            records: stepRecords(policyStore).records,
+          })}
+        />
         {bar}
         {storageBanner}
         {inFlight.length > 0 && !policy && (
@@ -546,7 +580,7 @@ function Onboarding(props: { api: TenantApi; me: Me; reload: () => void; config:
           {field("sessionCap", "Session cap")}
           {field("days", "Session lifetime (days)")}
         </div>
-        <button type="button" disabled={busy || !canSend} onClick={() => run(review)}>
+        <button type="button" disabled={locked || !canSend} onClick={() => run(review)}>
           {policy ? "Check again" : "Review the transactions"}
         </button>
         {policy && (
@@ -560,7 +594,7 @@ function Onboarding(props: { api: TenantApi; me: Me; reload: () => void; config:
           (policy.blockedBy.action.kind === "pending" || policy.blockedBy.action.kind === "unknown") && (
             <InFlight
               action={policy.blockedBy.action}
-              busy={busy}
+              busy={locked}
               onCheck={() => run(review)}
               onNotSent={() =>
                 run(async () => {
@@ -573,7 +607,7 @@ function Onboarding(props: { api: TenantApi; me: Me; reload: () => void; config:
         {policy?.next && w.eth && (
           <ConfirmTx
             tx={policy.next.tx}
-            busy={busy || !canSend}
+            busy={locked || !canSend}
             onConfirm={() =>
               run(async () => {
                 const next = policy.next as PolicyStepStatus;

@@ -1,0 +1,26 @@
+{
+  "name": "@proofmeter/cloud-backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run -c vitest.acceptance.config.ts",
+    "test:acceptance": "vitest run -c vitest.acceptance.config.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "@proofmeter/mcp-server": "workspace:*",
+    "@proofmeter/ops-indexer": "workspace:*",
+    "@proofmeter/provider-api": "workspace:*",
+    "@proofmeter/shared": "workspace:*",
+    "@proofmeter/tenant": "workspace:*",
+    "viem": "2.57.17"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261118.1",
+    "vitest": "5.1.0",
+    "wrangler": "4.165.0"
+  }
+}

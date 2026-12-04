@@ -91,6 +91,12 @@ export interface ProviderOptions {
    * address is the socket peer and forwarding headers are ignored.
    */
   trustProxy?: string[] | false;
+  /**
+   * Who runs the quote-retention sweep. "interval" (default): this app, every sweepIntervalMs (Node services).
+   * "host": the embedding runtime calls `proofmeterSweepQuotes()` at least every sweepIntervalMs (the
+   * Cloudflare Durable Object alarm, where timers do not outlive a request). Same policy either way.
+   */
+  sweepScheduler?: "interval" | "host";
   /** Clock for limiter windows and quote retention (tests). */
   now?: () => number;
 }
@@ -223,16 +229,19 @@ export function buildProviderApp(o: ProviderOptions): FastifyInstance {
   const sweep = () =>
     store.purgeStaleIssued(new Date(clock() - L.quoteRetentionSec * 1000).toISOString(), L.sweepBatch);
   app.decorate("proofmeterSweepQuotes", sweep);
-  const sweeper = setInterval(() => {
-    try {
-      sweep();
-    } catch (e) {
-      app.log.warn({ err: safeMessage(e) }, "quote retention sweep failed");
-    }
-  }, L.sweepIntervalMs);
-  sweeper.unref();
+  const sweeper =
+    (o.sweepScheduler ?? "interval") === "interval"
+      ? setInterval(() => {
+          try {
+            sweep();
+          } catch (e) {
+            app.log.warn({ err: safeMessage(e) }, "quote retention sweep failed");
+          }
+        }, L.sweepIntervalMs)
+      : undefined;
+  sweeper?.unref();
   app.addHook("onClose", async () => {
-    clearInterval(sweeper);
+    if (sweeper) clearInterval(sweeper);
     store.close();
   });
 

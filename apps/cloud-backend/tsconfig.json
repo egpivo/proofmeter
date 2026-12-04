@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["@cloudflare/workers-types", "node"],
+    "noEmit": true,
+    "lib": ["ES2022"],
+    // type-check the Worker against the packages' built declarations (dist), not their Node-typed sources
+    "customConditions": []
+  },
+  "include": ["src/**/*.ts"]
+}

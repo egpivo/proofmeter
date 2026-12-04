@@ -11,6 +11,7 @@ export * from "./outcome.js";
 export * from "./payment.js";
 export * from "./rate-limit.js";
 export * from "./settlement.js";
+export * from "./sqlite-tx.js";
 export * from "./summaries.js";
 export * from "./telemetry.js";
 export * from "./verify.js";

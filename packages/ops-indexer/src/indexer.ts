@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import {
+  atomic,
   blockRanges,
   type NetworkConfig,
   policyVaultAbi,
@@ -240,32 +241,31 @@ export class EventIndexer {
       | { value: string }
       | undefined;
     if (v?.value === REMOTE_SCHEMA_VERSION) return;
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      this.db.exec("DELETE FROM generation_totals");
-      const acc = new Map<string, { s: string; g: string; t: bigint; n: number }>();
-      const it = this.db
-        .prepare("SELECT session, session_generation g, amount_raw a FROM receipts")
-        .iterate() as Iterable<{ session: string; g: string; a: string }>;
-      for (const r of it) {
-        const key = `${r.session.toLowerCase()}|${r.g}`;
-        const cur = acc.get(key) ?? { s: r.session.toLowerCase(), g: r.g, t: 0n, n: 0 };
-        cur.t += BigInt(r.a);
-        cur.n += 1;
-        acc.set(key, cur);
-      }
-      const ins = this.db.prepare(
-        "INSERT INTO generation_totals (session, generation, total_raw, receipt_count) VALUES (?, ?, ?, ?)",
-      );
-      for (const x of acc.values()) ins.run(x.s, x.g, x.t.toString(), x.n);
-      this.db
-        .prepare("INSERT OR REPLACE INTO index_meta (key, value) VALUES ('remote_schema', ?)")
-        .run(REMOTE_SCHEMA_VERSION);
-      this.db.exec("COMMIT");
-    } catch (e) {
-      this.db.exec("ROLLBACK");
-      throw e;
-    }
+    atomic(
+      this.db,
+      () => {
+        this.db.exec("DELETE FROM generation_totals");
+        const acc = new Map<string, { s: string; g: string; t: bigint; n: number }>();
+        const it = this.db
+          .prepare("SELECT session, session_generation g, amount_raw a FROM receipts")
+          .iterate() as Iterable<{ session: string; g: string; a: string }>;
+        for (const r of it) {
+          const key = `${r.session.toLowerCase()}|${r.g}`;
+          const cur = acc.get(key) ?? { s: r.session.toLowerCase(), g: r.g, t: 0n, n: 0 };
+          cur.t += BigInt(r.a);
+          cur.n += 1;
+          acc.set(key, cur);
+        }
+        const ins = this.db.prepare(
+          "INSERT INTO generation_totals (session, generation, total_raw, receipt_count) VALUES (?, ?, ?, ?)",
+        );
+        for (const x of acc.values()) ins.run(x.s, x.g, x.t.toString(), x.n);
+        this.db
+          .prepare("INSERT OR REPLACE INTO index_meta (key, value) VALUES ('remote_schema', ?)")
+          .run(REMOTE_SCHEMA_VERSION);
+      },
+      "immediate",
+    );
   }
 
   /** Adds (sign 1) or removes (sign -1) one receipt amount from its generation total. Exact BigInt. */
@@ -457,27 +457,28 @@ export class EventIndexer {
     for (const r of retained) {
       if ((await this.canonicalHash(BigInt(r.block))) !== r.hash) continue;
       const a = r.block;
-      this.db.exec("BEGIN IMMEDIATE");
-      try {
-        // reverse the generation totals for every receipt being orphaned, in the same transaction
-        const orphaned = this.db
-          .prepare("SELECT session, session_generation g, amount_raw a FROM receipts WHERE block_number > ?")
-          .iterate(a) as Iterable<{ session: string; g: string; a: string }>;
-        for (const o of [...orphaned]) this.adjustTotal(o.session, o.g, o.a, -1);
-        this.db.prepare("DELETE FROM receipts WHERE block_number > ?").run(a);
-        this.db.prepare("DELETE FROM events WHERE block_number > ?").run(a);
-        this.db.prepare("DELETE FROM block_hashes WHERE block > ?").run(a);
-        this.db
-          .prepare(
-            "UPDATE checkpoint SET last_block = ?, last_block_hash = ?, invalid_reason = NULL WHERE id='main'",
-          )
-          .run(a, r.hash);
-        this.opts.hooks?.beforeRewindCommit?.(a);
-        this.db.exec("COMMIT");
-      } catch (e) {
-        this.db.exec("ROLLBACK");
-        throw e;
-      }
+      atomic(
+        this.db,
+        () => {
+          // reverse the generation totals for every receipt being orphaned, in the same transaction
+          const orphaned = this.db
+            .prepare(
+              "SELECT session, session_generation g, amount_raw a FROM receipts WHERE block_number > ?",
+            )
+            .iterate(a) as Iterable<{ session: string; g: string; a: string }>;
+          for (const o of [...orphaned]) this.adjustTotal(o.session, o.g, o.a, -1);
+          this.db.prepare("DELETE FROM receipts WHERE block_number > ?").run(a);
+          this.db.prepare("DELETE FROM events WHERE block_number > ?").run(a);
+          this.db.prepare("DELETE FROM block_hashes WHERE block > ?").run(a);
+          this.db
+            .prepare(
+              "UPDATE checkpoint SET last_block = ?, last_block_hash = ?, invalid_reason = NULL WHERE id='main'",
+            )
+            .run(a, r.hash);
+          this.opts.hooks?.beforeRewindCommit?.(a);
+        },
+        "immediate",
+      );
       return BigInt(a);
     }
     const reason = `reorg_deeper_than_window_at_block_${cp}`;
@@ -605,58 +606,57 @@ export class EventIndexer {
        payee, amount_raw, service_version, applied_tier, session_generation, timestamp, transfer_matched)
        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     );
-    this.db.exec("BEGIN");
-    try {
-      for (const r of rows)
-        insEv.run(
-          r.txHash.toLowerCase(),
-          r.logIndex,
-          Number(r.blockNumber),
-          r.blockTimestamp,
-          r.contract,
-          r.name,
-          ser(r.args),
-        );
-      for (const r of receipts) {
-        const res = insR.run(
-          r.txHash.toLowerCase(),
-          r.logIndex,
-          Number(r.blockNumber),
-          r.owner,
-          r.session,
-          r.serviceId,
-          r.requestId.toLowerCase(),
-          r.payee,
-          r.amountRaw.toString(),
-          r.serviceVersion,
-          r.appliedTier,
-          r.sessionGeneration.toString(),
-          r.timestamp,
-          r.transferMatched ? 1 : 0,
-        );
-        // exact uint256 generation totals, same transaction; only for rows actually inserted
-        if (this.opts.reorgRewind && Number(res.changes) === 1)
-          this.adjustTotal(r.session, r.sessionGeneration.toString(), r.amountRaw.toString(), 1);
-      }
-      this.db
-        .prepare(
-          `INSERT INTO checkpoint (id, chain_id, vault, last_block, last_block_hash) VALUES ('main', ?, ?, ?, ?)
+    atomic(
+      this.db,
+      () => {
+        for (const r of rows)
+          insEv.run(
+            r.txHash.toLowerCase(),
+            r.logIndex,
+            Number(r.blockNumber),
+            r.blockTimestamp,
+            r.contract,
+            r.name,
+            ser(r.args),
+          );
+        for (const r of receipts) {
+          const res = insR.run(
+            r.txHash.toLowerCase(),
+            r.logIndex,
+            Number(r.blockNumber),
+            r.owner,
+            r.session,
+            r.serviceId,
+            r.requestId.toLowerCase(),
+            r.payee,
+            r.amountRaw.toString(),
+            r.serviceVersion,
+            r.appliedTier,
+            r.sessionGeneration.toString(),
+            r.timestamp,
+            r.transferMatched ? 1 : 0,
+          );
+          // exact uint256 generation totals, same transaction; only for rows actually inserted
+          if (this.opts.reorgRewind && Number(res.changes) === 1)
+            this.adjustTotal(r.session, r.sessionGeneration.toString(), r.amountRaw.toString(), 1);
+        }
+        this.db
+          .prepare(
+            `INSERT INTO checkpoint (id, chain_id, vault, last_block, last_block_hash) VALUES ('main', ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET last_block = excluded.last_block,
              last_block_hash = excluded.last_block_hash`,
-        )
-        .run(this.cfg.chainId, this.cfg.vault, Number(chunkEnd), chunkEndHash.toLowerCase());
-      if (this.opts.reorgRewind) {
-        const insH = this.db.prepare("INSERT OR REPLACE INTO block_hashes (block, hash) VALUES (?, ?)");
-        for (const [bn, h] of hashes) insH.run(Number(bn), h);
-        const keep = Number(chunkEnd) - (this.opts.reorgWindow ?? REORG_DEFAULT_WINDOW);
-        this.db.prepare("DELETE FROM block_hashes WHERE block <= ?").run(keep);
-      }
-      this.opts.hooks?.beforeCommit?.(chunkEnd);
-      this.db.exec("COMMIT");
-    } catch (e) {
-      this.db.exec("ROLLBACK");
-      throw e;
-    }
+          )
+          .run(this.cfg.chainId, this.cfg.vault, Number(chunkEnd), chunkEndHash.toLowerCase());
+        if (this.opts.reorgRewind) {
+          const insH = this.db.prepare("INSERT OR REPLACE INTO block_hashes (block, hash) VALUES (?, ?)");
+          for (const [bn, h] of hashes) insH.run(Number(bn), h);
+          const keep = Number(chunkEnd) - (this.opts.reorgWindow ?? REORG_DEFAULT_WINDOW);
+          this.db.prepare("DELETE FROM block_hashes WHERE block <= ?").run(keep);
+        }
+        this.opts.hooks?.beforeCommit?.(chunkEnd);
+      },
+      "deferred",
+    );
     await this.opts.hooks?.afterCommit?.(chunkEnd);
     return rows.length;
   }

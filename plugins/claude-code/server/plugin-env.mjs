@@ -19,6 +19,8 @@ const SIGNING_KEYS = [
   "PROOFMETER_KEYSTORE_PASSWORD_FILE",
   "PROOFMETER_MAX_PAYMENT_RAW",
   "PROOFMETER_MAX_FEE_WEI",
+  // set only from the Plugin Data session.json (never inherited): see readSessionFile
+  "PROOFMETER_MAX_SIGNATURES_PER_PROCESS",
 ];
 
 const TENANT_KEYS = ["PROOFMETER_TENANT_VAULT", "PROOFMETER_TENANT_OWNER"];
@@ -241,7 +243,12 @@ export function readSessionFile(file, expectedRuntime) {
       throw new Error("proofmeter plugin: a tenant descriptor needs chainId 44005");
     }
   }
-  return { addr, mcpDb, opsDb, vault, owner };
+  // Optional Owner-set demo fuse: at most this many payment signatures per MCP process (positive integer)
+  const fuse = j.maxSignaturesPerProcess;
+  if (fuse !== undefined && !(Number.isInteger(fuse) && fuse >= 1 && fuse <= 1000)) {
+    throw new Error("proofmeter plugin: maxSignaturesPerProcess must be an integer from 1 to 1000");
+  }
+  return { addr, mcpDb, opsDb, vault, owner, maxSignaturesPerProcess: fuse };
 }
 
 /**
@@ -389,6 +396,8 @@ export function isolatePluginEnv(env, { runtime, home = osHomedir(), pluginRoot 
     env.PROOFMETER_KEYSTORE_PASSWORD_FILE = join(home, ".proofmeter", "secrets", "pm-codex.password");
     env.PROOFMETER_MAX_PAYMENT_RAW = "10000";
     env.PROOFMETER_MAX_FEE_WEI = "2000000000000000";
+    if (fromFile?.maxSignaturesPerProcess !== undefined)
+      env.PROOFMETER_MAX_SIGNATURES_PER_PROCESS = String(fromFile.maxSignaturesPerProcess);
   } else {
     env.PROOFMETER_SIGNER = "readonly";
     env.PROOFMETER_CAPABILITY = "plugin_readonly";

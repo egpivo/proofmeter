@@ -101,6 +101,11 @@ describe("TENANT_CORS_ORIGINS parsing", () => {
     "https://user@proofmeter.egpivo.dev",
     "proofmeter.egpivo.dev",
     `${DASH},`,
+    "https:proofmeter.egpivo.dev",
+    "https:/proofmeter.egpivo.dev",
+    "https:\\\\proofmeter.egpivo.dev",
+    "https://proofmeter.egpivo.dev\\",
+    "HTTPS://proofmeter.egpivo.dev",
   ])("rejects %s", (raw) => {
     expect(() => parseCorsOrigins(raw)).toThrow(/TENANT_CORS_ORIGINS/);
   });

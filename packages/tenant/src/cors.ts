@@ -21,7 +21,10 @@ export function parseCorsOrigins(raw: string | undefined): string[] {
     const bad = new Error(
       `invalid TENANT_CORS_ORIGINS entry ${JSON.stringify(entry)}: expected an exact https:// origin`,
     );
-    if (entry === "" || entry.includes("*")) throw bad;
+    // literal scheme prefix and no backslash BEFORE URL parsing: the WHATWG parser would otherwise repair
+    // forms such as `https:host`, `https:/host` or `https:\\host` into a valid https origin
+    if (entry === "" || entry.includes("*") || entry.includes("\\") || !entry.startsWith("https://"))
+      throw bad;
     let u: URL;
     try {
       u = new URL(entry);

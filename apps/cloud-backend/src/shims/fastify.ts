@@ -172,6 +172,11 @@ export class FastifyShim {
   };
   [k: string]: unknown;
 
+  /** Fastify's default when no bodyLimit is configured: 1 MiB. */
+  get bodyLimit(): number {
+    return this.o.bodyLimit ?? 1024 * 1024;
+  }
+
   constructor(private readonly o: FastifyOptions = {}) {
     const on = !!o.logger;
     const w =
@@ -299,6 +304,8 @@ export class FastifyShim {
     headers: Record<string, string | undefined>;
     rawBody: string | undefined;
     remoteAddress: string;
+    /** The host stopped reading the body because it exceeded bodyLimit (never buffered in full). */
+    bodyTooLarge?: boolean;
   }): Promise<{ statusCode: number; headers: Record<string, string>; body: string }> {
     const u = new URL(o.url, "http://localhost");
     const headers: Record<string, string | undefined> = {};
@@ -336,8 +343,10 @@ export class FastifyShim {
         if (reply.sent) return this.finish(req, reply, routeHooks);
       }
       // body (after onRequest, like Fastify)
+      if (o.bodyTooLarge && req.method !== "GET" && req.method !== "HEAD")
+        throw new FastifyError("Request body is too large", 413, "FST_ERR_CTP_BODY_TOO_LARGE");
       if (o.rawBody !== undefined && o.rawBody !== "" && req.method !== "GET" && req.method !== "HEAD") {
-        const limit = this.o.bodyLimit ?? 1024 * 1024;
+        const limit = this.bodyLimit;
         if (new TextEncoder().encode(o.rawBody).length > limit)
           throw new FastifyError("Request body is too large", 413, "FST_ERR_CTP_BODY_TOO_LARGE");
         const ct = (headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase();

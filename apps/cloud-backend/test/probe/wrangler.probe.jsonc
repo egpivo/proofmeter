@@ -1,0 +1,23 @@
+// Temporary persistence probe (synthetic data only); deleted after the check.
+{
+  "name": "proofmeter-backend-probe",
+  "main": "persistence-probe.worker.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "alias": {
+    "fastify": "../../src/shims/fastify.ts",
+    "node:sqlite": "../../src/shims/sqlite.ts",
+    "node:fs": "../../src/shims/fs.ts",
+    "fs": "../../src/shims/fs.ts"
+  },
+  "durable_objects": { "bindings": [{ "name": "BACKEND", "class_name": "ProofMeterBackend" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ProofMeterBackend"] }],
+  "vars": {
+    "AUTH0_ISSUER": "https://probe.invalid/",
+    "AUTH0_AUDIENCE": "https://probe.invalid/api",
+    "SIWE_DOMAIN": "probe.invalid",
+    "SIWE_URI": "https://probe.invalid",
+    "PROBE_BUILD": "1"
+  }
+}

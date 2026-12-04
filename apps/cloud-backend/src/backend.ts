@@ -9,7 +9,7 @@
  */
 import { DurableObject } from "cloudflare:workers";
 import { tenantPolicyVaultExpectation } from "@proofmeter/mcp-server";
-import { buildProviderApp, resolveProviderMode } from "@proofmeter/provider-api";
+import { buildProviderApp, PROVIDER_LIMIT_DEFAULTS, resolveProviderMode } from "@proofmeter/provider-api";
 import {
   AEVUM_TESTNET,
   BlockscoutExplorer,
@@ -28,6 +28,8 @@ import {
   VaultIndexers,
 } from "@proofmeter/tenant";
 import { createPublicClient, http, type PublicClient } from "viem";
+import { handleRequest } from "./handle.js";
+import { alarmPeriodMs, runMaintenance } from "./maintenance.js";
 import type { FastifyShim } from "./shims/fastify.js";
 import { setFsMode } from "./shims/fs.js";
 import { durableObjectBackend, setSqlBackend } from "./shims/sql-backend.js";
@@ -67,6 +69,7 @@ export class ProofMeterBackend extends DurableObject<Env> {
   private tenant!: FastifyShim;
   private provider!: FastifyShim;
   private tick!: () => Promise<void>;
+  private sweep!: () => number;
   private everyMs = 30_000;
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -81,7 +84,10 @@ export class ProofMeterBackend extends DurableObject<Env> {
     const env = this.env;
     const cfg: NetworkConfig = { ...AEVUM_TESTNET, rpcUrl: env.PROOFMETER_RPC_URL ?? AEVUM_TESTNET.rpcUrl };
     const client = createPublicClient({ chain: chainFor(cfg), transport: http(cfg.rpcUrl) }) as PublicClient;
-    this.everyMs = Number(env.SYNC_INTERVAL_SEC ?? 30) * 1000;
+    this.everyMs = alarmPeriodMs(
+      Number(env.SYNC_INTERVAL_SEC ?? 30),
+      PROVIDER_LIMIT_DEFAULTS.sweepIntervalMs,
+    );
 
     // ---- Tenant API (packages/tenant/src/main.ts)
     const registry = new TenantRegistry(PATHS.registry);
@@ -138,33 +144,28 @@ export class ProofMeterBackend extends DurableObject<Env> {
       ...(cfg.explorerUrl ? { explorer: new BlockscoutExplorer({ origin: cfg.explorerUrl }) } : {}),
       ...(mode.multiVault ? { multiVault: mode.multiVault } : {}),
       trustProxy: [WORKER_PEER],
+      sweepScheduler: "host", // run by alarm() below, at least every sweepIntervalMs
     }) as unknown as FastifyShim;
+    this.sweep = () =>
+      (this.provider as unknown as { proofmeterSweepQuotes: () => number }).proofmeterSweepQuotes();
 
     if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + 1_000);
   }
 
-  /** Sync pass (T5 re-verification + per-vault indexing), then the next alarm. */
+  /** Quote-retention sweep and sync pass (T5 + per-vault indexing), independently; then the next alarm. */
   async alarm(): Promise<void> {
     try {
-      await this.tick();
+      const r = await runMaintenance({ sweep: this.sweep, sync: this.tick });
+      if (r.sweepError) console.warn("quote retention sweep failed", r.sweepError);
+      if (r.syncError) console.warn("sync pass failed", r.syncError);
     } finally {
       await this.ctx.storage.setAlarm(Date.now() + this.everyMs);
     }
   }
 
   async fetch(req: Request): Promise<Response> {
-    const u = new URL(req.url);
-    const app =
-      u.pathname.startsWith("/api/") || u.pathname.startsWith("/ops/") ? this.tenant : this.provider;
-    const body = req.method === "GET" || req.method === "HEAD" ? undefined : await req.text();
-    const r = await app.dispatch({
-      method: req.method,
-      url: u.pathname + u.search,
-      headers: Object.fromEntries(req.headers),
-      rawBody: body,
-      remoteAddress: WORKER_PEER,
-    });
-    const noBody = req.method === "HEAD" || r.statusCode === 204 || r.statusCode === 304;
-    return new Response(noBody ? null : r.body, { status: r.statusCode, headers: r.headers });
+    const p = new URL(req.url).pathname;
+    const app = p.startsWith("/api/") || p.startsWith("/ops/") ? this.tenant : this.provider;
+    return handleRequest(app, req, WORKER_PEER);
   }
 }

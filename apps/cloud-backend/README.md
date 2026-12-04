@@ -14,7 +14,17 @@ Only the runtime-incompatible modules are replaced, at build time (`alias` in `w
 
 Transactions use `atomic()` from `@proofmeter/shared`: `transactionSync()` in the Durable Object, and `BEGIN`/`COMMIT` on Node (unchanged).
 
-The T5 re-verification and per-vault indexing loop runs on a Durable Object **alarm** every `SYNC_INTERVAL_SEC`, instead of `setInterval`.
+Periodic work runs on the Durable Object **alarm**, every `min(SYNC_INTERVAL_SEC, the Provider's sweepIntervalMs)`, instead of `setInterval` (timers do not outlive a request in a Durable Object):
+- the Provider's quote-retention sweep (`sweepScheduler: "host"`; same policy; the Node services keep their own interval);
+- the T5 re-verification and per-vault indexing pass.
+
+The two are independent: one failing never skips the other (`src/maintenance.ts`).
+
+Request bodies are read with the app's own `bodyLimit` as a hard cap (`src/body.ts`):
+- a larger declared `Content-Length` is refused without reading;
+- a streamed body is cancelled once it passes the limit.
+
+The 413 comes from the app pipeline at the same point as with Fastify (after authentication), so 401, CORS and error formats are unchanged.
 
 ## Acceptance
 
@@ -23,6 +33,8 @@ pnpm --filter @proofmeter/cloud-backend test:acceptance
 ```
 
 This runs the existing tenant, provider-api and ops-indexer test suites against the adapters with the Durable Object storage rules emulated. `test/adapters.test.ts` proves the adapters are in use. Five host-only tests are excluded by name; the reasons are in `vitest.acceptance.config.ts`.
+
+Persistence across redeployments: `test/probe/` is a temporary probe Worker. It runs the same backend class with a synthetic-only side namespace; deploy it, write, redeploy, read, then delete it. It is never part of the production bundle.
 
 ## Configuration
 

@@ -392,7 +392,13 @@ describe("D3 durable progress: a reload never repeats a transaction", () => {
       session: async () => ({ generation: 1n, revoked: true }),
     };
     await expect(
-      policyDoneOnChain(view, { session: SESSION, depositRaw: 1n, ownerCapRaw: 1n, velocityCapRaw: 1n, halfLifeSec: 1n }),
+      policyDoneOnChain(view, {
+        session: SESSION,
+        depositRaw: 1n,
+        ownerCapRaw: 1n,
+        velocityCapRaw: 1n,
+        halfLifeSec: 1n,
+      }),
     ).rejects.toThrow(/already used and revoked/);
   });
 });

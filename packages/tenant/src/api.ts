@@ -5,7 +5,7 @@ import { type Address, getAddress, isAddress, type PublicClient } from "viem";
 import { type AuthConfig, AuthError, verifyAccessToken } from "./auth.js";
 import type { VaultIndexers } from "./indexers.js";
 import { POLICY_VAULT_CREATION_CODE } from "./policy-vault-creation.generated.js";
-import { RegistryError, type TenantRegistry } from "./registry.js";
+import { RegistryError, type TenantRegistry, type VaultRecord } from "./registry.js";
 import type { SiweConfig } from "./siwe.js";
 import {
   ChainUnavailableError,
@@ -15,6 +15,7 @@ import {
   verifySessionOnChain,
   verifyVaultDeployment,
 } from "./vault-verify.js";
+import { type Viewers, viewerMayRequest } from "./viewers.js";
 
 export interface TenantApiOptions {
   registry: TenantRegistry;
@@ -41,6 +42,8 @@ export interface TenantApiOptions {
   trustProxy?: string[] | false;
   /** Clock for the limiter windows (tests). */
   now?: () => number;
+  /** Read-only viewers (TENANT_VIEWERS): principal -> the one registered vault it may observe. */
+  viewers?: Viewers;
 }
 
 export interface ChallengeLimits {
@@ -113,6 +116,7 @@ export function buildTenantApi(o: TenantApiOptions): FastifyInstance {
       now: o.now ?? Date.now,
     });
   const challengeByIp = lim(CL.perIp);
+  const viewers: Viewers = o.viewers ?? new Map();
   const challengeByPrincipal = lim(CL.perPrincipal);
   const serviceId = o.serviceId ?? DEMO_SERVICE_ID;
   const opsByVault = new Map<Address, { api: FastifyInstance; indexer: unknown }>();
@@ -142,6 +146,9 @@ export function buildTenantApi(o: TenantApiOptions): FastifyInstance {
     if (path === "/api/health") return;
     const p = await verifyAccessToken(req.headers.authorization, o.auth);
     req.principal = p.principal;
+    // a read-only viewer may only read; refused before any handler or database work
+    if (viewers.has(p.principal) && !viewerMayRequest(req.method, path))
+      throw new AuthError(403, "viewer_read_only");
   });
   const principal = (req: FastifyRequest) => {
     if (!req.principal) throw new AuthError(401, "unauthorized");
@@ -157,6 +164,19 @@ export function buildTenantApi(o: TenantApiOptions): FastifyInstance {
 
   // ---------------------------------------------------------------- account
   app.get("/api/me", async (req) => {
+    const viewing = viewers.get(principal(req));
+    if (viewing) {
+      // never creates a tenant: a viewer has no account, Owner proof, sessions or onboarding
+      const v = o.registry.registeredVault(viewing);
+      return {
+        role: "viewer",
+        tenant: null,
+        vault: v ? { address: v.vaultAddress, ownerAddress: v.ownerAddress } : null,
+        sessions: [],
+        onboardingStep: "viewer",
+        chainId: o.cfg.chainId,
+      };
+    }
     const t = o.registry.ensureTenant(principal(req));
     const vault = o.registry.vaultForTenant(t.tenantId);
     const sessions = vault ? o.registry.sessionsForVault(vault.vaultAddress) : [];
@@ -183,6 +203,7 @@ export function buildTenantApi(o: TenantApiOptions): FastifyInstance {
         createdAt: s.createdAt,
         revokedAt: s.revokedAt,
       })),
+      role: "owner",
       onboardingStep: step,
       chainId: o.cfg.chainId,
     };
@@ -295,7 +316,14 @@ export function buildTenantApi(o: TenantApiOptions): FastifyInstance {
 
   // ---------------------------------------------------------------- tenant-scoped ops (read-only)
   app.get("/ops/*", async (req: FastifyRequest, reply: FastifyReply) => {
-    const v = o.registry.vaultForPrincipal(principal(req)); // the client never chooses the vault
+    // the client never chooses the vault: a tenant sees its own, a viewer only its configured one
+    const viewing = viewers.get(principal(req));
+    let v: VaultRecord;
+    if (viewing) {
+      const rec = o.registry.registeredVault(viewing);
+      if (!rec) return reply.code(503).send({ error: "viewer_vault_unavailable" });
+      v = rec;
+    } else v = o.registry.vaultForPrincipal(principal(req));
     const [path, query] = req.url.split("?");
     if (!OPS_ROUTES.has(path ?? "")) return reply.code(404).send({ error: "not_found" });
     // T5: a vault whose deployment failed re-verification is not served (fail closed)

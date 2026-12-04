@@ -2,6 +2,7 @@ export { type AgentOptions, PaymentRefused, type PayResult, ProofMeterAgent } fr
 export { AuditStore } from "./audit-store.js";
 export {
   assertSignerCapabilityConsistency,
+  maxSignaturesFromEnv,
   type ProofmeterCapability,
   parseProofmeterCapability,
 } from "./capability.js";

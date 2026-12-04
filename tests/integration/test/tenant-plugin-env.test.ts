@@ -108,3 +108,23 @@ describe("M4 Codex descriptor: vault and Owner from session.json only", () => {
     expect(run).toThrow(err);
   });
 });
+
+describe("demo signature fuse: maxSignaturesPerProcess from session.json only", () => {
+  it("an Owner-set maxSignaturesPerProcess is exported to the MCP process", () => {
+    const { env, run } = codexEnv({ runtime: "codex", sessionAddress: SESSION, maxSignaturesPerProcess: 1 });
+    run();
+    expect(env.PROOFMETER_MAX_SIGNATURES_PER_PROCESS).toBe("1");
+  });
+  it("absent: no fuse; an inherited environment value is stripped", () => {
+    const { env, run } = codexEnv(
+      { runtime: "codex", sessionAddress: SESSION },
+      { PROOFMETER_MAX_SIGNATURES_PER_PROCESS: "1000" },
+    );
+    run();
+    expect(env.PROOFMETER_MAX_SIGNATURES_PER_PROCESS).toBeUndefined();
+  });
+  it.each([0, -1, 1.5, "1", 1001, null])("invalid maxSignaturesPerProcess %j is refused", (v) => {
+    const { run } = codexEnv({ runtime: "codex", sessionAddress: SESSION, maxSignaturesPerProcess: v });
+    expect(run).toThrow(/maxSignaturesPerProcess/);
+  });
+});

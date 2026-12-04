@@ -94,6 +94,11 @@ export interface AgentOptions {
   leaseTtlMs?: number;
   /** How long to wait for another process's lease before refusing with `session_busy` (default 20 s). */
   leaseWaitMs?: number;
+  /**
+   * Fuse: at most this many payment signatures in this process. Checked after a successful simulation and
+   * before signing, so an unexpectedly successful simulation cannot proceed to signing once it is spent.
+   */
+  maxSignatures?: number;
 }
 
 export interface PayResult {
@@ -250,6 +255,8 @@ export class ProofMeterAgent {
   /** Lease owner identity of this agent instance (not the session key). */
   private readonly owner = randomUUID();
   private leaseLost = false;
+  /** Payment signatures attempted by this process (see AgentOptions.maxSignatures). */
+  private signatures = 0;
 
   constructor(private readonly o: AgentOptions) {
     this.capability = assertKnownCapability(o.capability);
@@ -752,6 +759,9 @@ export class ProofMeterAgent {
     // 6. sign locally, derive the hash from the signed bytes, persist it BEFORE broadcasting
     ctx.stage = "signing";
     if (this.leaseLost) refuse("session_busy", "signing", "payment lease lost before signing");
+    if (this.o.maxSignatures !== undefined && this.signatures >= this.o.maxSignatures)
+      refuse("signature_budget_exhausted", "signing", `limit ${this.o.maxSignatures} per process`);
+    this.signatures++; // counted before signing is attempted (conservative)
     const wallet = createWalletClient({
       account: signer.account,
       chain: chainFor(cfg),

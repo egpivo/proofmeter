@@ -35,3 +35,4 @@ export {
   verifySessionOnChain,
   verifyVaultDeployment,
 } from "./vault-verify.js";
+export { parseViewers, type Viewers, viewerMayRequest } from "./viewers.js";

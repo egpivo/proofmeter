@@ -36,7 +36,13 @@ describe("onboarding transactions", () => {
   });
   it("policy plan is the five ordered calls to the Owner's own token and vault", () => {
     const txs = policyTxs(plan);
-    expect(txs.map((t) => t.id)).toEqual(["approve", "deposit", "ownerCap", "velocity", `createSession:${session}`]);
+    expect(txs.map((t) => t.id)).toEqual([
+      "approve",
+      "deposit",
+      "ownerCap",
+      "velocity",
+      `createSession:${session}`,
+    ]);
     expect(txs[0]?.to).toBe(token);
     expect(decodeFunctionData({ abi: erc20Abi, data: txs[0]?.data as Hex }).args).toEqual([vault, 100_000n]);
     for (const t of txs.slice(1)) expect(t.to).toBe(vault);

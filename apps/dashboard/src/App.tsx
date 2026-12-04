@@ -16,7 +16,14 @@ const SOURCE_LABEL: Record<SummaryItem["source"], string> = {
  * Owner Dashboard. With `auth` (tenant mode) every /ops call carries the Auth0 access token and the API
  * answers for the caller's own vault only; `onRevoked` lets the tenant API record an on-chain revocation.
  */
-export function App(props: { auth?: ApiAuth; onRevoked?: (session: Address) => Promise<void> } = {}) {
+/** The Revoke control is offered only for an active session and never in a read-only (viewer) Dashboard. */
+export function canOfferRevoke(s: { status: string }, readOnly: boolean | undefined): boolean {
+  return s.status === "active" && readOnly !== true;
+}
+
+export function App(
+  props: { auth?: ApiAuth; onRevoked?: (session: Address) => Promise<void>; readOnly?: boolean } = {},
+) {
   const [data, setData] = useState<DashboardData>();
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
@@ -77,7 +84,7 @@ export function App(props: { auth?: ApiAuth; onRevoked?: (session: Address) => P
   return (
     <main className="wrap">
       <header>
-        <h1>ProofMeter · Owner</h1>
+        <h1>{props.readOnly === true ? "ProofMeter · Vault" : "ProofMeter · Owner"}</h1>
         <p className="muted">
           {o.network.name} (chain {o.network.chainId}) · vault <code>{shortHex(o.network.vault)}</code> ·
           owner <code>{shortHex(o.network.owner)}</code> · block {o.onchain.readAtBlock} · indexed to{" "}
@@ -176,7 +183,7 @@ export function App(props: { auth?: ApiAuth; onRevoked?: (session: Address) => P
                 <td>{formatTime(s.expiry)}</td>
                 <td className={`status ${s.status}`}>{s.status}</td>
                 <td>
-                  {s.status === "active" && (
+                  {canOfferRevoke(s, props.readOnly) && (
                     <button type="button" onClick={() => revoke(s)}>
                       Revoke…
                     </button>
@@ -186,7 +193,7 @@ export function App(props: { auth?: ApiAuth; onRevoked?: (session: Address) => P
             ))}
           </tbody>
         </table>
-        <p className="muted small">
+        <p className="muted small" hidden={props.readOnly}>
           Revoke requires an injected wallet on chain {o.network.chainId}, connected as PolicyVault.owner(),
           and explicit confirmation. No keys are stored in the browser.
         </p>

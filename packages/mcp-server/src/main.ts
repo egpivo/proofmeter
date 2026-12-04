@@ -25,6 +25,7 @@ import { ProofMeterAgent } from "./agent.js";
 import { AuditStore } from "./audit-store.js";
 import {
   assertSignerCapabilityConsistency,
+  maxSignaturesFromEnv,
   type ProofmeterCapability,
   usesPaymentJournal,
 } from "./capability.js";
@@ -67,6 +68,7 @@ const FORBIDDEN_SIGNERS: Address[] = [
  *     PROOFMETER_KEYSTORE_PATH          absolute path, outside the repository, mode 600
  *     PROOFMETER_KEYSTORE_PASSWORD_FILE absolute path, outside the repository, mode 600
  *     PROOFMETER_MAX_PAYMENT_RAW        signer-side per-payment ceiling (default 10000)
+ *     PROOFMETER_MAX_SIGNATURES_PER_PROCESS  optional fuse: payment signatures allowed in this process
  *     PROOFMETER_MAX_FEE_WEI            gas x price ceiling per payment (default 2e15)
  *     PROOFMETER_ENABLE_LIVE_SIGNING    must be "44005" to sign on Aevum; unset = refuse (default)
  *   On Aevum every signature additionally passes the H2 signing boundary (signing-boundary.ts): fresh
@@ -177,6 +179,7 @@ async function main() {
         audits: new AuditStore(mcpDb),
         telemetry: new TelemetryStore(opsDb),
         disagreements: new DisagreementLedger(ledgerDb, { mustNotAlias: [mcpDb, opsDb] }),
+        ...maxSignaturesFromEnv(process.env.PROOFMETER_MAX_SIGNATURES_PER_PROCESS),
       });
       break;
     default:

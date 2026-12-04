@@ -20,6 +20,7 @@ import {
   submitStep,
   validateSessionAddress,
 } from "./flow.js";
+import { ImportSessionForm, ImportVaultForm } from "./importExisting.js";
 import { deployVaultTx, type PlannedTx, policyTxs } from "./onboarding.js";
 import { assertPinnedVault, PINNED_VAULT, pinnedDeployment } from "./pinned.js";
 import { createRegister } from "./register.js";
@@ -443,6 +444,7 @@ function Onboarding(props: { api: TenantApi; me: Me; reload: () => void; config:
             </>
           ))}
         {msg && <p className="muted">{msg}</p>}
+        <ImportVaultForm api={api} onDone={reload} />
       </section>
     );
   }
@@ -516,6 +518,7 @@ function Onboarding(props: { api: TenantApi; me: Me; reload: () => void; config:
           as the plugin's local keystore) and paste only its <b>public address</b> here. Amounts are raw tUSD8
           units (6 decimals).
         </p>
+        <ImportSessionForm api={api} owner={ctx.owner} vault={vault} onDone={reload} />
         {bar}
         {storageBanner}
         {inFlight.length > 0 && !policy && (

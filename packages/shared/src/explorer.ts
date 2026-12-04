@@ -178,7 +178,9 @@ export class BlockscoutExplorer implements SettlementExplorer {
 
   constructor(o: ExplorerOptions) {
     this.origin = pinnedExplorerOrigin(o.origin);
-    this.f = o.fetchImpl ?? fetch;
+    // Never store the global fetch as a method: `this.f(...)` would call it with `this` = the explorer, which
+    // Cloudflare Workers reject ("Illegal invocation"); Node tolerates it. Call it through a plain function.
+    this.f = o.fetchImpl ?? ((input, init) => fetch(input, init));
     this.timeoutMs = o.timeoutMs ?? 5_000;
     this.maxBytes = o.maxBytes ?? 256 * 1024;
     this.maxPages = o.maxPages ?? 3;

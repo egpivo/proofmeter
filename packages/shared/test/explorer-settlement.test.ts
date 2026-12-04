@@ -481,3 +481,25 @@ describe("H5 disagree: configuration, malformed evidence and mismatches fail clo
     });
   });
 });
+
+describe("default fetch binding (Cloudflare Workers)", () => {
+  it("calls the global fetch unbound: a Workers-style receiver check never fails", async () => {
+    const real = globalThis.fetch;
+    let receiverOk = true;
+    // Workers' fetch throws "Illegal invocation" when called with a foreign `this`; emulate that check.
+    globalThis.fetch = function (this: unknown) {
+      if (this !== undefined && this !== globalThis) {
+        receiverOk = false;
+        throw new TypeError("Illegal invocation");
+      }
+      return Promise.resolve(new Response("{}", { status: 404 }));
+    } as typeof fetch;
+    try {
+      const ex = new BlockscoutExplorer({ origin: ORIGIN });
+      await expect(ex.transaction(`0x${"1".repeat(64)}`)).rejects.toMatchObject({ kind: "not_found" });
+      expect(receiverOk).toBe(true);
+    } finally {
+      globalThis.fetch = real;
+    }
+  });
+});

@@ -3,6 +3,7 @@ import { DEMO_SERVICE_ID, FixedWindowLimiter, type NetworkConfig } from "@proofm
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { type Address, getAddress, isAddress, type PublicClient } from "viem";
 import { type AuthConfig, AuthError, verifyAccessToken } from "./auth.js";
+import { registerCors } from "./cors.js";
 import type { VaultIndexers } from "./indexers.js";
 import { POLICY_VAULT_CREATION_CODE } from "./policy-vault-creation.generated.js";
 import { RegistryError, type TenantRegistry, type VaultRecord } from "./registry.js";
@@ -44,6 +45,8 @@ export interface TenantApiOptions {
   now?: () => number;
   /** Read-only viewers (TENANT_VIEWERS): principal -> the one registered vault it may observe. */
   viewers?: Viewers;
+  /** Exact browser origins allowed cross-origin (TENANT_CORS_ORIGINS, see cors.ts). Empty: CORS off. */
+  corsOrigins?: readonly string[];
 }
 
 export interface ChallengeLimits {
@@ -137,6 +140,9 @@ export function buildTenantApi(o: TenantApiOptions): FastifyInstance {
     app.log.error(e);
     return reply.code(500).send({ error: "internal_error" });
   });
+
+  // CORS first: a preflight is answered (or an unknown Origin refused) before authentication
+  registerCors(app, o.corsOrigins ?? []);
 
   app.get("/api/health", async () => ({ ok: true }));
 

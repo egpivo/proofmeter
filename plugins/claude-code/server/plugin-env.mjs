@@ -248,7 +248,29 @@ export function readSessionFile(file, expectedRuntime) {
   if (fuse !== undefined && !(Number.isInteger(fuse) && fuse >= 1 && fuse <= 1000)) {
     throw new Error("proofmeter plugin: maxSignaturesPerProcess must be an integer from 1 to 1000");
   }
-  return { addr, mcpDb, opsDb, vault, owner, maxSignaturesPerProcess: fuse };
+  const providerUrl = j.providerUrl === undefined ? undefined : parseProviderUrl(j.providerUrl);
+  return { addr, mcpDb, opsDb, vault, owner, maxSignaturesPerProcess: fuse, providerUrl };
+}
+
+/**
+ * Optional hosted Provider origin from session.json. HTTPS only; no credentials, query or fragment; the path
+ * must be empty or "/". Returns the normalized origin. Errors never echo the value.
+ */
+export function parseProviderUrl(raw) {
+  const bad = () =>
+    new Error(
+      "proofmeter plugin: providerUrl must be an https:// origin without credentials, path, query or fragment",
+    );
+  if (typeof raw !== "string" || raw.length === 0 || raw.length > 2048 || /[\s?#@\\]/.test(raw)) throw bad();
+  let u;
+  try {
+    u = new URL(raw);
+  } catch {
+    throw bad();
+  }
+  if (u.protocol !== "https:" || u.username || u.password || u.search || u.hash || u.pathname !== "/")
+    throw bad();
+  return u.origin;
 }
 
 /**
@@ -386,6 +408,10 @@ export function isolatePluginEnv(env, { runtime, home = osHomedir(), pluginRoot 
   if (env.PROOFMETER_NETWORK_JSON && !isAbsolute(env.PROOFMETER_NETWORK_JSON)) {
     throw new Error("proofmeter plugin: PROOFMETER_NETWORK_JSON must be an absolute path");
   }
+
+  // A session.json providerUrl always wins over an inherited PROOFMETER_PROVIDER_URL; absent, nothing changes
+  // (the MCP server keeps its http://127.0.0.1:8402 default).
+  if (fromFile?.providerUrl !== undefined) env.PROOFMETER_PROVIDER_URL = fromFile.providerUrl;
 
   for (const key of SIGNING_KEYS) delete env[key];
   if (codexPayment) {

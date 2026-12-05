@@ -1,3 +1,4 @@
+export { ApprovalError, ApprovalStore, type ApprovalStoreOptions } from "./approval-store.js";
 export { manifestDigest, sha256Hex } from "./digest.js";
 export { DisagreementLedger } from "./disagreement-ledger.js";
 export {

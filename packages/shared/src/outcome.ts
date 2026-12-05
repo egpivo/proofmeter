@@ -88,6 +88,11 @@ export const PERMANENT_REASONS = new Set<string>([
   "payment_verification_failed",
   "invalid_payment_headers",
   "invalid_symbol",
+  // P1 Owner approval: decided by the Owner, or no longer matching; a new quote is needed
+  "approval_rejected",
+  "approval_expired",
+  "approval_mismatch",
+  "approval_already_consumed",
 ]);
 
 /** Transient conditions where retrying the same call later can help (nothing was signed). */
@@ -98,6 +103,10 @@ export const RETRYABLE_REASONS = new Set<string>([
   "verification_unavailable",
   /** Another process of the same session holds the payment lease; nothing was quoted or signed. */
   "session_busy",
+  /** P1: the Owner has not approved this payment yet; the same quote is reused once approved. */
+  "approval_required",
+  /** P1: the approval service could not be read; nothing was signed. */
+  "approval_unavailable",
 ]);
 
 /** Ambiguous or in-flight payment conditions: wait / reconcile, never pay again. */

@@ -180,6 +180,9 @@ async function main() {
         telemetry: new TelemetryStore(opsDb),
         disagreements: new DisagreementLedger(ledgerDb, { mustNotAlias: [mcpDb, opsDb] }),
         ...maxSignaturesFromEnv(process.env.PROOFMETER_MAX_SIGNATURES_PER_PROCESS),
+        // P1: a hosted (multi-tenant) payment is signed only after the Owner's approval was consumed on the
+        // server. Mandatory: it is not configurable away in tenant mode.
+        ...(tenant ? { requireApproval: true } : {}),
       });
       break;
     default:

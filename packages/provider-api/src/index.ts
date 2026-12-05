@@ -1,4 +1,5 @@
 export {
+  type ApprovalPort,
   buildProviderApp,
   type DeliveryResponse,
   PROVIDER_LIMIT_DEFAULTS,

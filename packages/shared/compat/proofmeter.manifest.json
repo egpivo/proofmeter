@@ -2053,7 +2053,7 @@
           "evidence": [
             {
               "file": "packages/provider-api/src/app.ts",
-              "symbol": "reply.code(402).send({ error: \"payment_required\", flow: \"x402-style\", requirement })",
+              "symbol": "return reply.code(402).send({\n          error: \"payment_required\",\n          flow: \"x402-style\",\n          requirement,",
               "role": "implementation"
             },
             {

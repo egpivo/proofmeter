@@ -11,6 +11,7 @@ import {
   parseTrustedProxies,
 } from "@proofmeter/shared";
 import {
+  ApprovalStore,
   applyServiceUmask,
   assertPrivateDbFiles,
   DisagreementLedger,
@@ -93,6 +94,14 @@ async function main() {
     ...(cfg.explorerUrl ? { explorer: new BlockscoutExplorer({ origin: cfg.explorerUrl }) } : {}),
     // Multi-tenant (Model A): quotes bound to registered tenant vaults and sessions (read-only registry)
     ...(mode.multiVault ? { multiVault: mode.multiVault } : {}),
+    // P1 Owner approvals (multi-tenant only): PROOFMETER_APPROVALS_DB enables intents; delivery is gated
+    // only with PROOFMETER_REQUIRE_APPROVAL=1 (rollout: enable after the plugins enforce approval).
+    ...(mode.multiVault && process.env.PROOFMETER_APPROVALS_DB
+      ? {
+          approvals: new ApprovalStore(process.env.PROOFMETER_APPROVALS_DB),
+          requireApproval: process.env.PROOFMETER_REQUIRE_APPROVAL === "1",
+        }
+      : {}),
     trustProxy,
   });
   app.log.info({ mode: mode.mode }, "provider mode");

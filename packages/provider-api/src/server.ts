@@ -19,6 +19,7 @@ import {
 } from "@proofmeter/shared/node";
 import { type Address, createPublicClient, type Hex, http, isAddress, type PublicClient } from "viem";
 import { buildProviderApp } from "./app.js";
+import { resolveApprovalConfig } from "./approval-config.js";
 import { resolveProviderMode } from "./mode.js";
 
 /**
@@ -43,6 +44,8 @@ async function main() {
   applyServiceUmask();
   // Mode first: a misconfigured multi-tenant deployment must never start as a single-vault Provider.
   const mode = resolveProviderMode(process.env);
+  // P1: approval settings that cannot take effect stop startup (never a silent fail-open).
+  const approvalCfg = resolveApprovalConfig(process.env, Boolean(mode.multiVault));
   const trustProxy = parseTrustedProxies(process.env.PROOFMETER_TRUSTED_PROXIES);
   const cfgPath = process.env.PROOFMETER_NETWORK_JSON;
   const cfg: NetworkConfig = cfgPath
@@ -96,10 +99,10 @@ async function main() {
     ...(mode.multiVault ? { multiVault: mode.multiVault } : {}),
     // P1 Owner approvals (multi-tenant only): PROOFMETER_APPROVALS_DB enables intents; delivery is gated
     // only with PROOFMETER_REQUIRE_APPROVAL=1 (rollout: enable after the plugins enforce approval).
-    ...(mode.multiVault && process.env.PROOFMETER_APPROVALS_DB
+    ...(approvalCfg
       ? {
-          approvals: new ApprovalStore(process.env.PROOFMETER_APPROVALS_DB),
-          requireApproval: process.env.PROOFMETER_REQUIRE_APPROVAL === "1",
+          approvals: new ApprovalStore(approvalCfg.dbPath),
+          requireApproval: approvalCfg.requireApproval,
         }
       : {}),
     trustProxy,

@@ -13,7 +13,7 @@ A Fastify provider that sells deterministic demo market data through an **x402-s
    - recomputes the intent hash from its own quote;
    - consumes the Owner's approval once with `POST /v1/approvals/:requestId/consume`.
 
-   Only the Owner approves, in the Dashboard (`POST /api/approvals/:intentId/approve`). This surface answers 403 to any approve or reject attempt. With `PROOFMETER_REQUIRE_APPROVAL=1`, a claim is delivered only if that approval was consumed.
+   Only the Owner approves, in the Dashboard (`POST /api/approvals/:intentId/approve`). This surface answers 403 to any approve or reject attempt. With `PROOFMETER_REQUIRE_APPROVAL=1`, a claim is delivered only if that approval was consumed. `PROOFMETER_REQUIRE_APPROVAL` must be unset, `0` or `1`; `1` without `PROOFMETER_APPROVALS_DB`, or either variable outside multi-tenant mode, stops startup.
 3. The client retries with `x-proofmeter-request-id` and `x-proofmeter-tx` headers.
 4. The provider runs `verifyPayment` (from `@proofmeter/shared`), which only reads the chain:
    - the tx is successful and has enough confirmations, on the configured chain, sent to the vault;

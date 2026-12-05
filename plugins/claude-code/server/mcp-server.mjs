@@ -23460,90 +23460,6 @@ var init_abi_generated = __esm({
   }
 });
 
-// node_modules/.pnpm/zod@4.6.7/node_modules/zod/index.js
-var init_zod = __esm({
-  "node_modules/.pnpm/zod@4.6.7/node_modules/zod/index.js"() {
-    init_external();
-    init_external();
-  }
-});
-
-// packages/shared/dist/audit.js
-var AUDIT_SCHEMA_VERSION, CheckSchema, SETTLEMENT_EVIDENCE_SCHEMA, SettlementEvidenceSchema, AuditRecordSchema;
-var init_audit = __esm({
-  "packages/shared/dist/audit.js"() {
-    "use strict";
-    init_zod();
-    AUDIT_SCHEMA_VERSION = "proofmeter.audit/v1";
-    CheckSchema = external_exports.object({ id: external_exports.string(), ok: external_exports.boolean(), detail: external_exports.string() });
-    SETTLEMENT_EVIDENCE_SCHEMA = "proofmeter.settlement-evidence/v1";
-    SettlementEvidenceSchema = external_exports.object({
-      schema: external_exports.literal(SETTLEMENT_EVIDENCE_SCHEMA),
-      rpc: external_exports.object({ blockNumber: external_exports.string(), blockHash: external_exports.string(), recheckedBeforeDelivery: external_exports.boolean() }),
-      explorer: external_exports.discriminatedUnion("status", [
-        external_exports.object({
-          status: external_exports.literal("agree"),
-          origin: external_exports.string(),
-          adapter: external_exports.string(),
-          checkedAt: external_exports.string(),
-          comparedFields: external_exports.array(external_exports.string()),
-          chainIdentity: external_exports.literal("not_independently_verified"),
-          chainIdentityNote: external_exports.string()
-        }),
-        /** Local/test deployments without an explorer. Never allowed on Aevum. */
-        external_exports.object({ status: external_exports.literal("not_configured") })
-      ]),
-      interpretation: external_exports.string()
-    });
-    AuditRecordSchema = external_exports.object({
-      schemaVersion: external_exports.literal(AUDIT_SCHEMA_VERSION),
-      network: external_exports.object({ name: external_exports.string(), chainId: external_exports.number() }),
-      vault: external_exports.string(),
-      token: external_exports.string(),
-      transactionHash: external_exports.string(),
-      blockNumber: external_exports.string(),
-      owner: external_exports.string(),
-      session: external_exports.string(),
-      serviceId: external_exports.string(),
-      requestId: external_exports.string(),
-      payee: external_exports.string(),
-      amountRaw: external_exports.string(),
-      serviceVersion: external_exports.number(),
-      appliedTier: external_exports.number(),
-      dataWatermark: external_exports.string(),
-      sessionGeneration: external_exports.string(),
-      timestamp: external_exports.string(),
-      matchingTokenTransfer: external_exports.object({
-        token: external_exports.string(),
-        from: external_exports.string(),
-        to: external_exports.string(),
-        valueRaw: external_exports.string(),
-        logIndex: external_exports.number()
-      }),
-      verificationChecks: external_exports.array(CheckSchema),
-      deliveryMetadata: external_exports.object({
-        recordedBy: external_exports.string(),
-        resource: external_exports.string(),
-        quoteIssuedAt: external_exports.string(),
-        deliveredAt: external_exports.string(),
-        contentSha256: external_exports.string(),
-        contentType: external_exports.string()
-      }),
-      evidence: external_exports.object({
-        onchainProves: external_exports.array(external_exports.string()),
-        offchainRecorded: external_exports.array(external_exports.string()),
-        unverified: external_exports.array(external_exports.string())
-      }),
-      limitations: external_exports.array(external_exports.string()),
-      /**
-       * H5 settlement-evidence provenance. Optional so historical (pre-H5, RPC-only) audits such as M1 stay
-       * valid and are never retroactively marked as explorer-verified.
-       */
-      settlementEvidence: SettlementEvidenceSchema.optional()
-    });
-  }
-});
-
 // node_modules/.pnpm/abitype@1.2.3_typescript@7.0.2_zod@4.6.7/node_modules/abitype/dist/esm/version.js
 var version2;
 var init_version = __esm({
@@ -36753,7 +36669,7 @@ async function getCallsStatus(client, parameters) {
       params: [id2]
     });
   }
-  const { atomic = false, chainId, receipts, version: version5 = "2.0.0", ...response } = await getStatus(parameters.id);
+  const { atomic: atomic2 = false, chainId, receipts, version: version5 = "2.0.0", ...response } = await getStatus(parameters.id);
   const [status, statusCode] = (() => {
     const statusCode2 = response.status;
     if (statusCode2 >= 100 && statusCode2 < 200)
@@ -36770,7 +36686,7 @@ async function getCallsStatus(client, parameters) {
   })();
   return {
     ...response,
-    atomic,
+    atomic: atomic2,
     // @ts-expect-error: for backwards compatibility
     chainId: chainId ? hexToNumber(chainId) : void 0,
     receipts: receipts?.map((receipt) => ({
@@ -44114,24 +44030,24 @@ var init_verifySiweMessage = __esm({
 });
 
 // node_modules/.pnpm/viem@2.57.17_typescript@7.0.2_zod@4.6.7/node_modules/viem/_esm/actions/token/internal.js
-function toAmount(amount, decimals) {
-  return { amount, decimals, formatted: formatUnits(amount, decimals) };
+function toAmount(amount2, decimals) {
+  return { amount: amount2, decimals, formatted: formatUnits(amount2, decimals) };
 }
-function toBaseUnits(amount, decimals) {
-  if (typeof amount === "bigint")
-    return amount;
-  const resolved = amount.decimals ?? decimals;
-  return parseUnits(amount.formatted, requireTokenDecimals(resolved));
+function toBaseUnits(amount2, decimals) {
+  if (typeof amount2 === "bigint")
+    return amount2;
+  const resolved = amount2.decimals ?? decimals;
+  return parseUnits(amount2.formatted, requireTokenDecimals(resolved));
 }
 function requireTokenDecimals(decimals) {
   if (decimals === void 0)
     throw new Error("Token decimals are required. Pass `amount.decimals` or select a declared token.");
   return decimals;
 }
-function resolveAmountDecimals(amount, decimals) {
-  if (typeof amount === "bigint")
+function resolveAmountDecimals(amount2, decimals) {
+  if (typeof amount2 === "bigint")
     return decimals;
-  return amount.decimals ?? decimals;
+  return amount2.decimals ?? decimals;
 }
 function resolveToken(client, parameters) {
   const { decimals, token } = parameters;
@@ -44237,12 +44153,12 @@ async function approve(client, parameters) {
   return approve.inner(writeContract, client, parameters);
 }
 function getCall(client, parameters) {
-  const { amount, spender, token } = parameters;
+  const { amount: amount2, spender, token } = parameters;
   const { address: address2, decimals } = resolveToken(client, { token });
   return {
     abi: erc20Abi,
     address: address2,
-    args: [spender, toBaseUnits(amount, decimals)],
+    args: [spender, toBaseUnits(amount2, decimals)],
     functionName: "approve"
   };
 }
@@ -44570,9 +44486,9 @@ var init_writeContractSync = __esm({
 
 // node_modules/.pnpm/viem@2.57.17_typescript@7.0.2_zod@4.6.7/node_modules/viem/_esm/actions/token/approveSync.js
 async function approveSync(client, parameters) {
-  const { amount, token, throwOnReceiptRevert = true } = parameters;
+  const { amount: amount2, token, throwOnReceiptRevert = true } = parameters;
   const { decimals } = resolveToken(client, { token });
-  const resolved = resolveAmountDecimals(amount, decimals);
+  const resolved = resolveAmountDecimals(amount2, decimals);
   const receipt = await approve.inner(writeContractSync, client, {
     ...parameters,
     throwOnReceiptRevert
@@ -44596,7 +44512,7 @@ var init_approveSync = __esm({
 // node_modules/.pnpm/viem@2.57.17_typescript@7.0.2_zod@4.6.7/node_modules/viem/_esm/actions/token/getAllowance.js
 async function getAllowance(client, parameters) {
   const { account, decimals, spender, token, ...rest } = parameters;
-  const [amount, { decimals: resolved }] = await Promise.all([
+  const [amount2, { decimals: resolved }] = await Promise.all([
     readContract(client, {
       ...rest,
       ...getAllowance.call(client, { account, spender, token })
@@ -44606,7 +44522,7 @@ async function getAllowance(client, parameters) {
       token
     })
   ]);
-  return toAmount(amount, resolved);
+  return toAmount(amount2, resolved);
 }
 var init_getAllowance = __esm({
   "node_modules/.pnpm/viem@2.57.17_typescript@7.0.2_zod@4.6.7/node_modules/viem/_esm/actions/token/getAllowance.js"() {
@@ -44633,7 +44549,7 @@ async function getBalance2(client, parameters) {
   if (!account_)
     throw new AccountNotFoundError();
   const account = parseAccount(account_).address;
-  const [amount, { decimals: resolved }] = await Promise.all([
+  const [amount2, { decimals: resolved }] = await Promise.all([
     readContract(client, {
       ...rest,
       ...getBalance2.call(client, { account, token })
@@ -44643,7 +44559,7 @@ async function getBalance2(client, parameters) {
       token
     })
   ]);
-  return toAmount(amount, resolved);
+  return toAmount(amount2, resolved);
 }
 var init_getBalance2 = __esm({
   "node_modules/.pnpm/viem@2.57.17_typescript@7.0.2_zod@4.6.7/node_modules/viem/_esm/actions/token/getBalance.js"() {
@@ -44712,7 +44628,7 @@ var init_getMetadata = __esm({
 // node_modules/.pnpm/viem@2.57.17_typescript@7.0.2_zod@4.6.7/node_modules/viem/_esm/actions/token/getTotalSupply.js
 async function getTotalSupply(client, parameters) {
   const { decimals, token, ...rest } = parameters;
-  const [amount, { decimals: resolved }] = await Promise.all([
+  const [amount2, { decimals: resolved }] = await Promise.all([
     readContract(client, {
       ...rest,
       ...getTotalSupply.call(client, { token })
@@ -44722,7 +44638,7 @@ async function getTotalSupply(client, parameters) {
       token
     })
   ]);
-  return toAmount(amount, resolved);
+  return toAmount(amount2, resolved);
 }
 var init_getTotalSupply = __esm({
   "node_modules/.pnpm/viem@2.57.17_typescript@7.0.2_zod@4.6.7/node_modules/viem/_esm/actions/token/getTotalSupply.js"() {
@@ -44748,9 +44664,9 @@ async function transfer(client, parameters) {
   return transfer.inner(writeContract, client, parameters);
 }
 function getCall2(client, parameters) {
-  const { amount, from: from16, to, token } = parameters;
+  const { amount: amount2, from: from16, to, token } = parameters;
   const { address: address2, decimals } = resolveToken(client, { token });
-  const value = toBaseUnits(amount, decimals);
+  const value = toBaseUnits(amount2, decimals);
   if (from16)
     return {
       abi: erc20Abi,
@@ -44817,9 +44733,9 @@ var init_transfer = __esm({
 
 // node_modules/.pnpm/viem@2.57.17_typescript@7.0.2_zod@4.6.7/node_modules/viem/_esm/actions/token/transferSync.js
 async function transferSync(client, parameters) {
-  const { amount, token, throwOnReceiptRevert = true } = parameters;
+  const { amount: amount2, token, throwOnReceiptRevert = true } = parameters;
   const { decimals } = resolveToken(client, { token });
-  const resolved = resolveAmountDecimals(amount, decimals);
+  const resolved = resolveAmountDecimals(amount2, decimals);
   const receipt = await transfer.inner(writeContractSync, client, {
     ...parameters,
     throwOnReceiptRevert
@@ -45662,6 +45578,192 @@ var init_esm = __esm({
   }
 });
 
+// node_modules/.pnpm/zod@4.6.7/node_modules/zod/index.js
+var init_zod = __esm({
+  "node_modules/.pnpm/zod@4.6.7/node_modules/zod/index.js"() {
+    init_external();
+    init_external();
+  }
+});
+
+// packages/shared/dist/approval.js
+function quoteHash(q) {
+  return keccak256(encodeAbiParameters([
+    { type: "string" },
+    { type: "uint256" },
+    { type: "address" },
+    { type: "address" },
+    { type: "bytes32" },
+    { type: "uint256" },
+    { type: "uint256" },
+    { type: "address" },
+    { type: "bytes32" },
+    { type: "string" },
+    { type: "string" }
+  ], [
+    `${INTENT_DOMAIN}/quote`,
+    BigInt(q.chainId),
+    getAddress(q.token),
+    getAddress(q.vault),
+    q.serviceId,
+    BigInt(q.serviceVersion),
+    amount(q.amountRaw),
+    getAddress(q.payee),
+    q.requestId,
+    q.resource,
+    q.issuedAt
+  ]));
+}
+function intentHash(f) {
+  return keccak256(encodeAbiParameters([
+    { type: "string" },
+    { type: "uint256" },
+    { type: "address" },
+    { type: "address" },
+    { type: "bytes32" },
+    { type: "address" },
+    { type: "uint256" },
+    { type: "address" },
+    { type: "bytes32" },
+    { type: "uint256" },
+    { type: "bytes32" },
+    { type: "uint256" }
+  ], [
+    INTENT_DOMAIN,
+    BigInt(f.chainId),
+    getAddress(f.vault),
+    getAddress(f.session),
+    f.requestId,
+    getAddress(f.token),
+    amount(f.amountRaw),
+    getAddress(f.payee),
+    f.serviceId,
+    BigInt(f.serviceVersion),
+    f.quoteHash,
+    BigInt(f.expiresAt)
+  ]));
+}
+var INTENT_DOMAIN, INTENT_TTL_SEC, amount, hex32, addr, IntentViewSchema, ApprovalRefSchema;
+var init_approval = __esm({
+  "packages/shared/dist/approval.js"() {
+    "use strict";
+    init_esm();
+    init_zod();
+    INTENT_DOMAIN = "proofmeter.intent.v1";
+    INTENT_TTL_SEC = 15 * 60;
+    amount = (s) => {
+      if (!/^[0-9]{1,78}$/.test(s))
+        throw new Error("amountRaw must be a decimal integer");
+      return BigInt(s);
+    };
+    hex32 = external_exports.string().regex(/^0x[0-9a-fA-F]{64}$/);
+    addr = external_exports.string().regex(/^0x[0-9a-fA-F]{40}$/);
+    IntentViewSchema = external_exports.object({
+      intentId: external_exports.string().min(1).max(64),
+      status: external_exports.enum(["awaiting_approval", "approved", "rejected", "expired", "consumed"]),
+      intentHash: hex32,
+      quoteHash: hex32,
+      chainId: external_exports.number().int().positive(),
+      vault: addr,
+      session: addr,
+      requestId: hex32,
+      token: addr,
+      amountRaw: external_exports.string().regex(/^[0-9]+$/),
+      payee: addr,
+      serviceId: hex32,
+      serviceVersion: external_exports.number().int().positive(),
+      resource: external_exports.string(),
+      issuedAt: external_exports.string(),
+      createdAt: external_exports.number().int(),
+      expiresAt: external_exports.number().int(),
+      decidedAt: external_exports.number().int().nullable(),
+      consumedAt: external_exports.number().int().nullable()
+    });
+    ApprovalRefSchema = external_exports.object({
+      intentId: external_exports.string().min(1).max(64),
+      intentHash: hex32,
+      expiresAt: external_exports.number().int(),
+      status: external_exports.literal("awaiting_approval")
+    });
+  }
+});
+
+// packages/shared/dist/audit.js
+var AUDIT_SCHEMA_VERSION, CheckSchema, SETTLEMENT_EVIDENCE_SCHEMA, SettlementEvidenceSchema, AuditRecordSchema;
+var init_audit = __esm({
+  "packages/shared/dist/audit.js"() {
+    "use strict";
+    init_zod();
+    AUDIT_SCHEMA_VERSION = "proofmeter.audit/v1";
+    CheckSchema = external_exports.object({ id: external_exports.string(), ok: external_exports.boolean(), detail: external_exports.string() });
+    SETTLEMENT_EVIDENCE_SCHEMA = "proofmeter.settlement-evidence/v1";
+    SettlementEvidenceSchema = external_exports.object({
+      schema: external_exports.literal(SETTLEMENT_EVIDENCE_SCHEMA),
+      rpc: external_exports.object({ blockNumber: external_exports.string(), blockHash: external_exports.string(), recheckedBeforeDelivery: external_exports.boolean() }),
+      explorer: external_exports.discriminatedUnion("status", [
+        external_exports.object({
+          status: external_exports.literal("agree"),
+          origin: external_exports.string(),
+          adapter: external_exports.string(),
+          checkedAt: external_exports.string(),
+          comparedFields: external_exports.array(external_exports.string()),
+          chainIdentity: external_exports.literal("not_independently_verified"),
+          chainIdentityNote: external_exports.string()
+        }),
+        /** Local/test deployments without an explorer. Never allowed on Aevum. */
+        external_exports.object({ status: external_exports.literal("not_configured") })
+      ]),
+      interpretation: external_exports.string()
+    });
+    AuditRecordSchema = external_exports.object({
+      schemaVersion: external_exports.literal(AUDIT_SCHEMA_VERSION),
+      network: external_exports.object({ name: external_exports.string(), chainId: external_exports.number() }),
+      vault: external_exports.string(),
+      token: external_exports.string(),
+      transactionHash: external_exports.string(),
+      blockNumber: external_exports.string(),
+      owner: external_exports.string(),
+      session: external_exports.string(),
+      serviceId: external_exports.string(),
+      requestId: external_exports.string(),
+      payee: external_exports.string(),
+      amountRaw: external_exports.string(),
+      serviceVersion: external_exports.number(),
+      appliedTier: external_exports.number(),
+      dataWatermark: external_exports.string(),
+      sessionGeneration: external_exports.string(),
+      timestamp: external_exports.string(),
+      matchingTokenTransfer: external_exports.object({
+        token: external_exports.string(),
+        from: external_exports.string(),
+        to: external_exports.string(),
+        valueRaw: external_exports.string(),
+        logIndex: external_exports.number()
+      }),
+      verificationChecks: external_exports.array(CheckSchema),
+      deliveryMetadata: external_exports.object({
+        recordedBy: external_exports.string(),
+        resource: external_exports.string(),
+        quoteIssuedAt: external_exports.string(),
+        deliveredAt: external_exports.string(),
+        contentSha256: external_exports.string(),
+        contentType: external_exports.string()
+      }),
+      evidence: external_exports.object({
+        onchainProves: external_exports.array(external_exports.string()),
+        offchainRecorded: external_exports.array(external_exports.string()),
+        unverified: external_exports.array(external_exports.string())
+      }),
+      limitations: external_exports.array(external_exports.string()),
+      /**
+       * H5 settlement-evidence provenance. Optional so historical (pre-H5, RPC-only) audits such as M1 stay
+       * valid and are never retroactively marked as explorer-verified.
+       */
+      settlementEvidence: SettlementEvidenceSchema.optional()
+    });
+  }
+});
+
 // packages/shared/dist/config.js
 function assertPinnedAevumConfig(cfg) {
   if (cfg.chainId !== AEVUM_CHAIN_ID)
@@ -45874,15 +45976,15 @@ var init_errors6 = __esm({
 });
 
 // packages/shared/dist/explorer.js
-var hex32, hexData, addr, uintStr, nat, pageParams, TxSchema, LogSchema, LogsPageSchema, TransferSchema, TransfersPageSchema, BlockSchema;
+var hex322, hexData, addr2, uintStr, nat, pageParams, TxSchema, LogSchema, LogsPageSchema, TransferSchema, TransfersPageSchema, BlockSchema;
 var init_explorer = __esm({
   "packages/shared/dist/explorer.js"() {
     "use strict";
     init_esm();
     init_zod();
-    hex32 = external_exports.string().regex(/^0x[0-9a-fA-F]{64}$/);
+    hex322 = external_exports.string().regex(/^0x[0-9a-fA-F]{64}$/);
     hexData = external_exports.string().refine((v) => isHex(v, { strict: true }) && v.length % 2 === 0, "hex data");
-    addr = external_exports.string().transform((v, ctx) => {
+    addr2 = external_exports.string().transform((v, ctx) => {
       try {
         return getAddress(v);
       } catch {
@@ -45894,36 +45996,36 @@ var init_explorer = __esm({
     nat = external_exports.number().int().nonnegative();
     pageParams = external_exports.record(external_exports.string(), external_exports.union([external_exports.string(), external_exports.number(), external_exports.boolean(), external_exports.null()])).nullable();
     TxSchema = external_exports.object({
-      hash: hex32,
+      hash: hex322,
       status: external_exports.enum(["ok", "error"]).nullable(),
       result: external_exports.string(),
       block_number: nat.nullable(),
-      from: external_exports.object({ hash: addr }),
-      to: external_exports.object({ hash: addr }).nullable()
+      from: external_exports.object({ hash: addr2 }),
+      to: external_exports.object({ hash: addr2 }).nullable()
     });
     LogSchema = external_exports.object({
-      address: external_exports.object({ hash: addr }),
+      address: external_exports.object({ hash: addr2 }),
       index: nat,
       // Blockscout pads topics to four entries with null; only TRAILING nulls are padding.
-      topics: external_exports.array(hex32.nullable()).max(4),
+      topics: external_exports.array(hex322.nullable()).max(4),
       data: hexData,
       block_number: nat,
-      block_hash: hex32,
-      transaction_hash: hex32
+      block_hash: hex322,
+      transaction_hash: hex322
     });
     LogsPageSchema = external_exports.object({ items: external_exports.array(LogSchema), next_page_params: pageParams });
     TransferSchema = external_exports.object({
-      from: external_exports.object({ hash: addr }),
-      to: external_exports.object({ hash: addr }),
-      token: external_exports.object({ address_hash: addr.optional(), address: addr.optional() }).refine((t) => (t.address_hash ?? t.address) !== void 0, "token address"),
+      from: external_exports.object({ hash: addr2 }),
+      to: external_exports.object({ hash: addr2 }),
+      token: external_exports.object({ address_hash: addr2.optional(), address: addr2.optional() }).refine((t) => (t.address_hash ?? t.address) !== void 0, "token address"),
       total: external_exports.object({ value: uintStr }),
       log_index: nat,
       block_number: nat,
-      block_hash: hex32,
-      transaction_hash: hex32
+      block_hash: hex322,
+      transaction_hash: hex322
     });
     TransfersPageSchema = external_exports.object({ items: external_exports.array(TransferSchema), next_page_params: pageParams });
-    BlockSchema = external_exports.object({ height: nat, hash: hex32 });
+    BlockSchema = external_exports.object({ height: nat, hash: hex322 });
   }
 });
 
@@ -46111,7 +46213,12 @@ var init_outcome = __esm({
       "tx_already_claimed",
       "payment_verification_failed",
       "invalid_payment_headers",
-      "invalid_symbol"
+      "invalid_symbol",
+      // P1 Owner approval: decided by the Owner, or no longer matching; a new quote is needed
+      "approval_rejected",
+      "approval_expired",
+      "approval_mismatch",
+      "approval_already_consumed"
     ]);
     RETRYABLE_REASONS = /* @__PURE__ */ new Set([
       "VelocityCapExceeded",
@@ -46119,7 +46226,11 @@ var init_outcome = __esm({
       "provider_unavailable",
       "verification_unavailable",
       /** Another process of the same session holds the payment lease; nothing was quoted or signed. */
-      "session_busy"
+      "session_busy",
+      /** P1: the Owner has not approved this payment yet; the same quote is reused once approved. */
+      "approval_required",
+      /** P1: the approval service could not be read; nothing was signed. */
+      "approval_unavailable"
     ]);
     PENDING_REASONS = /* @__PURE__ */ new Set([
       "broadcast_unknown",
@@ -46162,6 +46273,7 @@ var init_payment = __esm({
     "use strict";
     init_esm();
     init_zod();
+    init_approval();
     address = external_exports.string().refine((v) => isAddress(v, { strict: false }), "invalid address");
     bytes32 = external_exports.string().refine((v) => isHex(v) && v.length === 66, "invalid bytes32");
     rawAmount = external_exports.string().regex(/^[0-9]+$/, "raw amount must be a decimal integer string");
@@ -46212,7 +46324,9 @@ var init_payment = __esm({
     PaymentRequiredBodySchema = external_exports.object({
       error: external_exports.literal("payment_required"),
       flow: external_exports.literal("x402-style"),
-      requirement: PaymentRequirementSchema
+      requirement: PaymentRequirementSchema,
+      /** P1: reference to the server-created payment intent awaiting Owner approval (never proof of approval). */
+      approval: ApprovalRefSchema.optional()
     });
   }
 });
@@ -46230,6 +46344,13 @@ var init_settlement = __esm({
     "use strict";
     init_abi_generated();
     init_explorer();
+  }
+});
+
+// packages/shared/dist/sqlite-tx.js
+var init_sqlite_tx = __esm({
+  "packages/shared/dist/sqlite-tx.js"() {
+    "use strict";
   }
 });
 
@@ -46413,6 +46534,7 @@ var init_dist = __esm({
   "packages/shared/dist/index.js"() {
     "use strict";
     init_abi_generated();
+    init_approval();
     init_audit();
     init_config();
     init_disagreement();
@@ -46425,6 +46547,7 @@ var init_dist = __esm({
     init_payment();
     init_rate_limit();
     init_settlement();
+    init_sqlite_tx();
     init_summaries();
     init_telemetry();
     init_verify();
@@ -46434,7 +46557,7 @@ var init_dist = __esm({
 
 // packages/mcp-server/src/audit-store.ts
 import { existsSync } from "node:fs";
-import { DatabaseSync as DatabaseSync3 } from "node:sqlite";
+import { DatabaseSync as DatabaseSync4 } from "node:sqlite";
 var AuditStore;
 var init_audit_store = __esm({
   "packages/mcp-server/src/audit-store.ts"() {
@@ -46451,10 +46574,10 @@ var init_audit_store = __esm({
               `proofmeter plugin: audit database does not exist (${path}); plugin will not create it`
             );
           }
-          this.db = new DatabaseSync3(path, { readOnly: true });
+          this.db = new DatabaseSync4(path, { readOnly: true });
           return;
         }
-        this.db = new DatabaseSync3(path);
+        this.db = new DatabaseSync4(path);
         this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS audits (request_id TEXT PRIMARY KEY, tx_hash TEXT NOT NULL, session TEXT NOT NULL,
         stored_at INTEGER NOT NULL, audit_json TEXT NOT NULL);`);
@@ -47576,7 +47699,7 @@ var init_agent = __esm({
        */
       releasePreSign(ctx, reason) {
         if (!ctx.requestId) return;
-        const back = ctx.retry && RETRYABLE_REASONS.has(reason);
+        const back = ctx.retry && RETRYABLE_REASONS.has(reason) || reason === "approval_required";
         try {
           this.journal.transition(
             ctx.requestId,
@@ -47672,18 +47795,92 @@ var init_agent = __esm({
         });
       }
       /**
+       * P1 gate. Reads the server-side intent for this requestId and consumes it only if it is approved and its
+       * hash equals the one recomputed HERE from the journaled quote, this agent's own config (chain, token,
+       * vault) and its own session address. Only `issuedAt` (quote metadata) and `expiresAt` come from the
+       * server, and both are inside the recomputed hash. Any failure refuses before signing (fail closed).
+       */
+      async consumeOwnerApproval(q, refuse) {
+        const { cfg, signer } = this.o;
+        const f = this.o.fetchImpl ?? ((i, init) => fetch(i, init));
+        const url2 = (p) => new URL(p, new URL(q.providerUrl).origin);
+        let res;
+        try {
+          res = await f(url2(`/v1/approvals/${q.requestId}`), { signal: AbortSignal.timeout(1e4) });
+        } catch (e) {
+          return refuse("approval_unavailable", "signing", safeMessage(e));
+        }
+        if (res.status === 404)
+          return refuse("approval_mismatch", "signing", "no server-side intent for this quote");
+        if (res.status !== 200) return refuse("approval_unavailable", "signing", `approvals HTTP ${res.status}`);
+        const parsed = IntentViewSchema.safeParse(
+          (await res.json().catch(() => ({}))).intent
+        );
+        if (!parsed.success) return refuse("approval_unavailable", "signing", "malformed intent");
+        const v = parsed.data;
+        let expected;
+        try {
+          const binding = {
+            chainId: cfg.chainId,
+            token: cfg.token,
+            vault: cfg.vault,
+            serviceId: q.serviceId,
+            serviceVersion: q.serviceVersion,
+            amountRaw: q.amountRaw,
+            payee: q.payee,
+            requestId: q.requestId,
+            resource: q.resource,
+            issuedAt: v.issuedAt
+          };
+          expected = intentHash({
+            ...binding,
+            session: signer.address,
+            quoteHash: quoteHash(binding),
+            expiresAt: v.expiresAt
+          });
+        } catch (e) {
+          return refuse("approval_mismatch", "signing", safeMessage(e));
+        }
+        if (expected.toLowerCase() !== v.intentHash.toLowerCase())
+          return refuse("approval_mismatch", "signing", "server intent does not match this payment");
+        if (v.status === "awaiting_approval")
+          return refuse("approval_required", "signing", `Owner approval pending for intent ${v.intentId}`);
+        if (v.status === "rejected") return refuse("approval_rejected", "signing");
+        if (v.status === "expired") return refuse("approval_expired", "signing");
+        if (v.status === "consumed") return refuse("approval_already_consumed", "signing");
+        let c;
+        try {
+          c = await f(url2(`/v1/approvals/${q.requestId}/consume`), {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ intentHash: expected }),
+            signal: AbortSignal.timeout(1e4)
+          });
+        } catch (e) {
+          return refuse("approval_unavailable", "signing", safeMessage(e));
+        }
+        if (c.status === 200) return;
+        const code = (await c.json().catch(() => ({}))).error;
+        const k = typeof code === "string" ? code : code?.code ?? "";
+        if (k === "intent_already_consumed") return refuse("approval_already_consumed", "signing");
+        if (k === "intent_expired") return refuse("approval_expired", "signing");
+        if (k === "intent_rejected") return refuse("approval_rejected", "signing");
+        if (c.status >= 500) return refuse("approval_unavailable", "signing", `consume HTTP ${c.status}`);
+        return refuse("approval_mismatch", "signing", `consume refused: ${k || c.status}`);
+      }
+      /**
        * Steps 3-10 for a journaled quote in `validated`: everything is checked against the journaled
        * terms (never re-read from the Provider), so a retry pays exactly the original quote/requestId.
        */
       async executePayment(requestId, maxAmountRaw, ctx) {
         const { cfg, publicClient, signer } = this.o;
         const q = this.journal.get(requestId);
-        const amount = BigInt(q.amountRaw);
-        ctx.amount = amount;
+        const amount2 = BigInt(q.amountRaw);
+        ctx.amount = amount2;
         ctx.requestId = q.requestId;
         const refuse = (reason, stage, detail) => this.refuse(ctx, reason, stage, detail);
         const base = { serviceId: q.serviceId, requestId: q.requestId, amountRaw: q.amountRaw };
-        if (maxAmountRaw !== void 0 && amount > maxAmountRaw) refuse("amount_above_caller_limit", "preflight");
+        if (maxAmountRaw !== void 0 && amount2 > maxAmountRaw) refuse("amount_above_caller_limit", "preflight");
         const rpcChain = await publicClient.getChainId();
         if (rpcChain !== cfg.chainId) refuse("wrong_chain", "preflight", `rpc ${rpcChain}`);
         try {
@@ -47698,7 +47895,7 @@ var init_agent = __esm({
           args: [q.serviceId]
         });
         if (!active) refuse("ServiceUnavailable", "preflight");
-        if (price !== amount) refuse("PriceMismatch", "preflight", `registry ${price}`);
+        if (price !== amount2) refuse("PriceMismatch", "preflight", `registry ${price}`);
         if (Number(version5) !== q.serviceVersion) refuse("ServiceVersionMismatch", "preflight");
         if (!isAddressEqual(payee, q.payee)) refuse("payee_mismatch", "preflight");
         const v = { address: cfg.vault, abi: policyVaultAbi };
@@ -47723,14 +47920,14 @@ var init_agent = __esm({
         if (s.revoked) refuse("SessionRevoked", "preflight");
         if (BigInt(block.timestamp) >= BigInt(s.expiry)) refuse("SessionExpired", "preflight");
         if (!allowed) refuse("ServiceNotAllowed", "preflight");
-        if (amount > s.perTxCap) refuse("PerTxCapExceeded", "preflight");
-        if (s.spent + amount > s.sessionCap) refuse("SessionCapExceeded", "preflight");
-        if (ownerSpent + amount > ownerCap) refuse("OwnerCapExceeded", "preflight");
+        if (amount2 > s.perTxCap) refuse("PerTxCapExceeded", "preflight");
+        if (s.spent + amount2 > s.sessionCap) refuse("SessionCapExceeded", "preflight");
+        if (ownerSpent + amount2 > ownerCap) refuse("OwnerCapExceeded", "preflight");
         if (used) refuse("DuplicateRequestId", "preflight");
         const args = [
           q.serviceId,
           q.requestId,
-          amount,
+          amount2,
           q.serviceVersion,
           ZERO_ATTESTATION,
           "0x"
@@ -47754,6 +47951,7 @@ var init_agent = __esm({
         }
         this.journal.transition(q.requestId, ["validated"], "simulated", {}, this.owner);
         ctx.stage = "signing";
+        if (this.o.requireApproval) await this.consumeOwnerApproval(q, refuse);
         if (this.leaseLost) refuse("session_busy", "signing", "payment lease lost before signing");
         if (this.o.maxSignatures !== void 0 && this.signatures >= this.o.maxSignatures)
           refuse("signature_budget_exhausted", "signing", `limit ${this.o.maxSignatures} per process`);
@@ -64557,6 +64755,11 @@ var StdioServerTransport = class {
 // packages/mcp-server/src/main.ts
 init_dist();
 
+// packages/shared/dist/node/approval-store.js
+import { DatabaseSync } from "node:sqlite";
+init_approval();
+init_sqlite_tx();
+
 // packages/shared/dist/compat/impact.js
 init_zod();
 
@@ -64757,7 +64960,7 @@ init_disagreement();
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
 var FOREIGN_TABLES = [
   "payment_journal",
   "payment_attempts",
@@ -64772,7 +64975,7 @@ var DisagreementLedger = class {
     for (const other of opts.mustNotAlias ?? [])
       if (sameFile(path, other))
         throw new Error("disagreement ledger path aliases a payment/quote database");
-    this.db = new DatabaseSync(path);
+    this.db = new DatabaseSync2(path);
     const foreign = this.db.prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name IN (${FOREIGN_TABLES.map(() => "?").join(",")})`).all(...FOREIGN_TABLES);
     if (foreign.length > 0) {
       this.db.close();
@@ -64911,11 +65114,11 @@ function sameFile(a, b) {
 
 // packages/shared/dist/node/telemetry-store.js
 init_telemetry();
-import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
+import { DatabaseSync as DatabaseSync3 } from "node:sqlite";
 var TelemetryStore = class {
   db;
   constructor(path) {
-    this.db = new DatabaseSync2(path);
+    this.db = new DatabaseSync3(path);
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS payment_attempts (
         id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, source TEXT NOT NULL, stage TEXT NOT NULL,
@@ -65143,10 +65346,10 @@ function assertPayTransaction(tx, p) {
     if (e instanceof SigningPolicyViolation) throw e;
     throw new SigningPolicyViolation("calldata does not decode as PolicyVault.pay");
   }
-  const amount = args[2];
+  const amount2 = args[2];
   const att = args[4];
   const sig = args[5];
-  if (amount <= 0n || amount > p.maxAmountRaw) deny(`amount must be 1..${p.maxAmountRaw}`);
+  if (amount2 <= 0n || amount2 > p.maxAmountRaw) deny(`amount must be 1..${p.maxAmountRaw}`);
   const zeroAtt = isAddressEqual(att.session, zeroAddress) && Object.entries(ZERO_ATTESTATION).every(
     ([k, v]) => k === "session" ? true : String(att[k]).toLowerCase() === String(v)
   );
@@ -65395,8 +65598,8 @@ var FORBIDDEN_SIGNERS = [
 ];
 async function main() {
   const runtime = process.env.PROOFMETER_RUNTIME ?? "unknown";
-  const addr2 = process.env.PROOFMETER_SESSION_ADDRESS;
-  if (!addr2 || !isAddress(addr2)) throw new Error("PROOFMETER_SESSION_ADDRESS must be a public address");
+  const addr3 = process.env.PROOFMETER_SESSION_ADDRESS;
+  if (!addr3 || !isAddress(addr3)) throw new Error("PROOFMETER_SESSION_ADDRESS must be a public address");
   const capability = assertSignerCapabilityConsistency(
     process.env.PROOFMETER_SIGNER,
     process.env.PROOFMETER_CAPABILITY,
@@ -65448,7 +65651,7 @@ async function main() {
   }
   bindSessionDatabase(
     process.env.PROOFMETER_SESSION_REGISTRY_DIR ?? join2(homedir(), ".proofmeter", "sessions"),
-    addr2,
+    addr3,
     mcpDb,
     { createIfMissing: !pluginManaged }
   );
@@ -65456,7 +65659,7 @@ async function main() {
     chain: chainFor(cfg),
     transport: http(cfg.rpcUrl)
   });
-  const signer = await buildSigner(cfg, publicClient, addr2, capability, tenant);
+  const signer = await buildSigner(cfg, publicClient, addr3, capability, tenant);
   const providerUrl = process.env.PROOFMETER_PROVIDER_URL ?? "http://127.0.0.1:8402";
   let agent;
   switch (capability) {
@@ -65483,7 +65686,10 @@ async function main() {
         audits: new AuditStore(mcpDb),
         telemetry: new TelemetryStore(opsDb),
         disagreements: new DisagreementLedger(ledgerDb, { mustNotAlias: [mcpDb, opsDb] }),
-        ...maxSignaturesFromEnv(process.env.PROOFMETER_MAX_SIGNATURES_PER_PROCESS)
+        ...maxSignaturesFromEnv(process.env.PROOFMETER_MAX_SIGNATURES_PER_PROCESS),
+        // P1: a hosted (multi-tenant) payment is signed only after the Owner's approval was consumed on the
+        // server. Mandatory: it is not configurable away in tenant mode.
+        ...tenant ? { requireApproval: true } : {}
       });
       break;
     default:
@@ -65525,10 +65731,10 @@ function tenantVaultFromEnv(env) {
     throw new Error("tenant vault, tenant owner and session address must all differ");
   return { vault: getAddress(vault), owner: getAddress(owner) };
 }
-async function buildSigner(cfg, client, addr2, capability, tenant) {
+async function buildSigner(cfg, client, addr3, capability, tenant) {
   const mode = process.env.PROOFMETER_SIGNER ?? "anvil-unlocked";
-  if (mode === "readonly") return readOnlyPluginSigner(addr2);
-  if (mode === "anvil-unlocked") return anvilUnlockedSigner(addr2);
+  if (mode === "readonly") return readOnlyPluginSigner(addr3);
+  if (mode === "anvil-unlocked") return anvilUnlockedSigner(addr3);
   if (mode !== "keystore") throw new Error(`unknown PROOFMETER_SIGNER ${mode}`);
   const keystorePath = process.env.PROOFMETER_KEYSTORE_PATH;
   const passwordFile = process.env.PROOFMETER_KEYSTORE_PASSWORD_FILE;
@@ -65552,7 +65758,7 @@ async function buildSigner(cfg, client, addr2, capability, tenant) {
     const rpc = createPublicClient({ chain: chainFor(cfg), transport: http(cfg.rpcUrl, { retryCount: 0 }) });
     liveBoundary = createLiveSigningBoundary({
       rpc: { request: (a) => rpc.request(a) },
-      expectedSigner: addr2,
+      expectedSigner: addr3,
       expectation
     });
   }
@@ -65560,7 +65766,7 @@ async function buildSigner(cfg, client, addr2, capability, tenant) {
     ...liveBoundary ? { liveBoundary } : {},
     keystorePath,
     passwordFile,
-    expectedAddress: addr2,
+    expectedAddress: addr3,
     forbiddenAddresses: [...FORBIDDEN_SIGNERS, vaultOwner],
     forbiddenDirs: capability === "plugin_session" ? [process.env.PLUGIN_ROOT] : [process.cwd()],
     policy: {

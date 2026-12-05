@@ -1,8 +1,10 @@
 /**
  * P1 approval configuration of the standalone Provider. Fail-closed: a security setting that cannot take
  * effect stops startup instead of being ignored.
- *   PROOFMETER_APPROVALS_DB       path of the approval store; multi-tenant mode only
- *   PROOFMETER_REQUIRE_APPROVAL   unset, "0" or "1"; "1" requires PROOFMETER_APPROVALS_DB
+ * Owner approval is OFF by default (autonomous payments within the PolicyVault's on-chain limits).
+ *   PROOFMETER_REQUIRE_APPROVAL   unset or "0": off; "1": per-payment Owner approval (intents + backstop)
+ *   PROOFMETER_APPROVALS_DB       the approval store; required with "1", refused otherwise (it would do nothing)
+ * Both multi-tenant mode only.
  */
 export type ApprovalConfig = { dbPath: string; requireApproval: boolean } | undefined;
 
@@ -24,5 +26,7 @@ export function resolveApprovalConfig(
     return undefined;
   }
   if (require && !db) throw new Error("PROOFMETER_REQUIRE_APPROVAL=1 requires PROOFMETER_APPROVALS_DB");
-  return db ? { dbPath: db, requireApproval: require } : undefined;
+  if (!require && db)
+    throw new Error("PROOFMETER_APPROVALS_DB is set but PROOFMETER_REQUIRE_APPROVAL is not 1");
+  return require && db ? { dbPath: db, requireApproval: true } : undefined;
 }

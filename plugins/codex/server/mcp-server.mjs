@@ -47813,9 +47813,11 @@ var init_agent = __esm({
         if (res.status === 404)
           return refuse("approval_mismatch", "signing", "no server-side intent for this quote");
         if (res.status !== 200) return refuse("approval_unavailable", "signing", `approvals HTTP ${res.status}`);
-        const parsed = IntentViewSchema.safeParse(
-          (await res.json().catch(() => ({}))).intent
-        );
+        const body = await res.json().catch(() => ({}));
+        if (body.approvalRequired === false && body.intent === void 0) return;
+        if (body.approvalRequired !== true)
+          return refuse("approval_unavailable", "signing", "unclear approval policy from the Provider");
+        const parsed = IntentViewSchema.safeParse(body.intent);
         if (!parsed.success) return refuse("approval_unavailable", "signing", "malformed intent");
         const v = parsed.data;
         let expected;
@@ -47951,7 +47953,7 @@ var init_agent = __esm({
         }
         this.journal.transition(q.requestId, ["validated"], "simulated", {}, this.owner);
         ctx.stage = "signing";
-        if (this.o.requireApproval) await this.consumeOwnerApproval(q, refuse);
+        if (this.o.checkServerApproval) await this.consumeOwnerApproval(q, refuse);
         if (this.leaseLost) refuse("session_busy", "signing", "payment lease lost before signing");
         if (this.o.maxSignatures !== void 0 && this.signatures >= this.o.maxSignatures)
           refuse("signature_budget_exhausted", "signing", `limit ${this.o.maxSignatures} per process`);
@@ -65687,9 +65689,9 @@ async function main() {
         telemetry: new TelemetryStore(opsDb),
         disagreements: new DisagreementLedger(ledgerDb, { mustNotAlias: [mcpDb, opsDb] }),
         ...maxSignaturesFromEnv(process.env.PROOFMETER_MAX_SIGNATURES_PER_PROCESS),
-        // P1: a hosted (multi-tenant) payment is signed only after the Owner's approval was consumed on the
-        // server. Mandatory: it is not configurable away in tenant mode.
-        ...tenant ? { requireApproval: true } : {}
+        // P1: hosted (multi-tenant) payments ask the Provider whether Owner approval is required. The server
+        // decides (default off: autonomous within the vault's on-chain limits); no local switch skips it.
+        ...tenant ? { checkServerApproval: true } : {}
       });
       break;
     default:

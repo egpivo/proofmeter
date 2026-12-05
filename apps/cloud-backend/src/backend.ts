@@ -7,6 +7,7 @@
  * Never holds a key and never signs: the Owner signs in the browser, the agent session key stays on the
  * Desktop plugin.
  */
+
 import { DurableObject } from "cloudflare:workers";
 import { tenantPolicyVaultExpectation } from "@proofmeter/mcp-server";
 import { buildProviderApp, PROVIDER_LIMIT_DEFAULTS, resolveProviderMode } from "@proofmeter/provider-api";
@@ -28,6 +29,7 @@ import {
   VaultIndexers,
 } from "@proofmeter/tenant";
 import { createPublicClient, http, type PublicClient } from "viem";
+import { parseRequireApproval } from "./approval-flag.js";
 import { handleRequest } from "./handle.js";
 import { alarmPeriodMs, runMaintenance } from "./maintenance.js";
 import type { FastifyShim } from "./shims/fastify.js";
@@ -153,7 +155,8 @@ export class ProofMeterBackend extends DurableObject<Env> {
       ...(cfg.explorerUrl ? { explorer: new BlockscoutExplorer({ origin: cfg.explorerUrl }) } : {}),
       ...(mode.multiVault ? { multiVault: mode.multiVault } : {}),
       approvals,
-      requireApproval: env.REQUIRE_PAYMENT_APPROVAL === "1",
+      // P1 optional per-payment Owner approval: OFF unless exactly "1"; any other value fails closed.
+      requireApproval: parseRequireApproval(env.REQUIRE_PAYMENT_APPROVAL),
       trustProxy: [WORKER_PEER],
       sweepScheduler: "host", // run by alarm() below, at least every sweepIntervalMs
     }) as unknown as FastifyShim;

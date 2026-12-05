@@ -85,11 +85,12 @@ export interface ProviderOptions {
     isActiveSession(vault: Address, session: Address): boolean;
   };
   /**
-   * P1 Owner approval (multi-tenant only). Each 402 quote creates a server-side payment intent from the
-   * Provider's OWN quote fields; the agent supplies none of them. The agent surface can read an intent and
-   * consume an approved one exactly once (before signing); it can never approve. With `requireApproval`,
-   * a claim is delivered only if the intent for that requestId was consumed and still recomputes from this
-   * Provider's quote (server-side backstop against a client that signed without approval).
+   * P1 optional Owner approval (multi-tenant only; OFF by default: agents pay autonomously within the
+   * PolicyVault's on-chain limits). `requireApproval` is the ONE server-side switch for both halves:
+   *  - each 402 quote creates a server-side payment intent from the Provider's OWN quote fields, and the
+   *    agent surface reports `approvalRequired: true`, so the plugin's pre-sign gate engages;
+   *  - a claim is delivered only if that intent was consumed (backstop against a client that skipped it).
+   * Off: no intents, `approvalRequired: false`, normal delivery. The agent surface never approves.
    */
   approvals?: ApprovalPort;
   requireApproval?: boolean;
@@ -235,6 +236,8 @@ const APPROVAL_STATUS: Record<string, number> = {
 };
 
 export function buildProviderApp(o: ProviderOptions): FastifyInstance {
+  if (o.requireApproval !== undefined && typeof o.requireApproval !== "boolean")
+    throw new Error("requireApproval must be a boolean");
   if ((o.approvals || o.requireApproval) && !o.multiVault)
     throw new Error(
       "payment approvals require the multi-tenant Provider (quotes bound to vault and session)",
@@ -345,9 +348,11 @@ export function buildProviderApp(o: ProviderOptions): FastifyInstance {
   const releaseSlot = async (req: FastifyRequest) => req.proofmeterLease?.finish();
 
   // ---- P1 agent surface for Owner approvals. Read and consume only: approval happens in the Owner Dashboard.
-  // The requestId is the quote's existing 32-byte bearer reference (as for claims).
-  if (o.approvals) {
-    const ap = o.approvals;
+  // The requestId is the quote's existing 32-byte bearer reference (as for claims). Multi-tenant only; the
+  // plugin asks this surface whether approval is required, so the server config alone decides.
+  const approvalMode = o.requireApproval === true;
+  if (o.multiVault) {
+    const ap = approvalMode ? o.approvals : undefined;
     const approvalGuard = async (req: FastifyRequest, reply: FastifyReply) => {
       const d = claimIp.hit(req.ip);
       if (!d.ok) return busy(reply, "provider_busy", d.retryAfterSec);
@@ -357,9 +362,10 @@ export function buildProviderApp(o: ProviderOptions): FastifyInstance {
       { onRequest: approvalGuard },
       async (req, reply) => {
         if (!isTxHash(req.params.requestId)) return reply.code(400).send(pe("invalid_request_id"));
+        if (!ap) return reply.code(200).send({ approvalRequired: false });
         const v = ap.byRequestId(req.params.requestId);
         if (!v) return reply.code(404).send(pe("intent_not_found"));
-        return reply.code(200).send({ intent: v });
+        return reply.code(200).send({ approvalRequired: true, intent: v });
       },
     );
     app.post<{ Params: { requestId: string } }>(
@@ -369,6 +375,7 @@ export function buildProviderApp(o: ProviderOptions): FastifyInstance {
         if (!isTxHash(req.params.requestId)) return reply.code(400).send(pe("invalid_request_id"));
         const h = (req.body as { intentHash?: unknown } | undefined)?.intentHash;
         if (typeof h !== "string" || !isTxHash(h)) return reply.code(400).send(pe("invalid_intent_hash"));
+        if (!ap) return reply.code(409).send(pe("approvals_disabled"));
         try {
           const v = ap.consume(req.params.requestId, h);
           record("success", { requestId: v.requestId, reason: "approval_consumed", session: v.session });
@@ -465,7 +472,7 @@ export function buildProviderApp(o: ProviderOptions): FastifyInstance {
           ...(o.multiVault ? { vault: quoteVault, session: quoteSession as Address } : {}),
         });
         let approval: ApprovalRef | undefined;
-        if (o.approvals) {
+        if (approvalMode && o.approvals) {
           try {
             const i = o.approvals.createForQuote({
               chainId: o.cfg.chainId,

@@ -1,8 +1,10 @@
 /**
- * P1 — Owner approval end to end on a local Anvil (31337 fixture): a real ProofMeterAgent paying through the
+ * P1 — OPTIONAL Owner approval end to end on a local Anvil (31337 fixture): a real ProofMeterAgent paying through the
  * multi-tenant Provider, with payment intents created server-side at quote time, approved or rejected by the
  * Owner through the authenticated Tenant API, and consumed exactly once before signing. The Provider gates
- * delivery on the consumed approval (requireApproval). No Aevum RPC, no real funds.
+ * delivery on the consumed approval. One server-side switch (requireApproval) controls both the plugin's
+ * pre-sign gate and that backstop; it is OFF by default, where hosted payments are autonomous (last suite).
+ * No Aevum RPC, no real funds.
  */
 
 import { generateKeyPairSync, type KeyObject, sign as rsaSign } from "node:crypto";
@@ -77,7 +79,7 @@ const origSign = session.signTransaction.bind(session);
 };
 const countingSigner = () => injectedAccountSigner(session);
 let n = 0;
-const agent = (o: { requireApproval?: boolean } = { requireApproval: true }) =>
+const agent = (o: { checkServerApproval?: boolean } = { checkServerApproval: true }) =>
   new ProofMeterAgent({
     cfg: { ...fx.cfg, vault },
     publicClient: fx.publicClient,
@@ -133,7 +135,7 @@ const used = (rid: string) =>
     args: [rid as Hex],
   });
 
-async function startProvider() {
+async function startProvider(requireApproval = true) {
   approvals = new ApprovalStore(approvalsPath, { now: () => Math.floor(Date.now() / 1000) + skew });
   provider = buildProviderApp({
     cfg: fx.cfg,
@@ -142,7 +144,7 @@ async function startProvider() {
     dbPath: join(dir, "provider.sqlite"),
     multiVault: tenantRegistryReader(regPath),
     approvals,
-    requireApproval: true,
+    ...(requireApproval ? { requireApproval: true } : {}),
   });
   await provider.listen({ port: 0, host: "127.0.0.1" });
   providerUrl = `http://127.0.0.1:${(provider.server.address() as AddressInfo).port}`;
@@ -248,7 +250,7 @@ afterAll(async () => {
   if (dir) rmSync(dir, { recursive: true, force: true });
 });
 
-describe("P1 Owner approval, end to end", () => {
+describe("P1 optional Owner approval ENABLED on the server (requireApproval), end to end", () => {
   let first: IntentView;
 
   it("the 402 quote carries only a reference; the intent is created server-side from the Provider's quote", async () => {
@@ -409,11 +411,72 @@ describe("P1 Owner approval, end to end", () => {
   });
 
   it("server-side backstop: a client that signs WITHOUT approval pays on chain but gets no delivery", async () => {
-    const rogue = agent({ requireApproval: false }); // a modified plugin that skips the gate
+    const rogue = agent({ checkServerApproval: false }); // a modified plugin that skips the gate
     const e = await refusal(rogue.payAndCall("/v1/market-data/XRP"));
     // the Provider refuses delivery: the approval for that requestId was never consumed
     expect(JSON.stringify(e.outcome)).toContain("approval_not_consumed");
     const i = (await ownerList()).find((x) => x.resource === "/v1/market-data/XRP") as IntentView;
     expect(i.status).toBe("awaiting_approval");
+  });
+});
+
+describe("P1 DEFAULT: hosted tenant mode, approval not enabled on the server -> autonomous payment", () => {
+  it("restart the Provider with the default configuration (no requireApproval)", async () => {
+    await stopProvider();
+    await startProvider(false);
+    main = agent(); // the hosted plugin configuration: it asks the server, which says no approval needed
+  });
+
+  it("the 402 carries no approval reference and the agent surface reports approvalRequired: false", async () => {
+    const r = await fetch(`${providerUrl}/v1/market-data/ADA`, {
+      headers: { [PAYMENT_HEADERS.vault]: vault, [PAYMENT_HEADERS.session]: session.address },
+    });
+    expect(r.status).toBe(402);
+    const b = (await r.json()) as { requirement: { requestId: string }; approval?: unknown };
+    expect(b.approval).toBeUndefined();
+    const g = await fetch(`${providerUrl}/v1/approvals/${b.requirement.requestId}`);
+    expect(g.status).toBe(200);
+    expect(await g.json()).toEqual({ approvalRequired: false });
+    expect(approvals.byRequestId(b.requirement.requestId)).toBeUndefined();
+    // nothing to consume, and the agent surface still can never approve
+    const c = await fetch(`${providerUrl}/v1/approvals/${b.requirement.requestId}/consume`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ intentHash: `0x${"ab".repeat(32)}` }),
+    });
+    expect(c.status).toBe(409);
+    expect(((await c.json()) as { error: string }).error).toBe("approvals_disabled");
+    const a = await fetch(`${providerUrl}/v1/approvals/${b.requirement.requestId}/approve`, {
+      method: "POST",
+    });
+    expect(a.status).toBe(403);
+  });
+
+  it("autonomous payment: signed once and delivered with no Owner action and no waiting state", async () => {
+    const intentsBefore = (await ownerList()).length;
+    const before = signatures;
+    const r = await main.payAndCall("/v1/market-data/ETH");
+    expect(r.outcome.status).toBe("delivered");
+    expect(signatures).toBe(before + 1);
+    expect(await used(r.audit.requestId)).toBe(true);
+    expect(approvals.byRequestId(r.audit.requestId)).toBeUndefined();
+    expect((await ownerList()).length).toBe(intentsBefore);
+  });
+
+  it("PolicyVault's on-chain cap still binds: a payment over the session cap is refused before signing", async () => {
+    // session cap is 100_000 raw (createSession above); the Provider's per-call price is 10_000, so the
+    // cumulative spend reaches the cap after enough calls and the vault simulation refuses the next one
+    const before = signatures;
+    let refused: PaymentRefused | undefined;
+    for (let k = 0; k < 12 && !refused; k++) {
+      try {
+        await main.payAndCall("/v1/market-data/ETH");
+      } catch (e) {
+        refused = e as PaymentRefused;
+      }
+    }
+    expect(refused).toBeInstanceOf(PaymentRefused);
+    expect(refused?.outcome.transactionState).toBe("not_signed");
+    expect(signatures - before).toBeLessThanOrEqual(10);
   });
 });

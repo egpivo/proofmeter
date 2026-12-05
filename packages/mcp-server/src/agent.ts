@@ -103,12 +103,14 @@ export interface AgentOptions {
    */
   maxSignatures?: number;
   /**
-   * P1: every payment needs the Owner's approval, recorded and consumed on the server (Provider
-   * /v1/approvals) BEFORE this process signs. Mandatory in multi-tenant (hosted) mode. The plugin never
-   * trusts the server's copy of the payment: it recomputes the intent hash from its OWN journaled quote,
-   * configuration and session, and consumes the approval only if the server's stored intent matches.
+   * P1: before signing, ask the Provider (GET /v1/approvals/:requestId) whether this payment needs the
+   * Owner's approval. The SERVER's configuration decides (off by default: autonomous payment); this
+   * process has no switch to skip it. When required, the approval must be consumed on the server first;
+   * the plugin recomputes the intent hash from its OWN journaled quote, configuration and session, and
+   * consumes only if the server's stored intent matches. Any unclear answer refuses (fail closed).
+   * Set in multi-tenant (hosted) mode.
    */
-  requireApproval?: boolean;
+  checkServerApproval?: boolean;
 }
 
 export interface PayResult {
@@ -691,9 +693,12 @@ export class ProofMeterAgent {
     if (res.status === 404)
       return refuse("approval_mismatch", "signing", "no server-side intent for this quote");
     if (res.status !== 200) return refuse("approval_unavailable", "signing", `approvals HTTP ${res.status}`);
-    const parsed = IntentViewSchema.safeParse(
-      ((await res.json().catch(() => ({}))) as { intent?: unknown }).intent,
-    );
+    const body = (await res.json().catch(() => ({}))) as { approvalRequired?: unknown; intent?: unknown };
+    // Server policy: approval not required -> autonomous payment (no intent, no waiting state).
+    if (body.approvalRequired === false && body.intent === undefined) return;
+    if (body.approvalRequired !== true)
+      return refuse("approval_unavailable", "signing", "unclear approval policy from the Provider");
+    const parsed = IntentViewSchema.safeParse(body.intent);
     if (!parsed.success) return refuse("approval_unavailable", "signing", "malformed intent");
     const v = parsed.data;
     let expected: Hex;
@@ -846,9 +851,9 @@ export class ProofMeterAgent {
 
     this.journal.transition(q.requestId, ["validated"], "simulated", {}, this.owner);
 
-    // 5b. P1: the Owner's approval, consumed exactly once on the server, BEFORE anything is signed
+    // 5b. P1: if the server requires Owner approval, consume it exactly once BEFORE anything is signed
     ctx.stage = "signing";
-    if (this.o.requireApproval) await this.consumeOwnerApproval(q, refuse);
+    if (this.o.checkServerApproval) await this.consumeOwnerApproval(q, refuse);
 
     // 6. sign locally, derive the hash from the signed bytes, persist it BEFORE broadcasting
     if (this.leaseLost) refuse("session_busy", "signing", "payment lease lost before signing");

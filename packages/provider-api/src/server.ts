@@ -97,8 +97,10 @@ async function main() {
     ...(cfg.explorerUrl ? { explorer: new BlockscoutExplorer({ origin: cfg.explorerUrl }) } : {}),
     // Multi-tenant (Model A): quotes bound to registered tenant vaults and sessions (read-only registry)
     ...(mode.multiVault ? { multiVault: mode.multiVault } : {}),
-    // P1 Owner approvals (multi-tenant only): PROOFMETER_APPROVALS_DB enables intents; delivery is gated
-    // only with PROOFMETER_REQUIRE_APPROVAL=1 (rollout: enable after the plugins enforce approval).
+    // P1 optional Owner approval (multi-tenant only, OFF by default: autonomous payments within the vault's
+    // on-chain limits). PROOFMETER_REQUIRE_APPROVAL=1 with PROOFMETER_APPROVALS_DB is the one switch that
+    // turns on intents, the plugin's gate (approvalRequired) and the delivery backstop together;
+    // resolveApprovalConfig refuses any other combination at startup.
     ...(approvalCfg
       ? {
           approvals: new ApprovalStore(approvalCfg.dbPath),

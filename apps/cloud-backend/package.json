@@ -11,12 +11,15 @@
     "deploy": "wrangler deploy"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@proofmeter/mcp-server": "workspace:*",
     "@proofmeter/ops-indexer": "workspace:*",
     "@proofmeter/provider-api": "workspace:*",
     "@proofmeter/shared": "workspace:*",
     "@proofmeter/tenant": "workspace:*",
-    "viem": "2.57.17"
+    "jose": "6.2.17",
+    "viem": "2.57.17",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261118.1",

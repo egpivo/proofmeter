@@ -56,7 +56,12 @@ let vault: Address;
 let claude: Address;
 
 // ---------------------------------------------------------------- outbound accounting
-type Out = { host: string; kind: string };
+type Out = { host: string; kind: string; at: number; fg: boolean };
+/** Test-initiated requests in flight: outbound calls while 0 come from the Durable Object alarm. */
+let fg = 0;
+/** Added latency on every RPC call (delayed RPC). */
+let rpcLatencyMs = 0;
+const rec = (host: string, kind: string) => outbound.push({ host, kind, at: Date.now(), fg: fg > 0 });
 let outbound: Out[] = [];
 let dropNextSendAck = false;
 /** Delayed explorer evidence: the fake Blockscout answers 404 for transactions while set. */
@@ -133,7 +138,8 @@ async function outboundService(req: Request): Promise<Response> {
   if (u.origin === new URL(RPC_URL).origin) {
     const body = await req.text();
     const msg = JSON.parse(body) as { method?: string } | Array<{ method?: string }>;
-    for (const x of Array.isArray(msg) ? msg : [msg]) outbound.push({ host: "rpc", kind: String(x.method) });
+    for (const x of Array.isArray(msg) ? msg : [msg]) rec("rpc", String(x.method));
+    if (rpcLatencyMs) await new Promise((r) => setTimeout(r, rpcLatencyMs));
     const one = Array.isArray(msg) ? undefined : String(msg.method);
     if (one && rpcFault?.(one, broadcastSeen))
       return new Response("injected upstream failure", { status: 502 });
@@ -151,24 +157,21 @@ async function outboundService(req: Request): Promise<Response> {
     return new Response(text, { status: res.status, headers: { "content-type": "application/json" } });
   }
   if (u.origin === new URL(ISS).origin && u.pathname === "/.well-known/jwks.json") {
-    outbound.push({ host: "jwks", kind: "jwks" });
+    rec("jwks", "jwks");
     return Response.json({ keys: [jwk] });
   }
   if (u.origin === AEVUM_TESTNET.explorerUrl) {
-    outbound.push({
-      host: "explorer",
-      kind: u.pathname.replace(/0x[0-9a-fA-F]{64}/, ":hash").replace(/[0-9]+$/, ":n"),
-    });
+    rec("explorer", u.pathname.replace(/0x[0-9a-fA-F]{64}/, ":hash").replace(/[0-9]+$/, ":n"));
     if (explorerHold && u.pathname.includes("/transactions/"))
       return new Response("not found", { status: 404 });
     return blockscout(u.pathname);
   }
-  outbound.push({ host: u.host, kind: "UNEXPECTED" });
+  rec(u.host, "UNEXPECTED");
   return new Response("blocked by test", { status: 599 });
 }
 
 // ---------------------------------------------------------------- workerd
-async function start(maxSignatures: string) {
+async function start(maxSignatures: string, syncIntervalSec?: string) {
   await mf?.dispose();
   const pt = (value: string) => ({ type: "plain_text" as const, value });
   mf = await unstable_startWorker({
@@ -184,6 +187,7 @@ async function start(maxSignatures: string) {
       HOSTED_SIGNER_KEK: pt(KEK),
       HOSTED_SIGNER_LIVE_CHAIN: pt("44005"),
       HOSTED_MAX_SIGNATURES: pt(maxSignatures),
+      ...(syncIntervalSec ? { SYNC_INTERVAL_SEC: pt(syncIntervalSec) } : {}),
     },
     dev: {
       watch: false,
@@ -198,7 +202,14 @@ async function start(maxSignatures: string) {
   } as never);
   await mf.ready;
 }
-const restart = start;
+/** A new workerd process; returns once its first alarm (1 s after the first request) has run. */
+async function restart(maxSignatures: string, syncIntervalSec?: string) {
+  await start(maxSignatures, syncIntervalSec);
+  if (!vault) return; // before onboarding there is nothing to index
+  await (mf as Worker).fetch("https://backend.test/api/health"); // wakes the object, schedules the alarm
+  await new Promise((r) => setTimeout(r, 1_300));
+  await quiet();
+}
 
 // ---------------------------------------------------------------- per-invocation measurement
 const SUBREQUEST_BUDGET = 45; // apps/cloud-backend/src/subrequest-budget.ts; the platform limit is 50
@@ -206,7 +217,7 @@ const table: Array<{ call: string; total: number; signToBroadcast?: number }> = 
 async function measured<T>(call: string, fn: () => Promise<T>) {
   outbound = [];
   const r = await fn();
-  const seq = outbound.map((o) => `${o.host}:${o.kind}`);
+  const seq = outbound.filter((o) => o.fg).map((o) => `${o.host}:${o.kind}`);
   const by: Record<string, number> = {};
   for (const k of seq) by[k] = (by[k] ?? 0) + 1;
   // signing segment: from the pre-sign nonce read (the first call after the budget check) to the broadcast
@@ -223,6 +234,14 @@ async function measured<T>(call: string, fn: () => Promise<T>) {
   expect(seq.filter((k) => k.endsWith("UNEXPECTED"))).toHaveLength(0);
   expect(seq.length).toBeLessThanOrEqual(SUBREQUEST_BUDGET);
   return { r, count: (k: string) => by[k] ?? 0 };
+}
+/** Waits until no outbound call was made for `ms` (the post-restart alarm has finished). */
+async function quiet(ms = 1_500) {
+  for (let i = 0; i < 120; i++) {
+    const last = outbound.at(-1)?.at ?? 0;
+    if (Date.now() - last >= ms) return;
+    await new Promise((r) => setTimeout(r, 250));
+  }
 }
 const recover = (b: { requestId: string; txHash: string }) =>
   mcp(mcpTok(PAY), "recover_payment", { requestId: b.requestId, txHash: b.txHash });
@@ -251,29 +270,35 @@ const mcpTok = (scope: string) => jwt({ aud: MCP_URL, sub: "auth0|alice", azp: C
 const PAY = "openid proofmeter.read proofmeter.pay";
 
 async function api(path: string, payload?: unknown) {
-  const r = await (mf as Worker).fetch(`https://backend.test${path}`, {
-    method: payload === undefined ? "GET" : "POST",
-    headers: { authorization: `Bearer ${ownerTok()}`, "content-type": "application/json" },
-    ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
-  });
-  return { status: r.status, json: (await r.json()) as Record<string, unknown> };
+  fg++;
+  const r = await (mf as Worker)
+    .fetch(`https://backend.test${path}`, {
+      method: payload === undefined ? "GET" : "POST",
+      headers: { authorization: `Bearer ${ownerTok()}`, "content-type": "application/json" },
+      ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
+    })
+    .finally(() => fg--);
+  return { status: r.status, json: (await r.json().catch(() => ({}))) as Record<string, unknown> };
 }
 let rpcId = 0;
 async function mcp(token: string, name: string, args: Record<string, unknown>) {
-  const r = await (mf as Worker).fetch(MCP_URL, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      accept: "application/json, text/event-stream",
-      authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: ++rpcId,
-      method: "tools/call",
-      params: { name, arguments: args },
-    }),
-  });
+  fg++;
+  const r = await (mf as Worker)
+    .fetch(MCP_URL, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: ++rpcId,
+        method: "tools/call",
+        params: { name, arguments: args },
+      }),
+    })
+    .finally(() => fg--);
   const text = await r.text();
   if (r.status !== 200) return { status: r.status, body: JSON.parse(text) };
   const j = JSON.parse(text) as { result: { content: Array<{ text: string }> } };
@@ -453,6 +478,7 @@ describe.skipIf(!FORK)("Option B in workerd against an Anvil fork of Aevum", () 
     expect(await nonce(claude)).toBe(n0 + 1);
     expect(await spent()).toBe(20_000n);
     const by: Record<string, number> = {};
+    outbound = outbound.filter((o) => o.fg); // an alarm may overlap; it has its own budget
     for (const o of outbound) by[`${o.host}:${o.kind}`] = (by[`${o.host}:${o.kind}`] ?? 0) + 1;
     console.info("WORKERD_PAY_OUTBOUND", JSON.stringify({ total: outbound.length, wallMs: ms, by }));
     expect(outbound.filter((o) => o.kind === "UNEXPECTED")).toHaveLength(0);
@@ -570,4 +596,77 @@ describe.skipIf(!FORK)("Option B in workerd against an Anvil fork of Aevum", () 
     expect(await nonce(claude)).toBe(n0);
     console.info("WORKERD_REFUSE_OUTBOUND", JSON.stringify({ total: outbound.length }));
   });
+
+  // ------------------------------------------------ the budget wrapper does not regress existing endpoints
+  it("existing read endpoints (read-only MCP, Dashboard /ops, Tenant API, Provider quote) stay within the budget", async () => {
+    const READ = "openid proofmeter.read";
+    for (const [name, args] of [
+      ["list_services", {}],
+      ["get_budget", {}],
+      ["get_receipts", { limit: 50 }],
+    ] as const) {
+      const m = await measured(`read-only MCP ${name}`, () => mcp(mcpTok(READ), name, args));
+      expect(m.r.status).toBe(200);
+      expect(m.r.body.error).toBeUndefined();
+    }
+    for (const path of [
+      "/api/me",
+      "/api/codex-descriptor",
+      "/api/approvals",
+      "/ops/overview",
+      "/ops/sessions",
+      "/ops/receipts",
+      "/ops/summaries",
+      "/ops/visuals",
+      "/ops/timeline",
+    ]) {
+      const m = await measured(`GET ${path}`, () => api(path));
+      expect(m.r.status, path).toBeLessThan(500);
+    }
+    fg++;
+    const q = await measured("Provider 402 quote", () =>
+      (mf as Worker).fetch("https://backend.test/v1/market-data/ETH").finally(() => fg--),
+    );
+    expect(q.r.status).toBeLessThan(500);
+    console.info("WORKERD_BUDGET_TABLE", JSON.stringify(table));
+  });
+
+  // ------------------------------------------------ background alarm: missed alarms + delayed RPC
+  it("alarm catch-up after 400 missed blocks with slow RPC: every alarm <= 40 requests, index reaches the head", async () => {
+    await restart("10", "10"); // normal period 10 s; catch-up alarms come after 2 s
+    await tc().mine({ blocks: 400 });
+    rpcLatencyMs = 150;
+    outbound = [];
+    const t0 = Date.now();
+    try {
+      // poll the index only between alarms (no background call for 1.5 s), so polls never mix with an alarm
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 500));
+        if (Date.now() - t0 > 280_000) throw new Error("index catch-up did not finish");
+        const last = outbound.filter((o) => !o.fg).at(-1)?.at;
+        if (last === undefined || Date.now() - last < 1_500) continue;
+        const head = await pub().getBlockNumber();
+        const r = await mcp(mcpTok("openid proofmeter.read"), "get_receipts", { limit: 1 });
+        const through = r.body.receiptIndex?.indexedThroughBlock;
+        if (through && head - BigInt(through) <= 30n) break;
+      }
+    } finally {
+      rpcLatencyMs = 0;
+    }
+    const bg = outbound.filter((o) => !o.fg);
+    const alarms: Out[][] = [];
+    for (const o of bg) {
+      const cur = alarms.at(-1);
+      if (cur && o.at - (cur.at(-1) as Out).at < 1_000) cur.push(o);
+      else alarms.push([o]);
+    }
+    const sizes = alarms.map((a) => a.length);
+    console.info(
+      "WORKERD_ALARMS",
+      JSON.stringify({ alarms: sizes.length, max: Math.max(...sizes), sizes, ms: Date.now() - t0 }),
+    );
+    expect(bg.filter((o) => o.kind === "UNEXPECTED")).toHaveLength(0);
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(40);
+    expect(sizes.length).toBeGreaterThan(1); // the gap was caught up over several bounded alarms
+  }, 300_000);
 });

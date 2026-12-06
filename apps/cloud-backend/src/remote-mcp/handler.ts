@@ -15,6 +15,7 @@ import type { JWTVerifyGetKey } from "jose";
 import type { PublicClient } from "viem";
 import { BearerShapeError, challenge, extractBearer, REQUIRED_SCOPE, verifyAccessToken } from "./auth.js";
 import { RemoteError } from "./errors.js";
+import { type HostedPayments, PAY_SCOPE } from "./payments.js";
 import { assertSessionActive, createRemoteMcpServer } from "./tools.js";
 
 export const MAX_BODY_BYTES = 64 * 1024;
@@ -51,7 +52,12 @@ export interface RemoteMcpConfig {
   allowedOrigins: readonly string[];
   now?: () => number;
   log?: (msg: string) => void;
-  limits?: Partial<typeof REMOTE_LIMITS>;
+  limits?: Partial<Record<keyof typeof REMOTE_LIMITS, number>>;
+  /**
+   * Option B hosted Claude payments. Absent (the default): no pay tool exists and proofmeter.pay is not
+   * advertised; the connector stays read-only.
+   */
+  payments?: HostedPayments;
 }
 
 /** Parses the deployment variables; undefined (remote MCP off, /mcp is 404) unless both are set. */
@@ -94,7 +100,7 @@ export function createRemoteMcp(c: RemoteMcpConfig) {
   const metadata = {
     resource: c.publicUrl,
     authorization_servers: [c.issuer],
-    scopes_supported: [REQUIRED_SCOPE],
+    scopes_supported: c.payments ? [REQUIRED_SCOPE, PAY_SCOPE] : [REQUIRED_SCOPE],
     bearer_methods_supported: ["header"],
   };
 
@@ -189,17 +195,31 @@ export function createRemoteMcp(c: RemoteMcpConfig) {
       }
       if (vault.suspendedAt !== null) throw new RemoteError(503, "deployment_unverified");
 
-      // 3. exactly one active registered session of that vault
-      const active = c.registry.sessionsForVault(vault.vaultAddress).filter((s) => s.revokedAt === null);
-      if (active.length === 0) throw new RemoteError(403, "no_active_session");
-      if (active.length > 1) throw new RemoteError(503, "temporarily_unavailable", "ambiguous session");
-      const session = (active[0] as { sessionAddress: `0x${string}` }).sessionAddress;
+      // 3. the session this connector is bound to: the tenant's active hosted Claude session when one is
+      //    registered (the only session a remote token can ever pay with); otherwise, read-only, the vault's
+      //    single active session (the pre-Option-B binding; never payable).
+      const claude = c.registry.activeSessionForRuntime(vault.vaultAddress, "claude");
+      let session: `0x${string}`;
+      if (claude) session = claude.sessionAddress;
+      else {
+        const active = c.registry.sessionsForVault(vault.vaultAddress).filter((s) => s.revokedAt === null);
+        if (active.length === 0) throw new RemoteError(403, "no_active_session");
+        if (active.length > 1) throw new RemoteError(503, "temporarily_unavailable", "ambiguous session");
+        session = (active[0] as { sessionAddress: `0x${string}` }).sessionAddress;
+      }
 
       // 4. live on chain
       const cfg: NetworkConfig = c.indexers.cfgFor(vault.vaultAddress, vault.deployBlock);
       await assertSessionActive(c.client, cfg, session);
 
+      // 5. payment capability: proofmeter.pay AND a hosted Claude session AND hosted payments enabled
+      const payments = c.payments;
+      const canPay = payments !== undefined && claude !== undefined && id.scopes.has(PAY_SCOPE);
+      const owner = canPay ? c.registry.activeTenant(id.principal).ownerAddress : null;
+      if (canPay && !owner) throw new RemoteError(403, "no_tenant");
+      const ref = { vault: vault.vaultAddress, owner: owner as `0x${string}`, session, cfg };
       const server = createRemoteMcpServer({
+        ...(canPay ? { pay: () => payments.agentFor(ref) } : {}),
         client: c.client,
         cfg,
         indexer: c.indexers.get(vault.vaultAddress, vault.deployBlock),

@@ -7,7 +7,7 @@ import { toAccount } from "viem/accounts";
  * material: callers only ever see `address`. Each runtime (Claude, Codex) gets its own signer.
  */
 export interface SessionSigner {
-  readonly kind: "injected-account" | "anvil-unlocked" | "keystore" | "readonly";
+  readonly kind: "injected-account" | "anvil-unlocked" | "keystore" | "hosted" | "readonly";
   readonly address: Address;
   /** viem account used for signing; may be a JSON-RPC account (no local key). */
   readonly account: Account | JsonRpcAccount;

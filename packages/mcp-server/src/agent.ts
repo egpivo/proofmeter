@@ -56,6 +56,7 @@ import { AuditStore } from "./audit-store.js";
 import { assertKnownCapability, type ProofmeterCapability, usesPaymentJournal } from "./capability.js";
 import { DEFAULT_FINALITY, type FinalityPolicy, finalHead, isFinalCanonical } from "./finality.js";
 import { type JournalRow, LeaseLostError, PaymentJournal, UnresolvedExistsError } from "./journal.js";
+import type { SignatureFuse } from "./signature-fuse.js";
 import type { SessionSigner } from "./signer.js";
 import { SigningBoundaryRefusal } from "./signing-boundary.js";
 
@@ -102,6 +103,11 @@ export interface AgentOptions {
    * before signing, so an unexpectedly successful simulation cannot proceed to signing once it is spent.
    */
   maxSignatures?: number;
+  /**
+   * Persistent per-session fuse (hosted signer): checked and counted right where `maxSignatures` is, but
+   * survives restarts. Never a substitute for the on-chain caps.
+   */
+  signatureFuse?: SignatureFuse;
   /**
    * P1: before signing, ask the Provider (GET /v1/approvals/:requestId) whether this payment needs the
    * Owner's approval. The SERVER's configuration decides (off by default: autonomous payment); this
@@ -860,6 +866,12 @@ export class ProofMeterAgent {
     if (this.o.maxSignatures !== undefined && this.signatures >= this.o.maxSignatures)
       refuse("signature_budget_exhausted", "signing", `limit ${this.o.maxSignatures} per process`);
     this.signatures++; // counted before signing is attempted (conservative)
+    if (this.o.signatureFuse && !this.o.signatureFuse.consume())
+      refuse(
+        "signature_budget_exhausted",
+        "signing",
+        `persistent limit ${this.o.signatureFuse.limit} signatures for this session`,
+      );
     const wallet = createWalletClient({
       account: signer.account,
       chain: chainFor(cfg),

@@ -222,6 +222,27 @@ export function keystoreSessionSigner(o: KeystoreSignerOptions): SessionSigner {
   const password = readFileSync(o.passwordFile, "utf8").replace(/\r?\n$/, "");
   if (password.length === 0) throw new KeystoreError("password file is empty");
   const inner = privateKeyToAccount(decryptKeystore(readFileSync(o.keystorePath, "utf8"), password));
+  return boundedSessionSigner(inner, "keystore", o);
+}
+
+/** What every in-process session signer (keystore or hosted) is bound to; see keystoreSessionSigner. */
+export interface BoundedSignerOptions {
+  expectedAddress: Address;
+  policy: SigningPolicy;
+  forbiddenAddresses: Address[];
+  liveBoundary?: LiveSigningBoundary;
+}
+
+/**
+ * Wraps a local account so it can sign only tier-0 `PolicyVault.pay` within `policy`, re-running the H2
+ * live boundary before each Aevum signature and checking the recovered signer afterwards. Shared by the
+ * keystore signer and the hosted signer, so both enforce exactly the same signing rules.
+ */
+export function boundedSessionSigner(
+  inner: LocalAccount,
+  kind: "keystore" | "hosted",
+  o: BoundedSignerOptions,
+): SessionSigner {
   const address = getAddress(inner.address);
   if (o.forbiddenAddresses.some((f) => isAddressEqual(f, address)))
     throw new KeystoreError("this keystore belongs to a forbidden address (Owner or funding wallet)");
@@ -276,7 +297,7 @@ export function keystoreSessionSigner(o: KeystoreSignerOptions): SessionSigner {
   }
 
   const signer: SessionSigner = {
-    kind: "keystore",
+    kind,
     address,
     account,
     assertChainAllowed,

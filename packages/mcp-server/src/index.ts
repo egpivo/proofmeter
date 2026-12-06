@@ -7,6 +7,7 @@ export {
   parseProofmeterCapability,
 } from "./capability.js";
 export { DEFAULT_FINALITY, type FinalityPolicy, finalHead, isFinalCanonical } from "./finality.js";
+export { hostedSessionSigner } from "./hosted-signer.js";
 export {
   type AttemptRow,
   type JournalRow,
@@ -17,6 +18,8 @@ export {
 } from "./journal.js";
 export {
   assertPayTransaction,
+  type BoundedSignerOptions,
+  boundedSessionSigner,
   KeystoreError,
   type KeystoreSignerOptions,
   keystoreSessionSigner,
@@ -24,6 +27,7 @@ export {
   SigningPolicyViolation,
 } from "./keystore-signer.js";
 export { bindSessionDatabase } from "./session-binding.js";
+export { persistentSignatureFuse, type SignatureFuse } from "./signature-fuse.js";
 export {
   anvilUnlockedSigner,
   injectedAccountSigner,

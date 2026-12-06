@@ -22,7 +22,9 @@ import { ApprovalStore, DisagreementLedger, TelemetryStore } from "@proofmeter/s
 import {
   buildTenantApi,
   DeploymentGuard,
+  HostedKeyStore,
   parseCorsOrigins,
+  parseKek,
   parseViewers,
   remoteJwks,
   TenantRegistry,
@@ -31,14 +33,16 @@ import {
 import { createPublicClient, http, type PublicClient } from "viem";
 import { parseRequireApproval } from "./approval-flag.js";
 import { handleRequest } from "./handle.js";
+import { type HostedSignerEnv, parseHostedSignerEnv } from "./hosted-signer-env.js";
 import { alarmPeriodMs, runMaintenance } from "./maintenance.js";
 import { createRemoteMcp, remoteMcpEnv } from "./remote-mcp/handler.js";
+import { createHostedPayments } from "./remote-mcp/payments.js";
 import type { FastifyShim } from "./shims/fastify.js";
 import { setFsMode } from "./shims/fs.js";
 import { durableObjectBackend, setSqlBackend } from "./shims/sql-backend.js";
 import { resetSqliteShim } from "./shims/sqlite.js";
 
-export interface Env {
+export interface Env extends HostedSignerEnv {
   BACKEND: DurableObjectNamespace;
   AUTH0_ISSUER: string;
   AUTH0_AUDIENCE: string;
@@ -69,6 +73,8 @@ export const PATHS = {
   ops: "/proofmeter/provider/ops.sqlite",
   ledger: "/proofmeter/provider/provider-disagreements.sqlite",
   approvals: "/proofmeter/tenant/approvals.sqlite",
+  /** One payment journal per hosted Claude session (Option B). */
+  hostedDir: "/proofmeter/hosted",
 } as const;
 
 /** The Worker is the only caller; it forwards the Cloudflare client address as X-Forwarded-For. */
@@ -118,6 +124,11 @@ export class ProofMeterBackend extends DurableObject<Env> {
       expectationFor: tenantPolicyVaultExpectation,
     });
     const issuer = need(env, "AUTH0_ISSUER");
+    // ---- Option B hosted Claude session signer: OFF unless HOSTED_SIGNER_KEK is set
+    const mcp = remoteMcpEnv(env);
+    const hosted = parseHostedSignerEnv(env);
+    if (hosted && !mcp) throw new Error("HOSTED_SIGNER_KEK requires the remote MCP (MCP_PUBLIC_URL)");
+    const hostedKeys = hosted ? await HostedKeyStore.create(parseKek(hosted.kek), hosted.kekId) : undefined;
     this.tenant = buildTenantApi({
       registry,
       auth: { issuer, audience: need(env, "AUTH0_AUDIENCE"), jwks: remoteJwks(issuer) },
@@ -131,9 +142,28 @@ export class ProofMeterBackend extends DurableObject<Env> {
       viewers: parseViewers(env.TENANT_VIEWERS),
       corsOrigins: parseCorsOrigins(env.TENANT_CORS_ORIGINS),
       approvals,
+      ...(hostedKeys ? { hostedKeys } : {}),
     }) as unknown as FastifyShim;
-    // ---- Read-only remote MCP (no signer, no payment tool); same registry and indexes as the Dashboard
-    const mcp = remoteMcpEnv(env);
+    // ---- Remote MCP; read-only unless the hosted signer is configured (then proofmeter.pay, Claude session only)
+    const boundaryClient = createPublicClient({
+      chain: chainFor(cfg),
+      transport: http(cfg.rpcUrl, { retryCount: 0 }),
+    });
+    const payments =
+      hosted && hostedKeys && mcp
+        ? createHostedPayments({
+            registry,
+            keys: hostedKeys,
+            client,
+            providerUrl: new URL(mcp.publicUrl).origin,
+            // in-process dispatch to this object's own Provider (no Worker self-fetch, no extra subrequest)
+            fetchImpl: ((input: RequestInfo | URL, init?: RequestInit) =>
+              handleRequest(this.provider, new Request(input, init), WORKER_PEER)) as typeof fetch,
+            policy: hosted.policy,
+            dbDir: PATHS.hostedDir,
+            boundaryRpc: { request: (a) => boundaryClient.request(a as never) },
+          })
+        : undefined;
     this.remote = mcp
       ? createRemoteMcp({
           ...mcp,
@@ -144,6 +174,7 @@ export class ProofMeterBackend extends DurableObject<Env> {
           client,
           allowedOrigins: [],
           log: (m) => console.warn(m),
+          ...(payments ? { payments } : {}),
         })
       : undefined;
     let running = false;

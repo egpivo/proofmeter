@@ -2,6 +2,7 @@ export { buildTenantApi, type OwnerApprovalPort, type TenantApiOptions } from ".
 export { type AuthConfig, AuthError, type Principal, remoteJwks, verifyAccessToken } from "./auth.js";
 export { CORS_ALLOWED_HEADERS, CORS_ALLOWED_METHODS, parseCorsOrigins, registerCors } from "./cors.js";
 export { DeploymentGuard } from "./deployments.js";
+export { HOSTED_KEY_AAD_VERSION, HostedKeyError, HostedKeyStore, parseKek } from "./hosted-keys.js";
 export { VaultIndexers } from "./indexers.js";
 export {
   POLICY_VAULT_CREATION_CODE,
@@ -10,6 +11,10 @@ export {
 export {
   type AgentSession,
   RegistryError,
+  SESSION_KINDS,
+  type SealedHostedKey,
+  type SessionCustody,
+  type SessionRuntime,
   type Tenant,
   TenantRegistry,
   uniqueConflict,

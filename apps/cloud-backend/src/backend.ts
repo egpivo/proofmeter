@@ -32,6 +32,7 @@ import { createPublicClient, http, type PublicClient } from "viem";
 import { parseRequireApproval } from "./approval-flag.js";
 import { handleRequest } from "./handle.js";
 import { alarmPeriodMs, runMaintenance } from "./maintenance.js";
+import { createRemoteMcp, remoteMcpEnv } from "./remote-mcp/handler.js";
 import type { FastifyShim } from "./shims/fastify.js";
 import { setFsMode } from "./shims/fs.js";
 import { durableObjectBackend, setSqlBackend } from "./shims/sql-backend.js";
@@ -52,6 +53,12 @@ export interface Env {
    * deploy changes nothing until the plugins enforce approval (rollout: backend, plugins, then this flag).
    */
   REQUIRE_PAYMENT_APPROVAL?: string;
+  /**
+   * Read-only remote MCP (Claude Web/Mobile). Off unless both are set: the public MCP resource URL (equal to
+   * the Auth0 API identifier, i.e. the token audience) and the allowlisted OAuth client ID(s), comma-separated.
+   */
+  MCP_PUBLIC_URL?: string;
+  MCP_OAUTH_CLIENT_IDS?: string;
 }
 
 /** Virtual database paths (namespaces in this object's SQLite; the same layout as the hosted Node services). */
@@ -79,6 +86,7 @@ export class ProofMeterBackend extends DurableObject<Env> {
   private tick!: () => Promise<void>;
   private sweep!: () => number;
   private everyMs = 30_000;
+  private remote: ReturnType<typeof createRemoteMcp> | undefined;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -124,6 +132,20 @@ export class ProofMeterBackend extends DurableObject<Env> {
       corsOrigins: parseCorsOrigins(env.TENANT_CORS_ORIGINS),
       approvals,
     }) as unknown as FastifyShim;
+    // ---- Read-only remote MCP (no signer, no payment tool); same registry and indexes as the Dashboard
+    const mcp = remoteMcpEnv(env);
+    this.remote = mcp
+      ? createRemoteMcp({
+          ...mcp,
+          issuer,
+          jwks: remoteJwks(issuer),
+          registry,
+          indexers,
+          client,
+          allowedOrigins: [],
+          log: (m) => console.warn(m),
+        })
+      : undefined;
     let running = false;
     this.tick = async () => {
       if (running) return;
@@ -179,6 +201,7 @@ export class ProofMeterBackend extends DurableObject<Env> {
 
   async fetch(req: Request): Promise<Response> {
     const p = new URL(req.url).pathname;
+    if (this.remote?.matches(p)) return this.remote.handle(req);
     const app = p.startsWith("/api/") || p.startsWith("/ops/") ? this.tenant : this.provider;
     return handleRequest(app, req, WORKER_PEER);
   }

@@ -62,7 +62,9 @@ export function challenge(
 }
 
 const invalidToken = (cfg: AuthConfig, internal: string) =>
-  new RemoteError(401, "invalid_token", internal, { "WWW-Authenticate": challenge(cfg, "invalid_token") });
+  new RemoteError(401, "invalid_token", internal, {
+    "WWW-Authenticate": challenge(cfg, "invalid_token", REQUIRED_SCOPE),
+  });
 
 const BEARER_RE = /^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/;
 

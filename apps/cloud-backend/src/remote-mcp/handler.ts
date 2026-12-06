@@ -9,7 +9,7 @@
  * session live on chain. The vault and session never come from the request.
  */
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import type { NetworkConfig } from "@proofmeter/shared";
+import { FixedWindowLimiter, type NetworkConfig } from "@proofmeter/shared";
 import type { TenantRegistry, VaultIndexers } from "@proofmeter/tenant";
 import type { JWTVerifyGetKey } from "jose";
 import type { PublicClient } from "viem";
@@ -18,6 +18,16 @@ import { RemoteError } from "./errors.js";
 import { assertSessionActive, createRemoteMcpServer } from "./tools.js";
 
 export const MAX_BODY_BYTES = 64 * 1024;
+/** Existing backend limiter (@proofmeter/shared FixedWindowLimiter), reused with the reviewed policy. */
+export const REMOTE_LIMITS = {
+  /** Valid calls per authenticated principal per window (a shared Claude egress IP is never throttled). */
+  perPrincipal: 60,
+  /** Failed authentications per client IP per window (charged only after a failure, reviewed DV-3). */
+  authFailuresPerIp: 20,
+  windowMs: 60_000,
+  /** Requests in flight at once (they interleave only while awaiting RPC/JWKS). */
+  maxInFlight: 16,
+} as const;
 export const METADATA_WELL_KNOWN = "/.well-known/oauth-protected-resource";
 
 /** RFC 9728 §3.1 (reviewed): /mcp -> /.well-known/oauth-protected-resource/mcp. */
@@ -41,6 +51,7 @@ export interface RemoteMcpConfig {
   allowedOrigins: readonly string[];
   now?: () => number;
   log?: (msg: string) => void;
+  limits?: Partial<typeof REMOTE_LIMITS>;
 }
 
 /** Parses the deployment variables; undefined (remote MCP off, /mcp is 404) unless both are set. */
@@ -87,9 +98,31 @@ export function createRemoteMcp(c: RemoteMcpConfig) {
     bearer_methods_supported: ["header"],
   };
 
+  const L = { ...REMOTE_LIMITS, ...c.limits };
+  const nowSec = c.now;
+  const clock = nowSec ? () => nowSec() * 1000 : undefined;
+  const principals = new FixedWindowLimiter({
+    limit: L.perPrincipal,
+    windowMs: L.windowMs,
+    ...(clock ? { now: clock } : {}),
+  });
+  const authFailures = new FixedWindowLimiter({
+    limit: L.authFailuresPerIp,
+    windowMs: L.windowMs,
+    ...(clock ? { now: clock } : {}),
+  });
+  let inFlight = 0;
+  const busy = (retryAfterSec: number) =>
+    new RemoteError(429, "rate_limited", undefined, { "Retry-After": String(retryAfterSec) });
+
   const matches = (path: string) => path === metadataPath || path === pub.pathname;
 
   async function handle(req: Request): Promise<Response> {
+    // the Worker sets X-Forwarded-For to CF-Connecting-IP and drops client-supplied forwarding headers
+    const ip = req.headers.get("x-forwarded-for") ?? "unknown";
+    if (inFlight >= L.maxInFlight)
+      return send(503, { error: "temporarily_unavailable" }, { "Retry-After": "1" });
+    inFlight++;
     try {
       const url = new URL(req.url);
       if (url.host !== pub.host) throw new RemoteError(403, "forbidden_host");
@@ -119,16 +152,33 @@ export function createRemoteMcp(c: RemoteMcpConfig) {
       }
 
       // 1. token
-      let token: string;
+      let id: Awaited<ReturnType<typeof verifyAccessToken>>;
       try {
-        token = extractBearer(req.headers.get("authorization") ?? undefined);
+        let token: string;
+        try {
+          token = extractBearer(req.headers.get("authorization") ?? undefined);
+        } catch (e) {
+          if (!(e instanceof BearerShapeError)) throw e;
+          // scope discovery: the challenge names the resource metadata AND the required scope
+          throw new RemoteError(401, e.kind === "missing" ? "unauthorized" : "invalid_token", e.kind, {
+            "WWW-Authenticate": challenge(
+              auth,
+              e.kind === "missing" ? undefined : "invalid_token",
+              REQUIRED_SCOPE,
+            ),
+          });
+        }
+        id = await verifyAccessToken(token, auth);
       } catch (e) {
-        if (!(e instanceof BearerShapeError)) throw e;
-        throw new RemoteError(401, e.kind === "missing" ? "unauthorized" : "invalid_token", e.kind, {
-          "WWW-Authenticate": challenge(auth, e.kind === "missing" ? undefined : "invalid_token"),
-        });
+        // only failures are charged to the client IP; past the limit a failing client gets 429
+        if (e instanceof RemoteError && (e.status === 401 || e.status === 403)) {
+          const d = authFailures.hit(ip);
+          if (!d.ok) throw busy(d.retryAfterSec);
+        }
+        throw e;
       }
-      const id = await verifyAccessToken(token, auth);
+      const d = principals.hit(id.principal);
+      if (!d.ok) throw busy(d.retryAfterSec);
 
       // 2. tenant and vault (the Dashboard's registry; a viewer or unknown principal has none)
       let vault: ReturnType<TenantRegistry["vaultForPrincipal"]>;
@@ -174,6 +224,8 @@ export function createRemoteMcp(c: RemoteMcpConfig) {
           : new RemoteError(500, "internal_error", e instanceof Error ? e.message : String(e));
       if (err.internal || err.status >= 500) c.log?.(`remote mcp ${err.code}: ${err.internal ?? ""}`);
       return send(err.status, { error: err.code }, err.headers);
+    } finally {
+      inFlight--;
     }
   }
   return { matches, handle, metadataPath };

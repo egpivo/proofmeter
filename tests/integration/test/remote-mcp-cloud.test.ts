@@ -106,7 +106,11 @@ async function onboard(name: string) {
   await registry.proveOwner(P, c.nonce, await owner.signMessage({ message: c.message }), SIWE);
   const pv = artifact("PolicyVault.sol", "PolicyVault");
   const r = await wait(
-    await w(owner).deployContract({ abi: pv.abi, bytecode: pv.bytecode, args: [fx.cfg.token, fx.cfg.registry] }),
+    await w(owner).deployContract({
+      abi: pv.abi,
+      bytecode: pv.bytecode,
+      args: [fx.cfg.token, fx.cfg.registry],
+    }),
   );
   const v = await verifyVaultDeployment(fx.publicClient, {
     chainId: 31337,
@@ -114,13 +118,21 @@ async function onboard(name: string) {
     deployTx: r.transactionHash,
     expectationFor: (x) =>
       policyVaultExpectation(
-        { ...AEVUM_POLICY_VAULT_INPUTS, chainId: 31337, token: fx.cfg.token, registry: fx.cfg.registry, ...x },
+        {
+          ...AEVUM_POLICY_VAULT_INPUTS,
+          chainId: 31337,
+          token: fx.cfg.token,
+          registry: fx.cfg.registry,
+          ...x,
+        },
         tenantPolicyVaultExpectation(x),
       ),
     finality: { tags: [], confirmations: 1 },
   });
   const vault = registry.registerVault(P, v).vaultAddress;
-  await wait(await fx.write(fx.accounts.owner, fx.cfg.token, erc20Abi, "transfer", [owner.address, 100_000n]));
+  await wait(
+    await fx.write(fx.accounts.owner, fx.cfg.token, erc20Abi, "transfer", [owner.address, 100_000n]),
+  );
   await wait(
     await w(owner).writeContract({
       address: fx.cfg.token,
@@ -135,7 +147,12 @@ async function onboard(name: string) {
     ["setVelocity", [1_000_000n, 3600n]],
   ] as const)
     await wait(
-      await w(owner).writeContract({ address: vault, abi: policyVaultAbi, functionName: fn, args: args as never }),
+      await w(owner).writeContract({
+        address: vault,
+        abi: policyVaultAbi,
+        functionName: fn,
+        args: args as never,
+      }),
     );
   const now = Number((await fx.publicClient.getBlock()).timestamp);
   await wait(
@@ -262,7 +279,9 @@ describe("remote MCP (cloud backend): read-only, Auth0-bound, tenant-isolated", 
     const rec = toolJson(await call(bob, "get_receipts"));
     expect(rec.count).toBe(0);
     // strict schemas: a session/vault argument is rejected, never honoured
-    const r = await call(bob, "get_receipts", { session: (T.alice as { session: LocalAccount }).session.address });
+    const r = await call(bob, "get_receipts", {
+      session: (T.alice as { session: LocalAccount }).session.address,
+    });
     expect(JSON.stringify(r.json)).toMatch(/invalid|unrecognized/i);
     expect(JSON.stringify(r.json)).not.toContain("10000");
   });
@@ -274,6 +293,9 @@ describe("remote MCP (cloud backend): read-only, Auth0-bound, tenant-isolated", 
     expect(none.headers.get("www-authenticate")).toContain(
       'resource_metadata="https://backend.proofmeter.test/.well-known/oauth-protected-resource/mcp"',
     );
+    expect(none.headers.get("www-authenticate")).toContain('scope="proofmeter.read"');
+    const bad = await post(list, jwt({ azp: "x" }));
+    expect(bad.headers.get("www-authenticate")).toMatch(/error="invalid_token".*scope="proofmeter.read"/);
     const other = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey;
     for (const [label, tok] of [
       ["bad signature", jwt({}, other)],
@@ -282,7 +304,10 @@ describe("remote MCP (cloud backend): read-only, Auth0-bound, tenant-isolated", 
       ["unlisted client", jwt({ azp: "some-other-client" })],
       ["no client", jwt({ azp: undefined })],
       ["lifetime > 900 s", jwt({ exp: Math.floor(Date.now() / 1000) + 3600 })],
-      ["expired", jwt({ iat: Math.floor(Date.now() / 1000) - 1000, exp: Math.floor(Date.now() / 1000) - 400 })],
+      [
+        "expired",
+        jwt({ iat: Math.floor(Date.now() / 1000) - 1000, exp: Math.floor(Date.now() / 1000) - 400 }),
+      ],
       ["not a JWT", "abc"],
     ] as const)
       expect((await post(list, tok)).status, label).toBe(401);
@@ -303,13 +328,21 @@ describe("remote MCP (cloud backend): read-only, Auth0-bound, tenant-isolated", 
   it("transport hygiene: wrong host, browser Origin, GET, wrong content type, oversized body", async () => {
     const tok = jwt({});
     const r1 = await mcp.handle(
-      new Request("https://evil.test/mcp", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }),
+      new Request("https://evil.test/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      }),
     );
     expect(r1.status).toBe(403);
     expect((await post({}, tok, { origin: "https://evil.test" })).status).toBe(403);
     expect((await mcp.handle(new Request(MCP_URL))).status).toBe(405);
     const r4 = await mcp.handle(
-      new Request(MCP_URL, { method: "POST", headers: { "content-type": "text/plain", authorization: `Bearer ${tok}` }, body: "{}" }),
+      new Request(MCP_URL, {
+        method: "POST",
+        headers: { "content-type": "text/plain", authorization: `Bearer ${tok}` },
+        body: "{}",
+      }),
     );
     expect(r4.status).toBe(415);
     expect((await post({ pad: "x".repeat(70_000) }, tok)).status).toBe(413);
@@ -319,8 +352,52 @@ describe("remote MCP (cloud backend): read-only, Auth0-bound, tenant-isolated", 
     expect(remoteMcpEnv({})).toBeUndefined();
     expect(() => remoteMcpEnv({ MCP_PUBLIC_URL: MCP_URL })).toThrow(/set together/);
     expect(() => remoteMcpEnv({ MCP_OAUTH_CLIENT_IDS: CLAUDE })).toThrow(/set together/);
-    expect(() => remoteMcpEnv({ MCP_PUBLIC_URL: "http://x.test/mcp", MCP_OAUTH_CLIENT_IDS: CLAUDE })).toThrow(/https/);
-    expect(() => remoteMcpEnv({ MCP_PUBLIC_URL: `${MCP_URL}?a=1`, MCP_OAUTH_CLIENT_IDS: CLAUDE })).toThrow(/query/);
+    expect(() => remoteMcpEnv({ MCP_PUBLIC_URL: "http://x.test/mcp", MCP_OAUTH_CLIENT_IDS: CLAUDE })).toThrow(
+      /https/,
+    );
+    expect(() => remoteMcpEnv({ MCP_PUBLIC_URL: `${MCP_URL}?a=1`, MCP_OAUTH_CLIENT_IDS: CLAUDE })).toThrow(
+      /query/,
+    );
     expect(() => remoteMcpEnv({ MCP_PUBLIC_URL: MCP_URL, MCP_OAUTH_CLIENT_IDS: " , " })).toThrow(/empty/);
+  });
+
+  it("rate limits reuse the backend limiter: per principal, and per IP for failed authentications only", async () => {
+    const env = remoteMcpEnv({ MCP_PUBLIC_URL: MCP_URL, MCP_OAUTH_CLIENT_IDS: CLAUDE });
+    const limited = createRemoteMcp({
+      ...(env as NonNullable<typeof env>),
+      issuer: ISS,
+      jwks: (async () => pub) as never,
+      registry,
+      indexers,
+      client: fx.publicClient,
+      allowedOrigins: [],
+      limits: { perPrincipal: 2, authFailuresPerIp: 2 },
+    });
+    const req = (tok: string | undefined, ip: string) =>
+      limited.handle(
+        new Request(MCP_URL, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+            "x-forwarded-for": ip,
+            ...(tok ? { authorization: `Bearer ${tok}` } : {}),
+          },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+        }),
+      );
+    const a = jwt({});
+    expect((await req(a, "1.1.1.1")).status).toBe(200);
+    expect((await req(a, "1.1.1.1")).status).toBe(200);
+    const third = await req(a, "1.1.1.1");
+    expect(third.status).toBe(429);
+    expect(third.headers.get("retry-after")).toMatch(/^[0-9]+$/);
+    // another principal behind the SAME egress IP is unaffected by alice's volume
+    expect((await req(jwt({ sub: "auth0|bob2" }), "1.1.1.1")).status).toBe(403); // no tenant, but not throttled
+    // failed authentications from one IP: 401, 401, then 429; a different IP is unaffected
+    expect((await req(undefined, "6.6.6.6")).status).toBe(401);
+    expect((await req(undefined, "6.6.6.6")).status).toBe(401);
+    expect((await req(undefined, "6.6.6.6")).status).toBe(429);
+    expect((await req(undefined, "7.7.7.7")).status).toBe(401);
   });
 });

@@ -1,5 +1,5 @@
 import { buildOpsApi } from "@proofmeter/ops-indexer";
-import { DEMO_SERVICE_ID, FixedWindowLimiter, type NetworkConfig } from "@proofmeter/shared";
+import { DEMO_SERVICE_ID, FixedWindowLimiter, type IntentView, type NetworkConfig } from "@proofmeter/shared";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { type Address, getAddress, isAddress, type PublicClient } from "viem";
 import { type AuthConfig, AuthError, verifyAccessToken } from "./auth.js";
@@ -47,7 +47,30 @@ export interface TenantApiOptions {
   viewers?: Viewers;
   /** Exact browser origins allowed cross-origin (TENANT_CORS_ORIGINS, see cors.ts). Empty: CORS off. */
   corsOrigins?: readonly string[];
+  /**
+   * P1 payment approvals (the same store the Provider writes intents to). The Owner lists, approves and
+   * rejects intents of their own vault; nobody else can. Absent: the /api/approvals routes answer 404.
+   */
+  approvals?: OwnerApprovalPort;
 }
+
+/** The ApprovalStore operations the Tenant API uses (see @proofmeter/shared/node ApprovalStore). */
+export interface OwnerApprovalPort {
+  forVault(vault: Address, limit?: number): IntentView[];
+  byId(intentId: string): IntentView | undefined;
+  decide(
+    intentId: string,
+    o: { vault: Address; decidedBy: string; expectedHash: string; approve: boolean },
+  ): IntentView;
+}
+
+const APPROVAL_STATUS: Record<string, number> = {
+  intent_not_found: 404,
+  intent_hash_mismatch: 409,
+  intent_expired: 409,
+  intent_already_decided: 409,
+  intent_integrity: 409,
+};
 
 export interface ChallengeLimits {
   perPrincipal: number;
@@ -100,6 +123,7 @@ const STATUS: Record<string, number> = {
   challenge_conflict: 409,
   conflict: 409,
   vault_suspended: 409,
+  intent_not_found: 404,
 };
 
 /**
@@ -134,6 +158,9 @@ export function buildTenantApi(o: TenantApiOptions): FastifyInstance {
   app.setErrorHandler((e, _req, reply) => {
     if (e instanceof AuthError) return reply.code(e.status).send({ error: e.code });
     if (e instanceof RegistryError) return reply.code(STATUS[e.code] ?? 400).send({ error: e.code });
+    const ac =
+      (e as { name?: string; code?: string }).name === "ApprovalError" ? (e as { code: string }).code : "";
+    if (ac in APPROVAL_STATUS) return reply.code(APPROVAL_STATUS[ac] as number).send({ error: ac });
     if ((e as { validation?: unknown }).validation) return reply.code(400).send({ error: "invalid_request" });
     if ((e as { statusCode?: number }).statusCode === 413)
       return reply.code(413).send({ error: "payload_too_large" });
@@ -319,6 +346,49 @@ export function buildTenantApi(o: TenantApiOptions): FastifyInstance {
       note: "Save as session.json in the ProofMeter Codex plugin data directory, next to your local session keystore. Contains no keys.",
     };
   });
+
+  // ---------------------------------------------------------------- P1: payment approvals (Owner only)
+  /**
+   * The caller must be an active tenant with a PROVEN Owner wallet and a registered vault. Viewers never get
+   * here (viewerMayRequest refuses every /api/approvals route with 403 before any handler runs).
+   */
+  const ownerVault = (req: FastifyRequest): Address => {
+    const p = principal(req);
+    let t: ReturnType<TenantRegistry["activeTenant"]>;
+    try {
+      t = o.registry.activeTenant(p);
+    } catch (e) {
+      // no tenant, or a disabled one: not an Owner of anything
+      if (e instanceof RegistryError && (e.code === "tenant_not_found" || e.code === "tenant_disabled"))
+        throw new AuthError(403, "not_vault_owner");
+      throw e;
+    }
+    if (!t.ownerAddress) throw new AuthError(403, "owner_not_proven");
+    const v = o.registry.vaultForTenant(t.tenantId);
+    if (!v) throw new AuthError(403, "not_vault_owner");
+    return v.vaultAddress;
+  };
+  if (o.approvals) {
+    const ap = o.approvals;
+    app.get("/api/approvals", async (req) => {
+      const vault = ownerVault(req);
+      return { vault, intents: ap.forVault(vault, 50) };
+    });
+    const decide = (approve: boolean) => async (req: FastifyRequest) => {
+      const vault = ownerVault(req);
+      const id = str((req.params as { intentId?: unknown }).intentId, "intentId");
+      const expected = str(body(req).intentHash, "intentHash");
+      if (!/^0x[0-9a-fA-F]{64}$/.test(expected)) throw new RegistryError("invalid_request", "intentHash");
+      const cur = ap.byId(id);
+      if (!cur) throw new RegistryError("intent_not_found");
+      // another tenant's intent: refused, never decided (and never revealed beyond "not yours")
+      if (getAddress(cur.vault) !== vault) throw new AuthError(403, "not_vault_owner");
+      const v = ap.decide(id, { vault, decidedBy: principal(req), expectedHash: expected, approve });
+      return { intent: v };
+    };
+    app.post("/api/approvals/:intentId/approve", decide(true));
+    app.post("/api/approvals/:intentId/reject", decide(false));
+  }
 
   // ---------------------------------------------------------------- tenant-scoped ops (read-only)
   app.get("/ops/*", async (req: FastifyRequest, reply: FastifyReply) => {

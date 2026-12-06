@@ -11,6 +11,7 @@ import {
   parseTrustedProxies,
 } from "@proofmeter/shared";
 import {
+  ApprovalStore,
   applyServiceUmask,
   assertPrivateDbFiles,
   DisagreementLedger,
@@ -18,6 +19,7 @@ import {
 } from "@proofmeter/shared/node";
 import { type Address, createPublicClient, type Hex, http, isAddress, type PublicClient } from "viem";
 import { buildProviderApp } from "./app.js";
+import { resolveApprovalConfig } from "./approval-config.js";
 import { resolveProviderMode } from "./mode.js";
 
 /**
@@ -42,6 +44,8 @@ async function main() {
   applyServiceUmask();
   // Mode first: a misconfigured multi-tenant deployment must never start as a single-vault Provider.
   const mode = resolveProviderMode(process.env);
+  // P1: approval settings that cannot take effect stop startup (never a silent fail-open).
+  const approvalCfg = resolveApprovalConfig(process.env, Boolean(mode.multiVault));
   const trustProxy = parseTrustedProxies(process.env.PROOFMETER_TRUSTED_PROXIES);
   const cfgPath = process.env.PROOFMETER_NETWORK_JSON;
   const cfg: NetworkConfig = cfgPath
@@ -93,6 +97,16 @@ async function main() {
     ...(cfg.explorerUrl ? { explorer: new BlockscoutExplorer({ origin: cfg.explorerUrl }) } : {}),
     // Multi-tenant (Model A): quotes bound to registered tenant vaults and sessions (read-only registry)
     ...(mode.multiVault ? { multiVault: mode.multiVault } : {}),
+    // P1 optional Owner approval (multi-tenant only, OFF by default: autonomous payments within the vault's
+    // on-chain limits). PROOFMETER_REQUIRE_APPROVAL=1 with PROOFMETER_APPROVALS_DB is the one switch that
+    // turns on intents, the plugin's gate (approvalRequired) and the delivery backstop together;
+    // resolveApprovalConfig refuses any other combination at startup.
+    ...(approvalCfg
+      ? {
+          approvals: new ApprovalStore(approvalCfg.dbPath),
+          requireApproval: approvalCfg.requireApproval,
+        }
+      : {}),
     trustProxy,
   });
   app.log.info({ mode: mode.mode }, "provider mode");

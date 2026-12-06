@@ -6,8 +6,14 @@ A Fastify provider that sells deterministic demo market data through an **x402-s
 1. `GET /v1/market-data/:symbol` with no payment headers returns **402**. The body is `{ error: "payment_required", flow: "x402-style", requirement }` and contains:
    - chainId, token (address and decimals), vault, serviceId, serviceVersion, amountRaw and payee, all read from the ServiceRegistry at quote time;
    - a fresh random bytes32 `requestId`;
-   - the exact `pay(...)` signature and arguments (tier 0: zero attestation and `0x` signature).
-2. The client pays through the vault.
+   - the exact `pay(...)` signature and arguments (tier 0: zero attestation and `0x` signature);
+   - with optional Owner approval enabled (multi-tenant, P1, off by default): `approval: { intentId, intentHash, expiresAt, status }`. This is a reference to the payment intent the Provider created from its own quote. It is not proof of approval.
+2. The client pays through the vault. Before signing, a hosted plugin reads `GET /v1/approvals/:requestId`. By default the answer is `{ approvalRequired: false }` and the agent pays autonomously, within the PolicyVault's on-chain caps and velocity limits. With approval enabled, the plugin:
+   - takes the intent the server returned;
+   - recomputes the intent hash from its own quote;
+   - consumes the Owner's approval once with `POST /v1/approvals/:requestId/consume`.
+
+   Only the Owner approves, in the Dashboard (`POST /api/approvals/:intentId/approve`). This surface answers 403 to any approve or reject attempt. One server-side switch controls both the plugin's gate and the delivery backstop: `PROOFMETER_REQUIRE_APPROVAL=1` (cloud backend: `REQUIRE_PAYMENT_APPROVAL=1`). When on, every quote creates an intent and a claim is delivered only if its approval was consumed. Unset or `0` means off. Any other value, `1` without `PROOFMETER_APPROVALS_DB`, `PROOFMETER_APPROVALS_DB` without `1`, or either variable outside multi-tenant mode stops startup. Approval does not stop a modified plugin from paying on chain (it only withholds delivery); the PolicyVault limits are what protect funds.
 3. The client retries with `x-proofmeter-request-id` and `x-proofmeter-tx` headers.
 4. The provider runs `verifyPayment` (from `@proofmeter/shared`), which only reads the chain:
    - the tx is successful and has enough confirmations, on the configured chain, sent to the vault;

@@ -1,5 +1,6 @@
 import { type Hex, isAddress, isHex, toHex } from "viem";
 import { z } from "zod";
+import { ApprovalRefSchema } from "./approval.js";
 
 const address = z.string().refine((v) => isAddress(v, { strict: false }), "invalid address");
 const bytes32 = z.string().refine((v) => isHex(v) && v.length === 66, "invalid bytes32");
@@ -61,6 +62,8 @@ export const PaymentRequiredBodySchema = z.object({
   error: z.literal("payment_required"),
   flow: z.literal("x402-style"),
   requirement: PaymentRequirementSchema,
+  /** P1: reference to the server-created payment intent awaiting Owner approval (never proof of approval). */
+  approval: ApprovalRefSchema.optional(),
 });
 
 /** Unique random bytes32 request id (works in Node and browsers). */

@@ -22,6 +22,7 @@ import {
 } from "./flow.js";
 import { ImportSessionForm, ImportVaultForm, importBlockedReason } from "./importExisting.js";
 import { deployVaultTx, type PlannedTx, policyTxs } from "./onboarding.js";
+import { PaymentApprovals } from "./PaymentApprovals.js";
 import { assertPinnedVault, PINNED_VAULT, pinnedDeployment } from "./pinned.js";
 import { createRegister } from "./register.js";
 import { type Me, type TenantApi, TenantApiError, tenantApi } from "./tenantApi.js";
@@ -795,6 +796,7 @@ export function TenantApp(props: { config: TenantConfig }) {
       ) : (
         <>
           <main className="wrap">
+            <PaymentApprovals api={api} />
             <CodexSetup api={api} />
             <p className="muted">
               This Dashboard shows on-chain facts for your own vault (receipts, budgets, session status).

@@ -1,4 +1,5 @@
 export * from "./abi.generated.js";
+export * from "./approval.js";
 export * from "./audit.js";
 export * from "./config.js";
 export * from "./disagreement.js";

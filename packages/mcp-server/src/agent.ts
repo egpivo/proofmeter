@@ -8,6 +8,8 @@ import {
   DEMO_SERVICE_LABEL,
   type DisagreementSink,
   getLogsChunked,
+  IntentViewSchema,
+  intentHash,
   type MeterSnapshot,
   meterSnapshot,
   type NetworkConfig,
@@ -19,6 +21,7 @@ import {
   PaymentRequiredBodySchema,
   type PaymentRequirement,
   policyVaultAbi,
+  quoteHash,
   RETRYABLE_REASONS,
   requiresLegacyTx,
   revertErrorName,
@@ -99,6 +102,15 @@ export interface AgentOptions {
    * before signing, so an unexpectedly successful simulation cannot proceed to signing once it is spent.
    */
   maxSignatures?: number;
+  /**
+   * P1: before signing, ask the Provider (GET /v1/approvals/:requestId) whether this payment needs the
+   * Owner's approval. The SERVER's configuration decides (off by default: autonomous payment); this
+   * process has no switch to skip it. When required, the approval must be consumed on the server first;
+   * the plugin recomputes the intent hash from its OWN journaled quote, configuration and session, and
+   * consumes only if the server's stored intent matches. Any unclear answer refuses (fail closed).
+   * Set in multi-tenant (hosted) mode.
+   */
+  checkServerApproval?: boolean;
 }
 
 export interface PayResult {
@@ -532,7 +544,8 @@ export class ProofMeterAgent {
    */
   private releasePreSign(ctx: Ctx, reason: string): void {
     if (!ctx.requestId) return;
-    const back = ctx.retry && RETRYABLE_REASONS.has(reason);
+    // P1: a payment still waiting for the Owner keeps its quote (same requestId) for the next call
+    const back = (ctx.retry && RETRYABLE_REASONS.has(reason)) || reason === "approval_required";
     try {
       // Fenced: a process whose lease expired must never touch the row again. On the retry path the
       // new lease holder may already be working on this same requestId.
@@ -659,6 +672,88 @@ export class ProofMeterAgent {
   }
 
   /**
+   * P1 gate. Reads the server-side intent for this requestId and consumes it only if it is approved and its
+   * hash equals the one recomputed HERE from the journaled quote, this agent's own config (chain, token,
+   * vault) and its own session address. Only `issuedAt` (quote metadata) and `expiresAt` come from the
+   * server, and both are inside the recomputed hash. Any failure refuses before signing (fail closed).
+   */
+  private async consumeOwnerApproval(
+    q: JournalRow,
+    refuse: (reason: string, stage: PaymentAttempt["stage"], detail?: string) => never,
+  ): Promise<void> {
+    const { cfg, signer } = this.o;
+    const f = this.o.fetchImpl ?? ((i: URL, init?: RequestInit) => fetch(i, init));
+    const url = (p: string) => new URL(p, new URL(q.providerUrl).origin);
+    let res: Response;
+    try {
+      res = await f(url(`/v1/approvals/${q.requestId}`), { signal: AbortSignal.timeout(10_000) });
+    } catch (e) {
+      return refuse("approval_unavailable", "signing", safeMessage(e));
+    }
+    if (res.status === 404)
+      return refuse("approval_mismatch", "signing", "no server-side intent for this quote");
+    if (res.status !== 200) return refuse("approval_unavailable", "signing", `approvals HTTP ${res.status}`);
+    const body = (await res.json().catch(() => ({}))) as { approvalRequired?: unknown; intent?: unknown };
+    // Server policy: approval not required -> autonomous payment (no intent, no waiting state).
+    if (body.approvalRequired === false && body.intent === undefined) return;
+    if (body.approvalRequired !== true)
+      return refuse("approval_unavailable", "signing", "unclear approval policy from the Provider");
+    const parsed = IntentViewSchema.safeParse(body.intent);
+    if (!parsed.success) return refuse("approval_unavailable", "signing", "malformed intent");
+    const v = parsed.data;
+    let expected: Hex;
+    try {
+      const binding = {
+        chainId: cfg.chainId,
+        token: cfg.token,
+        vault: cfg.vault,
+        serviceId: q.serviceId as Hex,
+        serviceVersion: q.serviceVersion,
+        amountRaw: q.amountRaw,
+        payee: q.payee as Address,
+        requestId: q.requestId as Hex,
+        resource: q.resource,
+        issuedAt: v.issuedAt,
+      };
+      expected = intentHash({
+        ...binding,
+        session: signer.address,
+        quoteHash: quoteHash(binding),
+        expiresAt: v.expiresAt,
+      });
+    } catch (e) {
+      return refuse("approval_mismatch", "signing", safeMessage(e));
+    }
+    if (expected.toLowerCase() !== v.intentHash.toLowerCase())
+      return refuse("approval_mismatch", "signing", "server intent does not match this payment");
+    if (v.status === "awaiting_approval")
+      return refuse("approval_required", "signing", `Owner approval pending for intent ${v.intentId}`);
+    if (v.status === "rejected") return refuse("approval_rejected", "signing");
+    if (v.status === "expired") return refuse("approval_expired", "signing");
+    if (v.status === "consumed") return refuse("approval_already_consumed", "signing");
+    // approved: consume it (single use, atomic on the server) with OUR hash
+    let c: Response;
+    try {
+      c = await f(url(`/v1/approvals/${q.requestId}/consume`), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ intentHash: expected }),
+        signal: AbortSignal.timeout(10_000),
+      });
+    } catch (e) {
+      return refuse("approval_unavailable", "signing", safeMessage(e));
+    }
+    if (c.status === 200) return;
+    const code = ((await c.json().catch(() => ({}))) as { error?: { code?: string } | string }).error;
+    const k = typeof code === "string" ? code : (code?.code ?? "");
+    if (k === "intent_already_consumed") return refuse("approval_already_consumed", "signing");
+    if (k === "intent_expired") return refuse("approval_expired", "signing");
+    if (k === "intent_rejected") return refuse("approval_rejected", "signing");
+    if (c.status >= 500) return refuse("approval_unavailable", "signing", `consume HTTP ${c.status}`);
+    return refuse("approval_mismatch", "signing", `consume refused: ${k || c.status}`);
+  }
+
+  /**
    * Steps 3-10 for a journaled quote in `validated`: everything is checked against the journaled
    * terms (never re-read from the Provider), so a retry pays exactly the original quote/requestId.
    */
@@ -756,8 +851,11 @@ export class ProofMeterAgent {
 
     this.journal.transition(q.requestId, ["validated"], "simulated", {}, this.owner);
 
-    // 6. sign locally, derive the hash from the signed bytes, persist it BEFORE broadcasting
+    // 5b. P1: if the server requires Owner approval, consume it exactly once BEFORE anything is signed
     ctx.stage = "signing";
+    if (this.o.checkServerApproval) await this.consumeOwnerApproval(q, refuse);
+
+    // 6. sign locally, derive the hash from the signed bytes, persist it BEFORE broadcasting
     if (this.leaseLost) refuse("session_busy", "signing", "payment lease lost before signing");
     if (this.o.maxSignatures !== undefined && this.signatures >= this.o.maxSignatures)
       refuse("signature_budget_exhausted", "signing", `limit ${this.o.maxSignatures} per process`);

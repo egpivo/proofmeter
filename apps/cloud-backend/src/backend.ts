@@ -7,6 +7,7 @@
  * Never holds a key and never signs: the Owner signs in the browser, the agent session key stays on the
  * Desktop plugin.
  */
+
 import { DurableObject } from "cloudflare:workers";
 import { tenantPolicyVaultExpectation } from "@proofmeter/mcp-server";
 import { buildProviderApp, PROVIDER_LIMIT_DEFAULTS, resolveProviderMode } from "@proofmeter/provider-api";
@@ -17,7 +18,7 @@ import {
   DEMO_SERVICE_ID,
   type NetworkConfig,
 } from "@proofmeter/shared";
-import { DisagreementLedger, TelemetryStore } from "@proofmeter/shared/node";
+import { ApprovalStore, DisagreementLedger, TelemetryStore } from "@proofmeter/shared/node";
 import {
   buildTenantApi,
   DeploymentGuard,
@@ -28,6 +29,7 @@ import {
   VaultIndexers,
 } from "@proofmeter/tenant";
 import { createPublicClient, http, type PublicClient } from "viem";
+import { parseRequireApproval } from "./approval-flag.js";
 import { handleRequest } from "./handle.js";
 import { alarmPeriodMs, runMaintenance } from "./maintenance.js";
 import type { FastifyShim } from "./shims/fastify.js";
@@ -45,6 +47,11 @@ export interface Env {
   TENANT_VIEWERS?: string;
   PROOFMETER_RPC_URL?: string;
   SYNC_INTERVAL_SEC?: string;
+  /**
+   * P1: "1" makes the Provider deliver only payments whose Owner approval was consumed. Off by default so a
+   * deploy changes nothing until the plugins enforce approval (rollout: backend, plugins, then this flag).
+   */
+  REQUIRE_PAYMENT_APPROVAL?: string;
 }
 
 /** Virtual database paths (namespaces in this object's SQLite; the same layout as the hosted Node services). */
@@ -54,6 +61,7 @@ export const PATHS = {
   provider: "/proofmeter/provider/provider.sqlite",
   ops: "/proofmeter/provider/ops.sqlite",
   ledger: "/proofmeter/provider/provider-disagreements.sqlite",
+  approvals: "/proofmeter/tenant/approvals.sqlite",
 } as const;
 
 /** The Worker is the only caller; it forwards the Cloudflare client address as X-Forwarded-For. */
@@ -91,6 +99,8 @@ export class ProofMeterBackend extends DurableObject<Env> {
 
     // ---- Tenant API (packages/tenant/src/main.ts)
     const registry = new TenantRegistry(PATHS.registry);
+    // P1: payment intents (written by the Provider at quote time) and Owner decisions (Tenant API)
+    const approvals = new ApprovalStore(PATHS.approvals);
     const indexers = new VaultIndexers({ dir: PATHS.indexDir, cfg, client, indexer: { confirmations: 6n } });
     const deployments = new DeploymentGuard({
       registry,
@@ -112,6 +122,7 @@ export class ProofMeterBackend extends DurableObject<Env> {
       deployments,
       viewers: parseViewers(env.TENANT_VIEWERS),
       corsOrigins: parseCorsOrigins(env.TENANT_CORS_ORIGINS),
+      approvals,
     }) as unknown as FastifyShim;
     let running = false;
     this.tick = async () => {
@@ -143,6 +154,9 @@ export class ProofMeterBackend extends DurableObject<Env> {
       disagreements: new DisagreementLedger(PATHS.ledger, { mustNotAlias: [PATHS.provider, PATHS.ops] }),
       ...(cfg.explorerUrl ? { explorer: new BlockscoutExplorer({ origin: cfg.explorerUrl }) } : {}),
       ...(mode.multiVault ? { multiVault: mode.multiVault } : {}),
+      approvals,
+      // P1 optional per-payment Owner approval: OFF unless exactly "1"; any other value fails closed.
+      requireApproval: parseRequireApproval(env.REQUIRE_PAYMENT_APPROVAL),
       trustProxy: [WORKER_PEER],
       sweepScheduler: "host", // run by alarm() below, at least every sweepIntervalMs
     }) as unknown as FastifyShim;

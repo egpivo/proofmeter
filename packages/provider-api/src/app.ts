@@ -1,5 +1,6 @@
 import {
   AEVUM_CHAIN_ID,
+  type ApprovalRef,
   type AuditRecord,
   buildAudit,
   buildOutcome,
@@ -11,6 +12,8 @@ import {
   EXPLORER_COMPARED_FIELDS,
   FixedWindowLimiter,
   GateTimeoutError,
+  type IntentView,
+  intentViewIsConsistent,
   type Lease,
   leaseFrom,
   type NetworkConfig,
@@ -18,6 +21,8 @@ import {
   PAY_FUNCTION,
   PAYMENT_HEADERS,
   type PaymentRequirement,
+  type QuoteBinding,
+  quoteHash,
   SETTLEMENT_EVIDENCE_INTERPRETATION,
   SETTLEMENT_EVIDENCE_SCHEMA,
   type SettlementEvidence,
@@ -79,6 +84,16 @@ export interface ProviderOptions {
     isRegisteredVault(vault: Address): boolean;
     isActiveSession(vault: Address, session: Address): boolean;
   };
+  /**
+   * P1 optional Owner approval (multi-tenant only; OFF by default: agents pay autonomously within the
+   * PolicyVault's on-chain limits). `requireApproval` is the ONE server-side switch for both halves:
+   *  - each 402 quote creates a server-side payment intent from the Provider's OWN quote fields, and the
+   *    agent surface reports `approvalRequired: true`, so the plugin's pre-sign gate engages;
+   *  - a claim is delivered only if that intent was consumed (backstop against a client that skipped it).
+   * Off: no intents, `approvalRequired: false`, normal delivery. The agent surface never approves.
+   */
+  approvals?: ApprovalPort;
+  requireApproval?: boolean;
   /**
    * Abuse controls for /v1/market-data (defaults in PROVIDER_LIMIT_DEFAULTS). They run in an onRequest hook,
    * BEFORE any SQLite or RPC work. Limits are per server-observed client address (`req.ip`), never per
@@ -203,7 +218,31 @@ export interface DeliveryResponse {
   audit: AuditRecord;
 }
 
+/** The ApprovalStore operations the Provider uses (see @proofmeter/shared/node ApprovalStore). */
+export interface ApprovalPort {
+  createForQuote(q: QuoteBinding & { session: Address }): IntentView;
+  byRequestId(requestId: string): IntentView | undefined;
+  consume(requestId: string, expectedHash: string): IntentView;
+}
+
+const APPROVAL_STATUS: Record<string, number> = {
+  intent_not_found: 404,
+  intent_hash_mismatch: 409,
+  intent_expired: 409,
+  intent_rejected: 409,
+  intent_not_approved: 409,
+  intent_already_consumed: 409,
+  intent_integrity: 409,
+};
+
 export function buildProviderApp(o: ProviderOptions): FastifyInstance {
+  if (o.requireApproval !== undefined && typeof o.requireApproval !== "boolean")
+    throw new Error("requireApproval must be a boolean");
+  if ((o.approvals || o.requireApproval) && !o.multiVault)
+    throw new Error(
+      "payment approvals require the multi-tenant Provider (quotes bound to vault and session)",
+    );
+  if (o.requireApproval && !o.approvals) throw new Error("requireApproval needs an approval store");
   if (o.cfg.chainId === AEVUM_CHAIN_ID && !o.explorer)
     throw new Error("Aevum requires an explorer for H5 settlement cross-verification (no RPC-only fallback)");
   const app = Fastify({ logger: o.logger ?? false, trustProxy: o.trustProxy ?? false });
@@ -308,6 +347,56 @@ export function buildProviderApp(o: ProviderOptions): FastifyInstance {
   };
   const releaseSlot = async (req: FastifyRequest) => req.proofmeterLease?.finish();
 
+  // ---- P1 agent surface for Owner approvals. Read and consume only: approval happens in the Owner Dashboard.
+  // The requestId is the quote's existing 32-byte bearer reference (as for claims). Multi-tenant only; the
+  // plugin asks this surface whether approval is required, so the server config alone decides.
+  const approvalMode = o.requireApproval === true;
+  if (o.multiVault) {
+    const ap = approvalMode ? o.approvals : undefined;
+    const approvalGuard = async (req: FastifyRequest, reply: FastifyReply) => {
+      const d = claimIp.hit(req.ip);
+      if (!d.ok) return busy(reply, "provider_busy", d.retryAfterSec);
+    };
+    app.get<{ Params: { requestId: string } }>(
+      "/v1/approvals/:requestId",
+      { onRequest: approvalGuard },
+      async (req, reply) => {
+        if (!isTxHash(req.params.requestId)) return reply.code(400).send(pe("invalid_request_id"));
+        if (!ap) return reply.code(200).send({ approvalRequired: false });
+        const v = ap.byRequestId(req.params.requestId);
+        if (!v) return reply.code(404).send(pe("intent_not_found"));
+        return reply.code(200).send({ approvalRequired: true, intent: v });
+      },
+    );
+    app.post<{ Params: { requestId: string } }>(
+      "/v1/approvals/:requestId/consume",
+      { onRequest: approvalGuard },
+      async (req, reply) => {
+        if (!isTxHash(req.params.requestId)) return reply.code(400).send(pe("invalid_request_id"));
+        const h = (req.body as { intentHash?: unknown } | undefined)?.intentHash;
+        if (typeof h !== "string" || !isTxHash(h)) return reply.code(400).send(pe("invalid_intent_hash"));
+        if (!ap) return reply.code(409).send(pe("approvals_disabled"));
+        try {
+          const v = ap.consume(req.params.requestId, h);
+          record("success", { requestId: v.requestId, reason: "approval_consumed", session: v.session });
+          return reply.code(200).send({ intent: v });
+        } catch (e) {
+          const c = (e as { code?: string }).code ?? "";
+          if (c in APPROVAL_STATUS) {
+            record("blocked", { requestId: req.params.requestId, reason: c });
+            return reply.code(APPROVAL_STATUS[c] as number).send(pe(c));
+          }
+          throw e;
+        }
+      },
+    );
+    // An agent can never approve or reject: only the authenticated Owner, in the Dashboard (Tenant API).
+    for (const action of ["approve", "reject"])
+      app.post(`/v1/approvals/:requestId/${action}`, async (_req, reply) =>
+        reply.code(403).send(pe("agent_cannot_approve")),
+      );
+  }
+
   let quotesSinceSweep = 0;
   app.get<{ Params: { symbol: string } }>(
     "/v1/market-data/:symbol",
@@ -382,6 +471,33 @@ export function buildProviderApp(o: ProviderOptions): FastifyInstance {
           issuedAt,
           ...(o.multiVault ? { vault: quoteVault, session: quoteSession as Address } : {}),
         });
+        let approval: ApprovalRef | undefined;
+        if (approvalMode && o.approvals) {
+          try {
+            const i = o.approvals.createForQuote({
+              chainId: o.cfg.chainId,
+              token: o.cfg.token,
+              vault: quoteVault,
+              session: quoteSession as Address,
+              serviceId: o.serviceId,
+              serviceVersion: Number(version),
+              amountRaw: price.toString(),
+              payee,
+              requestId,
+              resource,
+              issuedAt,
+            });
+            approval = {
+              intentId: i.intentId,
+              intentHash: i.intentHash,
+              expiresAt: i.expiresAt,
+              status: "awaiting_approval",
+            };
+          } catch (e) {
+            record("failed", { requestId, reason: "approvals_unavailable", detail: safeMessage(e) });
+            return reply.code(503).send(pe("approvals_unavailable", {}, requestId));
+          }
+        }
         if (++quotesSinceSweep >= 100) {
           quotesSinceSweep = 0;
           sweep(); // opportunistic, bounded (sweepBatch rows)
@@ -413,7 +529,12 @@ export function buildProviderApp(o: ProviderOptions): FastifyInstance {
           retry: { headers: { requestId: PAYMENT_HEADERS.requestId, txHash: PAYMENT_HEADERS.txHash } },
           issuedAt,
         };
-        return reply.code(402).send({ error: "payment_required", flow: "x402-style", requirement });
+        return reply.code(402).send({
+          error: "payment_required",
+          flow: "x402-style",
+          requirement,
+          ...(approval ? { approval } : {}),
+        });
       }
 
       // ---- 2. payment proof supplied: verify on-chain before serving anything
@@ -464,6 +585,39 @@ export function buildProviderApp(o: ProviderOptions): FastifyInstance {
         if (!active) {
           record("blocked", { requestId, txHash, reason: "tenant_session_inactive", session: qs });
           return reply.code(403).send(pe("tenant_session_inactive", {}, requestId, txHash));
+        }
+        if (o.requireApproval && o.approvals) {
+          // P1 backstop: delivered only for a payment whose Owner approval was consumed before signing, and
+          // whose intent still recomputes from THIS Provider's quote (not from anything the client sent).
+          let a: IntentView | undefined;
+          try {
+            a = o.approvals.byRequestId(requestId);
+          } catch {
+            record("blocked", { requestId, txHash, reason: "approvals_unavailable", session: qs });
+            return reply.code(503).send(pe("approvals_unavailable", {}, requestId, txHash));
+          }
+          const bound =
+            a !== undefined &&
+            a.status === "consumed" &&
+            intentViewIsConsistent(a) &&
+            isAddressEqual(a.session as Address, qs) &&
+            a.quoteHash.toLowerCase() ===
+              quoteHash({
+                chainId: o.cfg.chainId,
+                token: o.cfg.token,
+                vault: qv,
+                serviceId: quote.serviceId as Hex,
+                serviceVersion: quote.serviceVersion,
+                amountRaw: quote.amountRaw,
+                payee: quote.payee as Address,
+                requestId: requestId as Hex,
+                resource: quote.resource,
+                issuedAt: quote.issuedAt,
+              }).toLowerCase();
+          if (!bound) {
+            record("blocked", { requestId, txHash, reason: "approval_not_consumed", session: qs });
+            return reply.code(403).send(pe("approval_not_consumed", {}, requestId, txHash));
+          }
         }
       } else if (quote.vault || quote.session) {
         // P3: a tenant-bound quote (e.g. from a store shared with a multi-tenant run) is never settled here.

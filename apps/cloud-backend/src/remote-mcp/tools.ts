@@ -307,7 +307,7 @@ export function createRemoteMcpServer(c: RemoteToolContext): McpServer {
     payTool(
       "pay_and_call",
       "Pay and call a paid resource",
-      "Requests a Provider resource, validates the HTTP 402 quote, checks this Claude session's allowlist and budget, simulates and submits PolicyVault.pay with this connection's hosted session key, then claims the resource and returns it with a verified audit. The PolicyVault enforces the Owner's caps, expiry and revocation; anything over a limit is refused before signing.",
+      "Requests a Provider resource, validates the HTTP 402 quote, checks this Claude session's allowlist and budget, simulates and submits PolicyVault.pay with this connection's hosted session key, then claims the resource and returns it with a verified audit. The PolicyVault enforces the Owner's caps, expiry and revocation; anything over a limit is refused before signing. If the result is pending (status \"pending\", doNotSubmitAnotherPayment: true), the payment may already be on chain: call recover_payment later with the SAME requestId and txHash, and never call pay_and_call again for it; a new pay_and_call for that session is refused until the pending payment is recovered.",
       z
         .object({
           resource: z.string().regex(/^\/(?!\/)[A-Za-z0-9/_-]{1,200}$/),
@@ -327,7 +327,7 @@ export function createRemoteMcpServer(c: RemoteToolContext): McpServer {
     payTool(
       "recover_payment",
       "Recover an earlier payment (recovery-only)",
-      "Returns the resource and audit of an earlier payment of this session by its requestId and txHash. Never quotes, signs or broadcasts.",
+      "Completes or re-fetches an earlier payment of this session, identified by the requestId and txHash from a pending (or delivered) pay_and_call result: confirms it on chain, verifies it and claims the resource. Never quotes, signs or broadcasts, so it can never pay twice. If it is still pending, call it again later with the same ids.",
       z
         .object({
           requestId: z.string().regex(/^0x[0-9a-fA-F]{64}$/),

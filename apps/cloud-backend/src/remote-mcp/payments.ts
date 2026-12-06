@@ -25,6 +25,14 @@ import { type Address, getAddress, isAddressEqual, type PublicClient } from "vie
 import { RemoteError } from "./errors.js";
 
 export const PAY_SCOPE = "proofmeter.pay";
+/**
+ * Hosted (Workers Free) timing: one receipt look-up and one claim per invocation, no waiting or polling. A
+ * payment that is not yet confirmed or delivered returns a pending outcome with its original requestId and
+ * txHash; recover_payment completes it later from the journal (never quoting, signing or broadcasting).
+ * Codex Desktop keeps the agent defaults (60 s receipt wait, 5 claim retries).
+ */
+export const HOSTED_RECEIPT_TIMEOUT_MS = 0;
+export const HOSTED_CLAIM_RETRIES = 0;
 export const HOSTED_RUNTIME = "claude-remote";
 
 export interface HostedSignerPolicy {
@@ -52,6 +60,8 @@ export interface HostedPaymentsConfig {
   policy: HostedSignerPolicy;
   /** Virtual directory for per-session journals (one SQLite database per hosted session). */
   dbDir: string;
+  /** Per-invocation outbound request budget (Workers): signing needs `reserveForSigning` left. */
+  requestBudget?: { remaining(): number; readonly reserveForSigning: number };
   /** Fresh, uncached RPC for the H2 boundary (Aevum only). */
   boundaryRpc?: { request(a: { method: string; params?: unknown[] }): Promise<unknown> };
 }
@@ -124,6 +134,9 @@ export function createHostedPayments(c: HostedPaymentsConfig) {
       // same server-side approval contract as the plugin: autonomous unless the backend enables approval
       checkServerApproval: true,
       signatureFuse: persistentSignatureFuse(audits.db, ref.session, c.policy.maxSignatures),
+      receiptTimeoutMs: HOSTED_RECEIPT_TIMEOUT_MS,
+      claimRetries: HOSTED_CLAIM_RETRIES,
+      ...(c.requestBudget ? { requestBudget: c.requestBudget } : {}),
     });
   }
 

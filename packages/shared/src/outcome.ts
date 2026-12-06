@@ -103,6 +103,8 @@ export const RETRYABLE_REASONS = new Set<string>([
   "verification_unavailable",
   /** Another process of the same session holds the payment lease; nothing was quoted or signed. */
   "session_busy",
+  /** Hosted runtime: not enough outbound requests left in this invocation to sign and broadcast; nothing signed. */
+  "request_budget_exhausted",
   /** P1: the Owner has not approved this payment yet; the same quote is reused once approved. */
   "approval_required",
   /** P1: the approval service could not be read; nothing was signed. */

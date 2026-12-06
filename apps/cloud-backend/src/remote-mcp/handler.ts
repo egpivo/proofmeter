@@ -223,7 +223,15 @@ export function createRemoteMcp(c: RemoteMcpConfig) {
 
       // 4. live on chain
       const cfg: NetworkConfig = c.indexers.cfgFor(vault.vaultAddress, vault.deployBlock);
-      await assertSessionActive(c.client, cfg, session);
+      try {
+        await assertSessionActive(c.client, cfg, session);
+      } catch (e) {
+        if (e instanceof RemoteError) throw e;
+        // the chain could not be read (RPC down, request budget): retryable, never a 500 and never a pass
+        throw new RemoteError(503, "temporarily_unavailable", e instanceof Error ? e.message : String(e), {
+          "Retry-After": "5",
+        });
+      }
 
       // 5. payment capability: proofmeter.pay AND a hosted Claude session AND hosted payments enabled
       const payments = c.payments;

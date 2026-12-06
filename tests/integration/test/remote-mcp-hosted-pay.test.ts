@@ -99,11 +99,26 @@ async function faultyFetch(input: string | URL | Request, init?: RequestInit): P
   return r;
 }
 /** A fresh backend instance on the same databases: what a Durable Object restart looks like. */
-function restart(maxSignatures = 10) {
+/** Confirmation reads failing after the broadcast (RPC outage or a spent per-invocation request budget). */
+let receiptReadsFail = false;
+const agentClient = () =>
+  new Proxy(fx.publicClient, {
+    get(t, k, r) {
+      const v = Reflect.get(t, k, r);
+      if (receiptReadsFail && (k === "getTransactionReceipt" || k === "waitForTransactionReceipt"))
+        return () => Promise.reject(new Error("HTTP request failed (injected)"));
+      return typeof v === "function" ? v.bind(t) : v;
+    },
+  }) as typeof fx.publicClient;
+function restart(
+  maxSignatures = 10,
+  requestBudget?: { remaining(): number; readonly reserveForSigning: number },
+) {
   payments = createHostedPayments({
     registry,
     keys,
-    client: fx.publicClient,
+    client: agentClient(),
+    ...(requestBudget ? { requestBudget } : {}),
     providerUrl,
     fetchImpl: faultyFetch as typeof fetch,
     policy: { maxAmountRaw: 10_000n, maxFeeWei: 2_000_000_000_000_000n, maxSignatures },
@@ -321,7 +336,7 @@ beforeAll(async () => {
     });
   await onboard("alice");
   await onboard("bob");
-  await onboard("dave", 30_000n); // restart and recovery
+  await onboard("dave", 40_000n); // restart and recovery (+ the Free-plan pending case)
   await onboard("erin"); // persistent fuse
   viewers.set(`${ISS}|auth0|viewer`, A().vault);
   for (const t of Object.values(T)) {
@@ -679,6 +694,54 @@ describe("Option B: hosted Claude session signer", () => {
     // the on-chain session still has budget (sessionCap 20_000): the fuse is a separate, local limit
     expect((await sessionOf(E, E.claude)).spent).toBe(10_000n);
     restart();
+  });
+
+  it("Free plan: too little request budget left before signing -> refused not_signed (retryable), fuse untouched", async () => {
+    const E = T.erin as T;
+    const tok = jwt("erin", PAY);
+    const n0 = await nonce(E.claude);
+    restart(10, { remaining: () => 20, reserveForSigning: 21 });
+    const r = toolJson(await call(tok, "pay_and_call", { resource: "/v1/market-data/BTC" }));
+    expect(r).toMatchObject({
+      reasonCode: "request_budget_exhausted",
+      transactionState: "not_signed",
+      retryable: true,
+    });
+    expect(await nonce(E.claude)).toBe(n0);
+    restart(10, { remaining: () => 21, reserveForSigning: 21 }); // exactly the reserve: allowed
+    expect(
+      toolJson(await call(tok, "pay_and_call", { resource: "/v1/market-data/BTC" })).outcome.status,
+    ).toBe("delivered");
+    expect(await nonce(E.claude)).toBe(n0 + 1);
+    expect((await sessionOf(E, E.claude)).spent).toBe(20_000n);
+    restart();
+  });
+
+  it("confirmation reads fail after broadcast: pending with the original ids, then recovered without re-paying", async () => {
+    const D = T.dave as T;
+    const tok = jwt("dave", PAY);
+    const n0 = await nonce(D.claude);
+    const sends0 = proxy.stats().sendRawForwarded;
+    restart();
+    receiptReadsFail = true;
+    let p: Record<string, string>;
+    try {
+      p = toolJson(await call(tok, "pay_and_call", { resource: "/v1/market-data/ETH" }));
+      expect(p).toMatchObject({ status: "pending", doNotSubmitAnotherPayment: true });
+      expect(p.txHash).toMatch(/^0x[0-9a-fA-F]{64}$/);
+      expect(await nonce(D.claude)).toBe(n0 + 1); // it was broadcast
+      const still = toolJson(
+        await call(tok, "recover_payment", { requestId: p.requestId, txHash: p.txHash }),
+      );
+      expect(still).toMatchObject({ status: "pending", requestId: p.requestId, txHash: p.txHash });
+    } finally {
+      receiptReadsFail = false;
+    }
+    const rec = toolJson(await call(tok, "recover_payment", { requestId: p.requestId, txHash: p.txHash }));
+    expect(rec.outcome.status).toBe("delivered");
+    expect(rec.recovered).toBe(true);
+    expect(await nonce(D.claude)).toBe(n0 + 1);
+    expect(proxy.stats().sendRawForwarded - sends0).toBe(1);
   });
 
   it("revocation, key deletion and expiry: separate outcomes; no payment fallback to Codex", async () => {

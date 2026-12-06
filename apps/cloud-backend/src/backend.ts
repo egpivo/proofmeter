@@ -37,6 +37,16 @@ import { type HostedSignerEnv, parseHostedSignerEnv } from "./hosted-signer-env.
 import { alarmPeriodMs, runMaintenance } from "./maintenance.js";
 import { createRemoteMcp, remoteMcpEnv } from "./remote-mcp/handler.js";
 import { createHostedPayments } from "./remote-mcp/payments.js";
+import { installSubrequestBudget, subrequestsRemaining, withSubrequestBudget } from "./subrequest-budget.js";
+
+/**
+ * Outbound requests that must remain before signing, so a signed payment can always be broadcast within the
+ * same invocation. Measured in workerd (Aevum fork): 6 from the pre-sign check through the broadcast
+ * (pending nonce, gas price, 2x chainId + getCode for the H2 boundary, sendRawTransaction). Worst case with
+ * viem's default 3 retries on each of the 5 reads, the broadcast never retried: 5 x 4 + 1 = 21.
+ */
+export const RESERVE_FOR_SIGNING = 21;
+
 import type { FastifyShim } from "./shims/fastify.js";
 import { setFsMode } from "./shims/fs.js";
 import { durableObjectBackend, setSqlBackend } from "./shims/sql-backend.js";
@@ -96,6 +106,7 @@ export class ProofMeterBackend extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    installSubrequestBudget();
     setFsMode("workers");
     setSqlBackend(durableObjectBackend(ctx.storage as never));
     resetSqliteShim();
@@ -162,6 +173,7 @@ export class ProofMeterBackend extends DurableObject<Env> {
             policy: hosted.policy,
             dbDir: PATHS.hostedDir,
             boundaryRpc: { request: (a) => boundaryClient.request(a as never) },
+            requestBudget: { remaining: subrequestsRemaining, reserveForSigning: RESERVE_FOR_SIGNING },
           })
         : undefined;
     this.remote = mcp
@@ -231,6 +243,11 @@ export class ProofMeterBackend extends DurableObject<Env> {
   }
 
   async fetch(req: Request): Promise<Response> {
+    // every request handled by this object stays below the Workers subrequest limit (see subrequest-budget.ts)
+    return withSubrequestBudget(() => this.route(req));
+  }
+
+  private async route(req: Request): Promise<Response> {
     const p = new URL(req.url).pathname;
     if (this.remote?.matches(p)) return this.remote.handle(req);
     const app = p.startsWith("/api/") || p.startsWith("/ops/") ? this.tenant : this.provider;

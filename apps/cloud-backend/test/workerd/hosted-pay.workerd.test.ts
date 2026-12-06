@@ -59,6 +59,11 @@ let claude: Address;
 type Out = { host: string; kind: string };
 let outbound: Out[] = [];
 let dropNextSendAck = false;
+/** Delayed explorer evidence: the fake Blockscout answers 404 for transactions while set. */
+let explorerHold = false;
+/** RPC failures: matching JSON-RPC methods get HTTP 502 (counted, they are still subrequests). */
+let rpcFault: ((method: string, afterBroadcast: boolean) => boolean) | undefined;
+let broadcastSeen = false;
 const pub = () => createPublicClient({ transport: http(anvilUrl) });
 
 async function blockscout(path: string): Promise<Response> {
@@ -129,6 +134,10 @@ async function outboundService(req: Request): Promise<Response> {
     const body = await req.text();
     const msg = JSON.parse(body) as { method?: string } | Array<{ method?: string }>;
     for (const x of Array.isArray(msg) ? msg : [msg]) outbound.push({ host: "rpc", kind: String(x.method) });
+    const one = Array.isArray(msg) ? undefined : String(msg.method);
+    if (one && rpcFault?.(one, broadcastSeen))
+      return new Response("injected upstream failure", { status: 502 });
+    if (one === "eth_sendRawTransaction") broadcastSeen = true;
     const res = await fetch(anvilUrl, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -150,6 +159,8 @@ async function outboundService(req: Request): Promise<Response> {
       host: "explorer",
       kind: u.pathname.replace(/0x[0-9a-fA-F]{64}/, ":hash").replace(/[0-9]+$/, ":n"),
     });
+    if (explorerHold && u.pathname.includes("/transactions/"))
+      return new Response("not found", { status: 404 });
     return blockscout(u.pathname);
   }
   outbound.push({ host: u.host, kind: "UNEXPECTED" });
@@ -188,6 +199,46 @@ async function start(maxSignatures: string) {
   await mf.ready;
 }
 const restart = start;
+
+// ---------------------------------------------------------------- per-invocation measurement
+const SUBREQUEST_BUDGET = 45; // apps/cloud-backend/src/subrequest-budget.ts; the platform limit is 50
+const table: Array<{ call: string; total: number; signToBroadcast?: number }> = [];
+async function measured<T>(call: string, fn: () => Promise<T>) {
+  outbound = [];
+  const r = await fn();
+  const seq = outbound.map((o) => `${o.host}:${o.kind}`);
+  const by: Record<string, number> = {};
+  for (const k of seq) by[k] = (by[k] ?? 0) + 1;
+  // signing segment: from the pre-sign nonce read (the first call after the budget check) to the broadcast
+  const send = seq.indexOf("rpc:eth_sendRawTransaction");
+  const from = send < 0 ? -1 : seq.lastIndexOf("rpc:eth_getTransactionCount", send);
+  const row = {
+    call,
+    total: seq.length,
+    ...(send >= 0 && from >= 0 ? { signToBroadcast: send - from + 1 } : {}),
+  };
+  table.push(row);
+  console.info("WORKERD_INVOCATION", JSON.stringify({ ...row, by }));
+  if (process.env.PM_WORKERD_SEQ) console.info("WORKERD_SEQ", call, seq.join(" "));
+  expect(seq.filter((k) => k.endsWith("UNEXPECTED"))).toHaveLength(0);
+  expect(seq.length).toBeLessThanOrEqual(SUBREQUEST_BUDGET);
+  return { r, count: (k: string) => by[k] ?? 0 };
+}
+const recover = (b: { requestId: string; txHash: string }) =>
+  mcp(mcpTok(PAY), "recover_payment", { requestId: b.requestId, txHash: b.txHash });
+function expectPending(body: Record<string, unknown>, original?: Record<string, unknown>) {
+  expect(body.doNotSubmitAnotherPayment).toBe(true);
+  expect(body.requestId).toMatch(/.+/);
+  expect(body.txHash).toMatch(/^0x[0-9a-f]{64}$/i);
+  if (original)
+    expect({ r: body.requestId, t: body.txHash }).toEqual({ r: original.requestId, t: original.txHash });
+}
+function expectNoNewPayment(m: { count: (k: string) => number }) {
+  // recovery never quotes, signs or broadcasts: no nonce read for signing, no fee estimate, no send
+  expect(m.count("rpc:eth_sendRawTransaction")).toBe(0);
+  expect(m.count("rpc:eth_maxPriorityFeePerGas")).toBe(0);
+  expect(m.count("rpc:eth_estimateGas")).toBe(0);
+}
 
 const b64u = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
 function jwt(claims: Record<string, unknown>) {
@@ -343,7 +394,8 @@ describe.skipIf(!FORK)("Option B in workerd against an Anvil fork of Aevum", () 
     claude = getAddress(String(prep.json.sessionAddress));
     // the Owner's proposed demo policy: 10000 per payment, 20000 total, 24 h, market data only
     const now = Number((await pub().getBlock()).timestamp);
-    await ownerWrite("createSession", [claude, 10_000n, 20_000n, now + 86_400, [DEMO_SERVICE_ID]]);
+    // session cap 50000 here (not the proposed 20000) so the Free-plan scenarios below fit five payments
+    await ownerWrite("createSession", [claude, 10_000n, 50_000n, now + 86_400, [DEMO_SERVICE_ID]]);
     await tc().setBalance({ address: claude, value: parseEther("1") }); // gas, local fork only
     const reg = await api("/api/hosted-session/register", { sessionAddress: claude });
     expect(reg.json).toMatchObject({ runtime: "claude", custody: "hosted" });
@@ -406,6 +458,108 @@ describe.skipIf(!FORK)("Option B in workerd against an Anvil fork of Aevum", () 
     expect(outbound.filter((o) => o.kind === "UNEXPECTED")).toHaveLength(0);
     // the H2 boundary re-read the vault code for this signature, in the runtime
     expect(by["rpc:eth_getCode"] ?? 0).toBeGreaterThan(0);
+  });
+
+  // ------------------------------------------------ Free plan: each invocation measured, <= 45 (< 50)
+  it("delayed blocks: pay_and_call returns pending with its ids; recover_payment completes it without re-paying", async () => {
+    await restart("10");
+    const n0 = await nonce(claude);
+    await tc().setAutomine(false);
+    await tc().setIntervalMining({ interval: 3 });
+    let pay: Awaited<ReturnType<typeof mcp>>;
+    try {
+      const m = await measured("delayed-blocks pay_and_call", () =>
+        mcp(mcpTok(PAY), "pay_and_call", { resource: "/v1/market-data/BTC" }),
+      );
+      pay = m.r;
+      expectPending(pay.body);
+      expect(m.count("rpc:eth_sendRawTransaction")).toBe(1);
+      const early = await measured("delayed-blocks recover (not final yet)", () => recover(pay.body));
+      expectPending(early.r.body, pay.body);
+      expectNoNewPayment(early);
+    } finally {
+      await tc().setIntervalMining({ interval: 0 });
+      await tc().setAutomine(true);
+    }
+    await tc().mine({ blocks: 80 });
+    const done = await measured("delayed-blocks recover (final)", () => recover(pay.body));
+    expect(done.r.body.outcome.status).toBe("delivered");
+    expectNoNewPayment(done);
+    expect(await nonce(claude)).toBe(n0 + 1);
+    expect(await spent()).toBe(30_000n);
+  });
+
+  it("delayed explorer evidence: pending (evidence), recovered once the explorer indexes the tx", async () => {
+    const n0 = await nonce(claude);
+    explorerHold = true;
+    let pay: Awaited<ReturnType<typeof mcp>>;
+    try {
+      const m = await measured("explorer-delayed pay_and_call", () =>
+        mcp(mcpTok(PAY), "pay_and_call", { resource: "/v1/market-data/BTC" }),
+      );
+      pay = m.r;
+      await tc().mine({ blocks: 80 });
+      if (pay.body.outcome?.status !== "delivered") {
+        expectPending(pay.body);
+        const early = await measured("explorer-delayed recover (still lagging)", () => recover(pay.body));
+        expectPending(early.r.body, pay.body);
+        expectNoNewPayment(early);
+      }
+    } finally {
+      explorerHold = false;
+    }
+    expect(pay.body.outcome?.status).not.toBe("delivered"); // evidence is mandatory, never skipped
+    const done = await measured("explorer-delayed recover (indexed)", () => recover(pay.body));
+    expect(done.r.body.outcome.status).toBe("delivered");
+    expect(done.r.body.audit.settlementEvidence.explorer.status).toBe("agree");
+    expectNoNewPayment(done);
+    expect(await nonce(claude)).toBe(n0 + 1);
+    expect(await spent()).toBe(40_000n);
+  });
+
+  it("RPC failures after broadcast (viem retries included): pending with ids; recovery completes it", async () => {
+    await restart("10"); // cold JWKS and a fresh agent
+    const n0 = await nonce(claude);
+    broadcastSeen = false;
+    rpcFault = (_m, after) => after;
+    let pay: Awaited<ReturnType<typeof mcp>>;
+    try {
+      const m = await measured("rpc-fail-after-broadcast pay_and_call (cold JWKS)", () =>
+        mcp(mcpTok(PAY), "pay_and_call", { resource: "/v1/market-data/BTC" }),
+      );
+      pay = m.r;
+      if (process.env.PM_WORKERD_SEQ) console.info("WORKERD_BODY", m.r.status, JSON.stringify(m.r.body));
+      expect(m.count("jwks:jwks")).toBe(1);
+      expectPending(pay.body);
+      // RPC still down: the per-request on-chain session check cannot run -> 503 retry, nothing else happens
+      const early = await measured("rpc-failing recover", () => recover(pay.body));
+      expect(early.r).toMatchObject({ status: 503, body: { error: "temporarily_unavailable" } });
+      expectNoNewPayment(early);
+    } finally {
+      rpcFault = undefined;
+    }
+    await tc().mine({ blocks: 80 });
+    const done = await measured("rpc-recovered recover", () => recover(pay.body));
+    expect(done.r.body.outcome.status).toBe("delivered");
+    expectNoNewPayment(done);
+    expect(await nonce(claude)).toBe(n0 + 1);
+    expect(await spent()).toBe(50_000n);
+  });
+
+  it("RPC failing before signing: refused not_signed within the budget, nothing paid", async () => {
+    const n0 = await nonce(claude);
+    rpcFault = (m) => m === "eth_estimateGas" || m === "eth_getTransactionCount";
+    try {
+      const m = await measured("rpc-fail-before-sign pay_and_call", () =>
+        mcp(mcpTok(PAY), "pay_and_call", { resource: "/v1/market-data/ETH" }),
+      );
+      expect(m.r.body.transactionState).toBe("not_signed");
+      expect(m.count("rpc:eth_sendRawTransaction")).toBe(0);
+    } finally {
+      rpcFault = undefined;
+    }
+    expect(await nonce(claude)).toBe(n0);
+    console.info("WORKERD_BUDGET_TABLE", JSON.stringify(table));
   });
 
   it("over the on-chain session cap: refused before signing; outbound requests measured", async () => {

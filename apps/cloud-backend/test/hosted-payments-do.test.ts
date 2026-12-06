@@ -52,3 +52,25 @@ describe("hosted payments on Aevum always use the H2 boundary", () => {
     expect(err).toBe("temporarily_unavailable");
   });
 });
+
+describe("payment journal on Durable Object SQLite (found by the workerd run)", () => {
+  it("runs its transactions through transactionSync (explicit BEGIN/SAVEPOINT are refused there)", async () => {
+    const { PaymentJournal } = await import("@proofmeter/mcp-server");
+    const store = new AuditStore("/proofmeter/hosted/journal-do.sqlite");
+    const j = new PaymentJournal(store.db);
+    // a top-level and a nested transaction, as the agent does
+    expect(j.tx(() => j.tx(() => 7))).toBe(7);
+    // a failing nested transaction rolls back only its own writes
+    store.db.exec("CREATE TABLE IF NOT EXISTS t (v INTEGER)");
+    j.tx(() => {
+      store.db.prepare("INSERT INTO t (v) VALUES (1)").run();
+      expect(() =>
+        j.tx(() => {
+          store.db.prepare("INSERT INTO t (v) VALUES (2)").run();
+          throw new Error("inner");
+        }),
+      ).toThrow("inner");
+    });
+    expect(store.db.prepare("SELECT v FROM t ORDER BY v").all()).toEqual([{ v: 1 }]);
+  });
+});

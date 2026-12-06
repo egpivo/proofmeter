@@ -157,9 +157,13 @@ export class PaymentJournal {
 
   /**
    * Runs `fn` atomically. Top level: BEGIN IMMEDIATE (takes the write lock up front, so a read-then-write
-   * cannot be interleaved by another process). Nested: a SAVEPOINT.
+   * cannot be interleaved by another process). Nested: a SAVEPOINT. On a Durable Object: transactionSync().
    */
   tx<T>(fn: () => T): T {
+    // Cloudflare Durable Object SQLite refuses explicit BEGIN/SAVEPOINT; its transactionSync() is atomic and
+    // nests (as savepoints). Node's DatabaseSync has no transactionSync, so the plugin path below is unchanged.
+    const ts = (this.db as unknown as { transactionSync?: <R>(f: () => R) => R }).transactionSync;
+    if (typeof ts === "function") return ts.call(this.db, fn) as T;
     const top = this.depth === 0;
     const sp = `sp${this.depth}`;
     this.db.exec(top ? "BEGIN IMMEDIATE" : `SAVEPOINT ${sp}`);

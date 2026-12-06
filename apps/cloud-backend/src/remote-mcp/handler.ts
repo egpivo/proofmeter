@@ -16,7 +16,7 @@ import type { PublicClient } from "viem";
 import { BearerShapeError, challenge, extractBearer, REQUIRED_SCOPE, verifyAccessToken } from "./auth.js";
 import { RemoteError } from "./errors.js";
 import { type HostedPayments, PAY_SCOPE } from "./payments.js";
-import { assertSessionActive, createRemoteMcpServer } from "./tools.js";
+import { assertSessionActive, createRemoteMcpServer, REMOTE_PAY_TOOLS } from "./tools.js";
 
 export const MAX_BODY_BYTES = 64 * 1024;
 /** Existing backend limiter (@proofmeter/shared FixedWindowLimiter), reused with the reviewed policy. */
@@ -85,6 +85,17 @@ const send = (status: number, body: unknown, headers: Record<string, string> = {
     headers: { "content-type": "application/json", "cache-control": "no-store", ...headers },
   });
 
+export const PAY_CHALLENGE_SCOPE = `${REQUIRED_SCOPE} ${PAY_SCOPE}`;
+
+/** True if the JSON-RPC body (or any message of a batch) is a tools/call of a payment tool. */
+function callsPayTool(body: unknown): boolean {
+  const msgs = Array.isArray(body) ? body : [body];
+  return msgs.some((m) => {
+    const x = m as { method?: unknown; params?: { name?: unknown } } | null;
+    return x?.method === "tools/call" && (REMOTE_PAY_TOOLS as readonly unknown[]).includes(x.params?.name);
+  });
+}
+
 export function createRemoteMcp(c: RemoteMcpConfig) {
   const pub = new URL(c.publicUrl);
   const metadataPath = protectedResourceMetadataPath(c.publicUrl);
@@ -96,6 +107,8 @@ export function createRemoteMcp(c: RemoteMcpConfig) {
     resourceMetadataUrl: metadataUrl,
     clientIds: c.clientIds,
     ...(c.now ? { now: c.now } : {}),
+    // while hosted payments are enabled, new authorizations request both scopes (MCP Scope Selection)
+    challengeScope: c.payments ? PAY_CHALLENGE_SCOPE : REQUIRED_SCOPE,
   };
   const metadata = {
     resource: c.publicUrl,
@@ -170,7 +183,7 @@ export function createRemoteMcp(c: RemoteMcpConfig) {
             "WWW-Authenticate": challenge(
               auth,
               e.kind === "missing" ? undefined : "invalid_token",
-              REQUIRED_SCOPE,
+              auth.challengeScope,
             ),
           });
         }
@@ -214,12 +227,19 @@ export function createRemoteMcp(c: RemoteMcpConfig) {
 
       // 5. payment capability: proofmeter.pay AND a hosted Claude session AND hosted payments enabled
       const payments = c.payments;
-      const canPay = payments !== undefined && claude !== undefined && id.scopes.has(PAY_SCOPE);
+      const payable = payments !== undefined && claude !== undefined;
+      const canPay = payable && id.scopes.has(PAY_SCOPE);
+      // MCP step-up (RFC 6750 §3.1): a token without proofmeter.pay that calls a payment tool on a payable
+      // session gets 403 insufficient_scope naming BOTH scopes, before any tool runs. Nothing is signed.
+      if (payable && !canPay && callsPayTool(body))
+        throw new RemoteError(403, "insufficient_scope", "payment tool needs proofmeter.pay", {
+          "WWW-Authenticate": `${challenge(auth, "insufficient_scope", PAY_CHALLENGE_SCOPE)}, error_description="Payment requires the proofmeter.pay scope"`,
+        });
       const owner = canPay ? c.registry.activeTenant(id.principal).ownerAddress : null;
       if (canPay && !owner) throw new RemoteError(403, "no_tenant");
       const ref = { vault: vault.vaultAddress, owner: owner as `0x${string}`, session, cfg };
       const server = createRemoteMcpServer({
-        ...(canPay ? { pay: () => payments.agentFor(ref) } : {}),
+        ...(canPay ? { pay: () => payments.agentFor(ref) } : payable ? { payStepUp: true } : {}),
         client: c.client,
         cfg,
         indexer: c.indexers.get(vault.vaultAddress, vault.deployBlock),

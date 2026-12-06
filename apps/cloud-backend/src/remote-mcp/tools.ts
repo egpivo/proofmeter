@@ -46,6 +46,12 @@ export interface RemoteToolContext {
    * hosted Claude session. Absent: the pay tools do not exist on this connection.
    */
   pay?: () => Promise<HostedPaymentPort>;
+  /**
+   * The session is payable but the token lacks proofmeter.pay: the payment tools are LISTED (so the host can
+   * offer them and step up), but every call is refused with insufficient_scope. The handler already answers
+   * such calls with HTTP 403 before they reach here; this is defence in depth. Nothing can sign.
+   */
+  payStepUp?: boolean;
 }
 
 function indexState(ix: EventIndexer) {
@@ -274,7 +280,10 @@ export function createRemoteMcpServer(c: RemoteToolContext): McpServer {
     z.object({ limit: z.number().int().min(1).max(RECEIPTS_MAX_LIMIT).optional() }).strict(),
     (a) => getReceipts(c, typeof a.limit === "number" ? a.limit : 20),
   );
-  const pay = c.pay;
+  const stepUp = async (): Promise<HostedPaymentPort> => {
+    throw new RemoteError(403, "insufficient_scope");
+  };
+  const pay = c.pay ?? (c.payStepUp ? stepUp : undefined);
   if (pay) {
     const payTool = (
       name: string,

@@ -176,7 +176,7 @@ async function post(body: unknown, token: string) {
   );
   const text = await r.text();
   seen.push(text);
-  return { status: r.status, json: text ? JSON.parse(text) : undefined };
+  return { status: r.status, headers: r.headers, json: text ? JSON.parse(text) : undefined };
 }
 const tools = async (token: string) =>
   (
@@ -385,11 +385,22 @@ describe("Option B: hosted Claude session signer", () => {
     ]);
   });
 
-  it("a read-only token has no payment tool and cannot pay; it is bound to the Claude session", async () => {
-    expect(await tools(jwt("alice", READ))).toEqual(["get_budget", "get_receipts", "list_services"]);
+  it("a read-only token cannot pay: payment tools are listed for step-up, every call is 403 insufficient_scope", async () => {
+    // listed so the host can offer them and step up (MCP Step-Up Authorization); annotated destructive
+    expect(await tools(jwt("alice", READ))).toEqual([
+      "get_budget",
+      "get_receipts",
+      "list_services",
+      "pay_and_call",
+      "recover_payment",
+    ]);
     const n0 = await nonce(A().claude);
     const r = await call(jwt("alice", READ), "pay_and_call", { resource: "/v1/market-data/ETH" });
-    expect(JSON.stringify(r.json)).toMatch(/not found|Tool pay_and_call/i);
+    expect(r.status).toBe(403);
+    expect(r.json).toEqual({ error: "insufficient_scope" });
+    expect(r.headers.get("www-authenticate")).toBe(
+      'Bearer resource_metadata="https://backend.proofmeter.test/.well-known/oauth-protected-resource/mcp", error="insufficient_scope", scope="proofmeter.read proofmeter.pay", error_description="Payment requires the proofmeter.pay scope"',
+    );
     expect(await nonce(A().claude)).toBe(n0);
     expect(toolJson(await call(jwt("alice", READ), "get_budget")).session.address).toBe(A().claude);
   });
@@ -561,8 +572,23 @@ describe("Option B: hosted Claude session signer", () => {
       ["recover_payment", { requestId: `0x${"11".repeat(32)}`, txHash: `0x${"22".repeat(32)}` }],
     ] as const) {
       const r = await call(jwt("bob", READ), name, args);
-      expect(JSON.stringify(r.json)).toMatch(new RegExp(`Tool ${name} not found|not found`, "i"));
+      expect(r.status).toBe(403);
+      expect(r.headers.get("www-authenticate")).toContain('scope="proofmeter.read proofmeter.pay"');
+      // also inside a JSON-RPC batch
+      const batch = await post(
+        [{ jsonrpc: "2.0", id: ++rpcId, method: "tools/call", params: { name, arguments: args } }],
+        jwt("bob", READ),
+      );
+      expect(batch.status).toBe(403);
     }
+    // read tools keep working with the same read-only token (compatibility)
+    expect(toolJson(await call(jwt("bob", READ), "get_budget")).session.address).toBe(B().claude);
+    // with payments enabled, the 401 challenge for a new authorization names both scopes
+    const unauth = await mcp.handle(
+      new Request(MCP_URL, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }),
+    );
+    expect(unauth.status).toBe(401);
+    expect(unauth.headers.get("www-authenticate")).toContain('scope="proofmeter.read proofmeter.pay"');
     // a pay scope without the read scope is not a valid connector token at all
     expect(
       (await call(jwt("bob", "openid proofmeter.pay"), "pay_and_call", { resource: "/v1/x" })).status,

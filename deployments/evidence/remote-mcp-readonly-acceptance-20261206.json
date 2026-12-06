@@ -1,0 +1,17 @@
+{
+  "schema": "proofmeter.acceptance-evidence/v1",
+  "name": "Claude Web and Mobile read-only remote MCP, production",
+  "date": "2026-12-06",
+  "status": "PASS (Owner-reported)",
+  "provenance": "Reported by the Owner. No independent run log, transcript or screenshot is included in this repository. Detail beyond what is stated here is not claimed.",
+  "sanitization": "Public, non-identifying facts only. No Auth0 tokens, client ids or secrets, principals, emails, Cloudflare account ids, keys, local paths or addresses.",
+  "deployment": {
+    "backend": "Cloudflare Workers Free plan: one Worker and one SQLite-backed Durable Object",
+    "feature": "Read-only remote MCP (PR #44), Auth0-authenticated and bound to the signed-in Owner's tenant",
+    "hostedSigner": "not enabled (PR #45 not merged)"
+  },
+  "hosts": ["Claude Web", "Claude Mobile"],
+  "scopeOfTools": "Read-only by design in this deployment: list_services, get_budget, get_receipts. No payment tool exists without PR #45.",
+  "transactionsSent": 0,
+  "notShown": "No payment, signing or hosted session key: these require PR #45 and are pending live acceptance."
+}

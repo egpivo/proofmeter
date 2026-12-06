@@ -3,8 +3,8 @@
  * subrequests per invocation). Every outbound fetch made while handling one request (RPC, JWKS, explorer) is
  * counted in an AsyncLocalStorage scope; past the budget, fetch rejects before anything is sent, so the
  * platform limit is never reached and the agent sees an ordinary transport failure (pre-sign: refused;
- * post-broadcast: pending with the original requestId/txHash for recover_payment). Calls outside a scope
- * (the maintenance alarm) are not counted, exactly as before.
+ * post-broadcast: pending with the original requestId/txHash for recover_payment). The maintenance alarm
+ * runs in its own scope (ALARM_SUBREQUEST_BUDGET in maintenance.ts); calls outside any scope are not counted.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 

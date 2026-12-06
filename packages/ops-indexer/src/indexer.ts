@@ -354,8 +354,16 @@ export class EventIndexer {
     const head = await withRetry(() => this.client.getBlockNumber({ cacheTime: 0 }), this.opts.retries ?? 3);
     const to = head - (this.opts.confirmations ?? (this.opts.reorgRewind ? REORG_DEFAULT_CONFIRMATIONS : 0n));
     let cp = this.checkpoint();
+    // bounded pass: what the ancestor search may spend (the checkpoint check itself is in SYNC_FIXED_REQUESTS)
+    let planned = limit ? limit.maxRequests - SYNC_FIXED_REQUESTS : 0;
     if (cp !== undefined && this.opts.reorgRewind) {
-      cp = await this.repairReorg(cp);
+      const r = await this.repairReorg(cp, limit ? planned : undefined);
+      if (r.searching) {
+        // the common ancestor is not found yet; the search continues from its saved cursor next call
+        return { from: cp + 1n, to: cp, events: 0, target: to, behind: true };
+      }
+      cp = r.cp;
+      planned -= r.used;
     } else if (cp !== undefined) {
       const stored = (
         this.db.prepare("SELECT last_block_hash FROM checkpoint WHERE id='main'").get() as {
@@ -377,7 +385,6 @@ export class EventIndexer {
     let count = 0;
     // bounded pass: headers are only fetched for blocks inside the hash window of the sync target (store())
     const windowStart = to - BigInt(this.opts.reorgWindow ?? REORG_DEFAULT_WINDOW) + 1n;
-    let planned = limit ? limit.maxRequests - SYNC_FIXED_REQUESTS : 0;
     let done = from - 1n;
     for (const range of limit ? [] : blockRanges(from, to, this.opts.chunkSize ?? 1000n)) {
       count += await this.syncChunk(range[0], range[1], to);
@@ -493,7 +500,11 @@ export class EventIndexer {
    * checkpoint rewound in ONE transaction. No retained match (deeper than the window) -> stale, throw.
    * Returns the (possibly rewound) checkpoint.
    */
-  private async repairReorg(cp: bigint): Promise<bigint> {
+  private async repairReorg(
+    cp: bigint,
+    /** Bounded pass: ancestor-candidate look-ups this call may make (one request each). */
+    allowance?: number,
+  ): Promise<{ cp: bigint; used: number; searching?: true }> {
     const stored = (
       this.db.prepare("SELECT last_block_hash FROM checkpoint WHERE id='main'").get() as {
         last_block_hash: string | null;
@@ -504,12 +515,32 @@ export class EventIndexer {
       this.db.prepare("UPDATE checkpoint SET invalid_reason = ? WHERE id='main'").run(reason);
       throw new Error(`indexer checkpoint ${cp} has no stored hash (${reason}); index marked stale`);
     }
-    if ((await this.canonicalHash(cp)) === stored.toLowerCase()) return cp;
+    if ((await this.canonicalHash(cp)) === stored.toLowerCase()) {
+      this.clearReorgSearch();
+      return { cp, used: 0 };
+    }
+    // Resumable search (bounded passes, restarts): retained blocks at or above `below` were already found
+    // non-canonical for THIS checkpoint (block and hash). A cursor for any other checkpoint is ignored.
+    const key = `${cp}:${stored.toLowerCase()}`;
+    const saved = this.db.prepare("SELECT value FROM index_meta WHERE key='reorg_search'").get() as
+      | { value: string }
+      | undefined;
+    const cur = saved ? (JSON.parse(saved.value) as { key: string; below: number }) : undefined;
+    const below = cur && cur.key === key ? cur.below : Number(cp);
     const retained = this.db
       .prepare("SELECT block, hash FROM block_hashes WHERE block < ? ORDER BY block DESC")
-      .all(Number(cp)) as Array<{ block: number; hash: string }>;
+      .all(below) as Array<{ block: number; hash: string }>;
+    let used = 0;
     for (const r of retained) {
-      if ((await this.canonicalHash(BigInt(r.block))) !== r.hash) continue;
+      if (allowance !== undefined && used >= allowance) return { cp, used, searching: true };
+      used++;
+      if ((await this.canonicalHash(BigInt(r.block))) !== r.hash) {
+        // durable progress: a budget stop, an RPC error or a restart resumes below this block
+        this.db
+          .prepare("INSERT OR REPLACE INTO index_meta (key, value) VALUES ('reorg_search', ?)")
+          .run(JSON.stringify({ key, below: r.block }));
+        continue;
+      }
       const a = r.block;
       atomic(
         this.db,
@@ -529,15 +560,21 @@ export class EventIndexer {
               "UPDATE checkpoint SET last_block = ?, last_block_hash = ?, invalid_reason = NULL WHERE id='main'",
             )
             .run(a, r.hash);
+          this.db.prepare("DELETE FROM index_meta WHERE key='reorg_search'").run();
           this.opts.hooks?.beforeRewindCommit?.(a);
         },
         "immediate",
       );
-      return BigInt(a);
+      return { cp: BigInt(a), used };
     }
     const reason = `reorg_deeper_than_window_at_block_${cp}`;
+    this.clearReorgSearch();
     this.db.prepare("UPDATE checkpoint SET invalid_reason = ? WHERE id='main'").run(reason);
     throw new Error(`indexer checkpoint block ${cp} is not canonical (${reason}); index marked stale`);
+  }
+
+  private clearReorgSearch() {
+    this.db.prepare("DELETE FROM index_meta WHERE key='reorg_search'").run();
   }
 
   private async store(

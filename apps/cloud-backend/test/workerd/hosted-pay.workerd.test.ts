@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AEVUM_TESTNET, DEMO_SERVICE_ID, policyVaultAbi } from "@proofmeter/shared";
+import { VaultIndexers } from "@proofmeter/tenant";
 import {
   type Address,
   createPublicClient,
@@ -53,6 +54,7 @@ let jwk: Record<string, unknown>;
 const KEK = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64");
 const owner = privateKeyToAccount(generatePrivateKey());
 let vault: Address;
+let deployBlock: bigint;
 let claude: Address;
 
 // ---------------------------------------------------------------- outbound accounting
@@ -400,6 +402,7 @@ describe.skipIf(!FORK)("Option B in workerd against an Anvil fork of Aevum", () 
       }),
     );
     vault = getAddress(r.contractAddress as Address);
+    deployBlock = r.blockNumber;
     await tc().mine({ blocks: 80 }); // past the finalized/safe tags and 12 confirmations
     const v = await api("/api/onboarding/vault", { deployTx: r.transactionHash });
     expect(v.json).toMatchObject({ vault });
@@ -669,4 +672,83 @@ describe.skipIf(!FORK)("Option B in workerd against an Anvil fork of Aevum", () 
     expect(Math.max(...sizes)).toBeLessThanOrEqual(40);
     expect(sizes.length).toBeGreaterThan(1); // the gap was caught up over several bounded alarms
   }, 300_000);
+
+  // ------------------------------------------------ deep reorg under the alarm budget, with a restart
+  it("a reorg deeper than one alarm can search: every alarm <= 40, survives a restart, equals a full rebuild", async () => {
+    await restart("10", "10");
+    const timeline = async () =>
+      ((await api("/ops/timeline")).json.entries as Array<{ type: string }> | undefined)?.some(
+        (e) => e.type === "revocation",
+      ) ?? false;
+    const until = async (what: string, ok: () => Promise<boolean>) => {
+      const t0 = Date.now();
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 1_000));
+        const last = outbound.filter((o) => !o.fg).at(-1)?.at;
+        if (last !== undefined && Date.now() - last < 1_500) continue; // only between alarms
+        if (await ok()) return;
+        if (Date.now() - t0 > 200_000) throw new Error(`timed out: ${what}`);
+      }
+    };
+    expect(await timeline()).toBe(false);
+    const s = (await tc().snapshot()) as Hex;
+    // the orphan branch: the Owner revokes the session, and ~150 more blocks are indexed on top of it
+    await ownerWrite("revokeSession", [claude]);
+    await tc().mine({ blocks: 150 });
+    outbound = [];
+    await until("orphan branch indexed", timeline);
+    // reorg: the canonical chain forks below all of that; ~150 retained hashes must be searched downwards
+    await tc().revert({ id: s });
+    await ownerWrite("setVelocity", [1_000_000n, 3601n]); // a different first block on the new branch
+    await tc().mine({ blocks: 220 });
+    outbound = [];
+    const t0 = Date.now();
+    await new Promise((r) => setTimeout(r, 7_000)); // a few bounded search alarms
+    await restart("10", "10"); // a new process part-way through the search
+    const head = await pub().getBlockNumber();
+    await until("reorg repaired and caught up", async () => {
+      if (await timeline()) return false;
+      const r = await mcp(mcpTok("openid proofmeter.read"), "get_receipts", { limit: 50 });
+      const through = r.body.receiptIndex?.indexedThroughBlock;
+      return !!through && head - BigInt(through) <= 6n;
+    });
+    const bg = outbound.filter((o) => !o.fg);
+    const alarms: Out[][] = [];
+    for (const o of bg) {
+      const cur = alarms.at(-1);
+      if (cur && o.at - (cur.at(-1) as Out).at < 1_000) cur.push(o);
+      else alarms.push([o]);
+    }
+    const sizes = alarms.map((a) => a.length);
+    console.info(
+      "WORKERD_REORG_ALARMS",
+      JSON.stringify({ alarms: sizes.length, max: Math.max(...sizes), sizes, ms: Date.now() - t0 }),
+    );
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(40);
+    expect(sizes.length).toBeGreaterThan(2);
+    // equals a full rebuild of the same vault from the same chain (same options as the backend)
+    const refDir = mkdtempSync(join(tmpdir(), "pm-ref-"));
+    try {
+      const ref = new VaultIndexers({
+        dir: refDir,
+        cfg: { ...AEVUM_TESTNET, rpcUrl: anvilUrl },
+        client: pub() as never,
+        indexer: { confirmations: 6n },
+      }).get(vault, deployBlock);
+      await ref.sync();
+      const mine = (await mcp(mcpTok("openid proofmeter.read"), "get_receipts", { limit: 50 })).body;
+      expect(BigInt(mine.receiptIndex.indexedThroughBlock)).toBe(ref.checkpoint());
+      expect(mine.receipts.map((x: { txHash: string }) => x.txHash.toLowerCase()).sort()).toEqual(
+        ref
+          .receipts()
+          .filter((x) => x.session.toLowerCase() === claude.toLowerCase())
+          .map((x) => x.txHash.toLowerCase())
+          .sort(),
+      );
+      expect(ref.events("SessionKeyRevoked")).toHaveLength(0);
+      expect(await timeline()).toBe(false);
+    } finally {
+      rmSync(refDir, { recursive: true, force: true });
+    }
+  }, 400_000);
 });

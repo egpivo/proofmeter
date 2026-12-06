@@ -253,6 +253,67 @@ describe("bounded incremental indexing (Workers Free request limit)", () => {
     ref.close();
   });
 
+  it("BS-9: a reorg deeper than one pass's allowance is searched across passes and a restart, then repaired", async () => {
+    await mine(3);
+    const s = await test().snapshot();
+    await pay(fx.accounts.claude, "bs9-orphan");
+    await mine(60);
+    const path = join(dir, `bs-${++n}.sqlite`);
+    let idx = new EventIndexer(fx.cfg, counted, path, HOSTED);
+    await catchUp(idx, 40);
+    expect(reqIds(idx)).toContain(id("bs9-orphan"));
+    const cp0 = idx.checkpoint() as bigint;
+    const h0 = await head();
+
+    // the fork point is ~60 retained blocks below the checkpoint: far more than one smallest pass can check
+    await test().revert({ id: s });
+    await mine(2);
+    await pay(fx.accounts.codex, "bs9-new");
+    while ((await head()) < h0 + 20n) await mine(1);
+
+    const cursor = () =>
+      (
+        idx.db.prepare("SELECT value FROM index_meta WHERE key='reorg_search'").get() as
+          | { value: string }
+          | undefined
+      )?.value;
+    const below: number[] = [];
+    let searching = 0;
+    for (let i = 0; i < 6; i++) {
+      const r = await counting(() => idx.sync({ maxRequests: SYNC_MIN_REQUESTS }));
+      expect(r.error).toBeUndefined();
+      expect(r.used).toBeLessThanOrEqual(SYNC_MIN_REQUESTS);
+      expect(r.value).toMatchObject({ behind: true, events: 0, to: cp0 }); // nothing indexed while searching
+      searching++;
+      below.push((JSON.parse(cursor() as string) as { below: number }).below);
+    }
+    // the search moves strictly down; progress is durable
+    for (let i = 1; i < below.length; i++) expect(below[i]).toBeLessThan(below[i - 1] as number);
+
+    // restart: a new process on the same database resumes below the saved cursor, never from the top
+    idx.close();
+    idx = new EventIndexer(fx.cfg, counted, path, HOSTED);
+    const r = await counting(() => idx.sync({ maxRequests: SYNC_MIN_REQUESTS }));
+    expect(r.used).toBeLessThanOrEqual(SYNC_MIN_REQUESTS);
+    const after = cursor();
+    if (after) expect((JSON.parse(after) as { below: number }).below).toBeLessThan(below.at(-1) as number);
+
+    const used = await catchUp(idx, SYNC_MIN_REQUESTS, 2_000);
+    // planned allowance + the requests the bs9-new receipt itself causes (as in BS-2)
+    for (const u of used) expect(u).toBeLessThanOrEqual(SYNC_MIN_REQUESTS + 2);
+    expect(searching).toBeGreaterThan(0);
+    expect(cursor()).toBeUndefined(); // cleared in the rewind transaction
+    expect(idx.status().status).toBe("ok");
+    const ref = fresh(HOSTED, fx.publicClient as PublicClient);
+    await ref.sync();
+    expect(reqIds(idx)).toEqual([id("bs9-new")]);
+    expect(reqIds(idx)).toEqual(reqIds(ref));
+    expect(idx.checkpoint()).toBe(ref.checkpoint());
+    expect(tables(idx)).toBe(tables(ref)); // identical to a full rebuild
+    idx.close();
+    ref.close();
+  });
+
   it("BS-7: the smallest allowance advances one block per pass; a smaller one is refused", async () => {
     await mine(12);
     const idx = fresh();

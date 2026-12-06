@@ -488,8 +488,9 @@ export class TenantRegistry {
   }
 
   /**
-   * Stores a freshly generated hosted session key, sealed, as this tenant's pending Claude key. Any earlier
-   * pending (never registered) key of the vault is destroyed. Refused while a Claude session is active.
+   * Stores a freshly generated hosted session key, sealed, as this tenant's pending Claude key. Refused while
+   * a Claude session is active, and while another pending key exists: that key may already be authorized or
+   * funded on chain, so it is never replaced implicitly (resume it, or discard it explicitly).
    */
   putPendingHostedKey(principal: string, k: SealedHostedKey): void {
     this.tx(() => {
@@ -501,11 +502,7 @@ export class TenantRegistry {
       if (s === t.ownerAddress || s === v.vaultAddress) throw new RegistryError("invalid_session");
       if (this.activeSessionForRuntime(v.vaultAddress, "claude"))
         throw new RegistryError("active_session_exists");
-      this.db
-        .prepare(
-          "UPDATE hosted_session_keys SET ciphertext = '', iv = '', destroyed_at = ? WHERE vault_address = ? AND registered_at IS NULL AND destroyed_at IS NULL",
-        )
-        .run(now(), v.vaultAddress);
+      if (this.pendingHostedKey(v.vaultAddress)) throw new RegistryError("hosted_key_pending");
       this.db
         .prepare(
           "INSERT INTO hosted_session_keys (session_address, vault_address, chain_id, kek_id, iv, ciphertext, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",

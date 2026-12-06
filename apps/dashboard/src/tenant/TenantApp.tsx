@@ -5,6 +5,7 @@ import { type Address, getAddress } from "viem";
 import { App } from "../App.js";
 import type { ApiAuth } from "../api.js";
 import { initAuth } from "./auth.js";
+import { ClaudeSessionPanel, type RevokeOutcome, RevokeOutcomeCard } from "./ClaudeSession.js";
 import { DeploymentStatus } from "./DeploymentStatus.js";
 import { DeploymentWatcher, type WatcherView } from "./finality.js";
 import {
@@ -693,6 +694,7 @@ export function TenantApp(props: { config: TenantConfig }) {
   const [authed, setAuthed] = useState<boolean>();
   const [me, setMe] = useState<Me>();
   const [error, setError] = useState<string>();
+  const [revoked, setRevoked] = useState<RevokeOutcome>();
 
   useEffect(() => {
     // StrictMode mounts twice in development: both mounts share one initialization (see auth.ts), and only
@@ -798,6 +800,19 @@ export function TenantApp(props: { config: TenantConfig }) {
           <main className="wrap">
             <PaymentApprovals api={api} />
             <CodexSetup api={api} />
+            {me.vault && me.tenant?.ownerAddress && (
+              <ClaudeSessionPanel
+                api={api}
+                vault={getAddress(me.vault.address)}
+                owner={getAddress(me.tenant.ownerAddress)}
+                chainId={config.chainId}
+                activeClaude={
+                  me.sessions.find((s) => s.runtime === "claude" && s.revokedAt === null)?.address
+                }
+                onRegistered={reload}
+              />
+            )}
+            {revoked && <RevokeOutcomeCard r={revoked} />}
             <p className="muted">
               This Dashboard shows on-chain facts for your own vault (receipts, budgets, session status).
               Blocked or pending attempts recorded by your local Codex plugin stay on your computer and are
@@ -810,7 +825,9 @@ export function TenantApp(props: { config: TenantConfig }) {
               // the Owner's own revokeSession transaction must be on chain before the registry records it
               for (let i = 0; i < 24; i++) {
                 try {
-                  await api.post("/api/sessions/revoke", { sessionAddress: session });
+                  setRevoked(
+                    await api.post<RevokeOutcome>("/api/sessions/revoke", { sessionAddress: session }),
+                  );
                   reload();
                   return;
                 } catch (e) {

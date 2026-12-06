@@ -34,7 +34,14 @@ import { createPublicClient, http, type PublicClient } from "viem";
 import { parseRequireApproval } from "./approval-flag.js";
 import { handleRequest } from "./handle.js";
 import { type HostedSignerEnv, parseHostedSignerEnv } from "./hosted-signer-env.js";
-import { alarmPeriodMs, runMaintenance } from "./maintenance.js";
+import {
+  ALARM_SUBREQUEST_BUDGET,
+  alarmPeriodMs,
+  newBoundedSyncState,
+  nextAlarmDelayMs,
+  runMaintenance,
+  syncVaultsBounded,
+} from "./maintenance.js";
 import { createRemoteMcp, remoteMcpEnv } from "./remote-mcp/handler.js";
 import { createHostedPayments } from "./remote-mcp/payments.js";
 import { installSubrequestBudget, subrequestsRemaining, withSubrequestBudget } from "./subrequest-budget.js";
@@ -99,7 +106,7 @@ function need(env: Env, k: keyof Env): string {
 export class ProofMeterBackend extends DurableObject<Env> {
   private tenant!: FastifyShim;
   private provider!: FastifyShim;
-  private tick!: () => Promise<void>;
+  private tick!: () => Promise<boolean>;
   private sweep!: () => number;
   private everyMs = 30_000;
   private remote: ReturnType<typeof createRemoteMcp> | undefined;
@@ -190,15 +197,25 @@ export class ProofMeterBackend extends DurableObject<Env> {
         })
       : undefined;
     let running = false;
+    const syncState = newBoundedSyncState();
+    // returns true while an index pass has not reached its target (the next alarm then comes early)
     this.tick = async () => {
-      if (running) return;
+      if (running) return false;
       running = true;
       try {
         registry.purgeChallenges();
         const d = await deployments.reconcile();
         for (const [v, s] of Object.entries(d)) if (s !== "verified") console.warn("deployment", v, s);
-        const r = await indexers.syncAll(deployments.syncable());
-        for (const [v, s] of Object.entries(r)) if (s.startsWith("error")) console.warn("index", v, s);
+        // bounded per alarm (Workers Free subrequest limit): see maintenance.ts
+        const r = await syncVaultsBounded({
+          vaults: deployments.syncable(),
+          remaining: subrequestsRemaining,
+          state: syncState,
+          sync: (v, limit) => indexers.get(v.vaultAddress, v.deployBlock).sync(limit),
+        });
+        for (const [v, s] of Object.entries(r.results))
+          if (s.startsWith("error")) console.warn("index", v, s);
+        return r.behind;
       } finally {
         running = false;
       }
@@ -233,12 +250,22 @@ export class ProofMeterBackend extends DurableObject<Env> {
 
   /** Quote-retention sweep and sync pass (T5 + per-vault indexing), independently; then the next alarm. */
   async alarm(): Promise<void> {
+    let behind = false;
     try {
-      const r = await runMaintenance({ sweep: this.sweep, sync: this.tick });
+      const r = await withSubrequestBudget(
+        () =>
+          runMaintenance({
+            sweep: this.sweep,
+            sync: async () => {
+              behind = await this.tick();
+            },
+          }),
+        ALARM_SUBREQUEST_BUDGET,
+      );
       if (r.sweepError) console.warn("quote retention sweep failed", r.sweepError);
       if (r.syncError) console.warn("sync pass failed", r.syncError);
     } finally {
-      await this.ctx.storage.setAlarm(Date.now() + this.everyMs);
+      await this.ctx.storage.setAlarm(Date.now() + nextAlarmDelayMs(this.everyMs, behind));
     }
   }
 

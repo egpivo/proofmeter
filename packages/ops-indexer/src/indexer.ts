@@ -155,6 +155,25 @@ export function classifyRpcError(e: unknown): RpcFailureKind {
   return "unexpected";
 }
 
+/**
+ * Per-call request bound for sync() (hosted runtimes with a hard per-invocation outbound request limit, e.g.
+ * Cloudflare Workers Free). The pass stops after the last chunk it can afford and reports `behind`; the
+ * checkpoint is committed per chunk as always, so the next call continues exactly where this one stopped.
+ * No block is skipped and every canonical-chain / reorg check runs unchanged: only the amount of work per
+ * call is bounded. Requests caused by the logs themselves (one receipt look-up per Receipt event, at most one
+ * header per log block) are NOT part of the plan; the caller keeps a margin for them.
+ */
+export interface SyncLimit {
+  /** Planned RPC requests for this call: SYNC_FIXED_REQUESTS + per chunk CHUNK_FIXED_REQUESTS + hash-window headers. */
+  maxRequests: number;
+}
+/** Head number + checkpoint canonicality check. */
+export const SYNC_FIXED_REQUESTS = 2;
+/** Chunk end (before/after/linkage), two getLogs, previous-checkpoint canonicality check. */
+export const CHUNK_FIXED_REQUESTS = 6;
+/** Smallest useful limit: one chunk of one block. */
+export const SYNC_MIN_REQUESTS = SYNC_FIXED_REQUESTS + CHUNK_FIXED_REQUESTS;
+
 export const REORG_MIN_CONFIRMATIONS = 6n;
 export const REORG_DEFAULT_CONFIRMATIONS = 12n;
 export const REORG_DEFAULT_WINDOW = 256;
@@ -319,8 +338,16 @@ export class EventIndexer {
     };
   }
 
-  /** Indexes from the checkpoint (or deployment block) to head - confirmations. Returns blocks covered. */
-  async sync(): Promise<{ from: bigint; to: bigint; events: number } | undefined> {
+  /**
+   * Indexes from the checkpoint (or deployment block) to head - confirmations. Returns blocks covered.
+   * With a `limit` the pass is bounded (see SyncLimit): `to` is the last block committed by this call,
+   * `target` the block it was heading for and `behind` whether another call is needed to reach it.
+   */
+  async sync(
+    limit?: SyncLimit,
+  ): Promise<{ from: bigint; to: bigint; events: number; target?: bigint; behind?: boolean } | undefined> {
+    if (limit && !(Number.isInteger(limit.maxRequests) && limit.maxRequests >= SYNC_MIN_REQUESTS))
+      throw new Error(`sync limit must be an integer >= ${SYNC_MIN_REQUESTS} requests`);
     const st = this.status();
     if (st.status === "stale")
       throw new Error(`indexer is stale (${st.reason}); rebuild it from a fresh INDEXER_DB`);
@@ -348,7 +375,34 @@ export class EventIndexer {
     const from = cp === undefined ? this.cfg.deploymentBlock : cp + 1n;
     if (from > to) return undefined;
     let count = 0;
-    for (const [a, b] of blockRanges(from, to, this.opts.chunkSize ?? 1000n)) {
+    // bounded pass: headers are only fetched for blocks inside the hash window of the sync target (store())
+    const windowStart = to - BigInt(this.opts.reorgWindow ?? REORG_DEFAULT_WINDOW) + 1n;
+    let planned = limit ? limit.maxRequests - SYNC_FIXED_REQUESTS : 0;
+    let done = from - 1n;
+    for (const range of limit ? [] : blockRanges(from, to, this.opts.chunkSize ?? 1000n)) {
+      count += await this.syncChunk(range[0], range[1], to);
+      done = range[1];
+    }
+    while (limit && done < to) {
+      const a = done + 1n;
+      const chunk = this.opts.chunkSize ?? 1000n;
+      let b = a + chunk - 1n < to ? a + chunk - 1n : to;
+      const afford = planned - CHUNK_FIXED_REQUESTS;
+      if (afford < 0) break;
+      const firstHeader = a > windowStart ? a : windowStart; // blocks [firstHeader, b-1] need one header each
+      if (b - firstHeader > BigInt(afford)) b = firstHeader + BigInt(afford);
+      planned -= CHUNK_FIXED_REQUESTS + (b > firstHeader ? Number(b - firstHeader) : 0);
+      count += await this.syncChunk(a, b, to);
+      done = b;
+    }
+    if (limit) return { from, to: done, events: count, target: to, behind: done < to };
+    return { from, to, events: count };
+  }
+
+  /** One chunk [a, b] of a sync heading for block `to`: fetch, check canonicality, store, checkpoint. */
+  private async syncChunk(a: bigint, b: bigint, to: bigint): Promise<number> {
+    let count = 0;
+    {
       // reorgRewind: read the chunk-end hash BEFORE the logs and again AFTER; a reorg in between
       // changes it (hashes chain), so the chunk is discarded instead of committed under a canonical hash
       const endBefore = this.opts.reorgRewind
@@ -397,12 +451,12 @@ export class EventIndexer {
         if (!endBefore?.hash || endAfter.hash?.toLowerCase() !== endBefore.hash.toLowerCase())
           throw new ReorgDuringSyncError(`block ${b} hash changed while its logs were read`);
         count += await this.store(vLogs as Log[], rLogs as Log[], a, b, endAfter.hash as Hex, to);
-        continue;
+        return count;
       }
       const end = await withRetry(() => this.client.getBlock({ blockNumber: b }), this.opts.retries ?? 3);
       count += await this.store(vLogs as Log[], rLogs as Log[], a, b, end.hash as Hex, to);
     }
-    return { from, to, events: count };
+    return count;
   }
 
   /** getBlock that throws TransientRpcError for anything other than a genuinely missing block. */

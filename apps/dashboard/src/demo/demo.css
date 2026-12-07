@@ -89,7 +89,8 @@
 }
 .sessions {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+  /* min(): one full-width column on phones instead of a 420px card overflowing the viewport */
+  grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
   gap: 16px;
   margin-bottom: 16px;
 }
@@ -216,6 +217,8 @@
   font-size: 12px;
   color: var(--muted);
   margin-top: 3px;
+  /* full 64-hex tx hashes stay complete but may break, so they never widen the page */
+  overflow-wrap: anywhere;
 }
 .drawer {
   margin-top: 16px;
@@ -225,7 +228,8 @@
 }
 .counters {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  /* minmax(0, …): columns may shrink below the long RPC method names on phones */
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
   margin-bottom: 12px;
 }
@@ -237,6 +241,7 @@
 .counter .label {
   color: var(--muted);
   font-size: 13px;
+  overflow-wrap: anywhere;
 }
 .counter .big {
   font-size: 34px;
@@ -245,6 +250,7 @@
 }
 .ctl {
   grid-column: 1 / -1;
+  overflow-wrap: anywhere;
   margin: 0;
 }
 .snaps {
@@ -252,6 +258,14 @@
   border-collapse: collapse;
   margin-top: 8px;
   font-variant-numeric: tabular-nums;
+}
+/* narrow screens: the 5-column snapshot table scrolls inside its own box, not the page */
+@media (max-width: 600px) {
+  .snaps {
+    display: block;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
 }
 .snaps th,
 .snaps td {

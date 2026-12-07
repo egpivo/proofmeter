@@ -11,7 +11,7 @@ export function SourceTag({ source }: { source: keyof typeof SOURCE_LABEL }) {
   return <span className={`tag ${source}`}>{SOURCE_LABEL[source]}</span>;
 }
 
-const PALETTE = ["#4f6bed", "#d97706", "#0d9488", "#be185d", "#7c3aed"];
+const PALETTE = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)", "var(--chart-5)"];
 const colorFor = (i: number) => PALETTE[i % PALETTE.length];
 
 /** Share of `part` in `whole` as a CSS percentage (bigint-safe). */
@@ -31,8 +31,11 @@ export function BudgetBarBlock({ b, decimals }: { b: OpsVisuals["budget"]; decim
   return (
     <section className="block">
       <h2>
-        Shared budget <SourceTag source="onchain" />
+        Owner cap usage by agent <SourceTag source="onchain" />
       </h2>
+      <p className="muted small">
+        Verified payments of every session count against one Owner cap of {tok(b.ownerCapRaw)}.
+      </p>
       <div className="bar" role="img" aria-label="Owner cap usage by runtime">
         {b.segments.map((s, i) => (
           <div
@@ -87,8 +90,12 @@ export function VelocityGauge({ v, decimals }: { v: OpsVisuals["velocity"]; deci
   return (
     <section className={`block ${red ? "danger" : ""}`}>
       <h2>
-        Velocity <SourceTag source="onchain" />
+        Spending rate limit <SourceTag source="onchain" />
       </h2>
+      <p className="muted small">
+        Recent spending decays with a {v.halfLifeSec}s half-life; a payment that would exceed the cap is
+        refused on chain.
+      </p>
       <div className="gauge">
         <div className={`fill ${red ? "red" : ""}`} style={{ width: `${v.utilizationPct}%` }} />
       </div>
@@ -104,7 +111,14 @@ export function VelocityGauge({ v, decimals }: { v: OpsVisuals["velocity"]; deci
           {formatTime(v.activeBlock.ts)}. Clears after {v.activeBlock.runtime}'s next successful payment.
         </p>
       )}
-      <svg width={W} height={H + 14} className="proj" role="img" aria-label={v.projection.label}>
+      <svg
+        width={W}
+        height={H + 14}
+        viewBox={`0 0 ${W} ${H + 14}`}
+        className="proj"
+        role="img"
+        aria-label={v.projection.label}
+      >
         <line x1={0} x2={W} y1={0} y2={0} className="capline" />
         <path d={path} fill="none" className="curve" />
         <text x={0} y={H + 12} className="axis">
@@ -121,6 +135,15 @@ export function VelocityGauge({ v, decimals }: { v: OpsVisuals["velocity"]; deci
   );
 }
 
+const OUTCOME_TEXT: Record<TimelineEntry["outcome"], string> = {
+  success: "Paid",
+  revoked: "Session revoked",
+  blocked: "Blocked",
+  failed: "Failed",
+  pending: "Pending",
+  note: "",
+};
+
 const OUTCOME_CLASS: Record<TimelineEntry["outcome"], string> = {
   success: "ok",
   revoked: "warn",
@@ -130,11 +153,21 @@ const OUTCOME_CLASS: Record<TimelineEntry["outcome"], string> = {
   note: "muted",
 };
 
-export function TimelineBlock({ t, decimals }: { t: OpsTimeline; decimals: number }) {
-  const entries = t.entries.slice(-25).reverse();
+export function TimelineBlock({
+  t,
+  decimals,
+  limit = 25,
+  title = "Timeline",
+}: {
+  t: OpsTimeline;
+  decimals: number;
+  limit?: number;
+  title?: string;
+}) {
+  const entries = t.entries.slice(-limit).reverse();
   return (
     <section className="block wide">
-      <h2>Timeline</h2>
+      <h2>{title}</h2>
       {entries.length === 0 ? (
         <p className="muted">No events yet.</p>
       ) : (
@@ -142,28 +175,36 @@ export function TimelineBlock({ t, decimals }: { t: OpsTimeline; decimals: numbe
           {entries.map((e) => (
             <li key={e.id} className={e.type}>
               <span className="when">{formatTime(e.ts)}</span>
-              <SourceTag source={e.source} />
-              <span className="rt">{e.runtime.startsWith("0x") ? shortHex(e.runtime) : e.runtime}</span>
-              <span className={OUTCOME_CLASS[e.outcome]}>{e.outcome === "note" ? "" : e.outcome}</span>
-              {e.amountRaw && <span>{formatUnits(e.amountRaw, decimals)} tUSD8</span>}
-              {e.reason && <span className="reason">{e.reason}</span>}
-              {e.type === "annotation" && <span className="muted">{e.text}</span>}
-              {e.link.kind !== "none" &&
-                (e.link.url ? (
-                  <a href={e.link.url} target="_blank" rel="noreferrer">
-                    {e.link.kind === "transaction" && e.txHash ? shortHex(e.txHash) : e.link.label}
-                  </a>
-                ) : (
-                  <span className="muted small">{e.txHash ? shortHex(e.txHash) : e.link.label}</span>
-                ))}
+              <span className="tagcell">
+                <SourceTag source={e.source} />
+              </span>
+              <span className="what">
+                <span className="rt">{e.runtime.startsWith("0x") ? shortHex(e.runtime) : e.runtime}</span>
+                {e.outcome !== "note" && (
+                  <span className={OUTCOME_CLASS[e.outcome]}>{OUTCOME_TEXT[e.outcome]}</span>
+                )}
+                {e.amountRaw && <span className="num">{formatUnits(e.amountRaw, decimals)} tUSD8</span>}
+                {e.reason && <span className="reason">{e.reason}</span>}
+                {e.type === "annotation" && <span className="muted">{e.text}</span>}
+              </span>
+              <span>
+                {e.link.kind !== "none" &&
+                  (e.link.url ? (
+                    <a href={e.link.url} target="_blank" rel="noreferrer">
+                      {e.link.kind === "transaction" && e.txHash ? shortHex(e.txHash) : e.link.label}
+                    </a>
+                  ) : (
+                    <span className="muted small">{e.txHash ? shortHex(e.txHash) : e.link.label}</span>
+                  ))}
+              </span>
             </li>
           ))}
         </ol>
       )}
-      <p className="muted small">
-        Latest 25 events, newest first. Payments and revocations are on-chain transactions; blocked attempts
-        are off-chain telemetry (a blocked simulation broadcasts nothing, so it links to the vault, not a
-        transaction).
+      <p className="muted small panel-foot">
+        Latest {limit} events, newest first. Payments and revocations are on-chain transactions; blocked
+        attempts are off-chain telemetry (a blocked simulation broadcasts nothing, so it links to the vault,
+        not a transaction).
       </p>
     </section>
   );

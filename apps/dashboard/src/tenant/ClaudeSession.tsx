@@ -1,5 +1,5 @@
 import { DEMO_SERVICE_ID, policyVaultAbi, requiresLegacyTx } from "@proofmeter/shared";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import {
   type Address,
   createPublicClient,
@@ -10,6 +10,7 @@ import {
   type Hex,
   zeroAddress,
 } from "viem";
+import { Addr, Badge, Notice, Stepper, WalletMark } from "../ui.js";
 import { guardedSend, type OwnerContext } from "./flow.js";
 import { fmt6, type PlannedTx } from "./onboarding.js";
 import { assertPinnedVault } from "./pinned.js";
@@ -166,25 +167,29 @@ export interface RevokeOutcome {
 
 export function RevokeOutcomeCard(props: { r: RevokeOutcome }) {
   const { r } = props;
+  const key = r.hostedKey ?? "none";
   return (
-    <section className="card" data-testid="revoke-outcome">
-      <h3>Revocation of {r.runtime === "claude" ? "Claude" : "Codex"} session</h3>
-      <table>
-        <tbody>
-          <tr>
-            <td className="muted">On chain (revokeSession)</td>
-            <td>{r.revokedOnChain ? "revoked" : "not revoked"}</td>
-          </tr>
-          <tr>
-            <td className="muted">Registry record</td>
-            <td>{r.revokedAt ? new Date(r.revokedAt * 1000).toISOString() : "not recorded"}</td>
-          </tr>
-          <tr>
-            <td className="muted">Hosted session key</td>
-            <td>{r.hostedKey ?? "none"}</td>
-          </tr>
-        </tbody>
-      </table>
+    <section className="panel" data-testid="revoke-outcome" aria-live="polite">
+      <h3 style={{ marginTop: 0 }}>Revocation of {r.runtime === "claude" ? "Claude" : "Codex"} session</h3>
+      <dl className="kv">
+        <dt>On chain (revokeSession)</dt>
+        <dd>
+          <Badge tone={r.revokedOnChain ? "ok" : "bad"}>{r.revokedOnChain ? "revoked" : "not revoked"}</Badge>
+        </dd>
+        <dt>Account record</dt>
+        <dd>{r.revokedAt ? new Date(r.revokedAt * 1000).toISOString() : "not recorded"}</dd>
+        <dt>Hosted session key</dt>
+        <dd>
+          {key === "deleted"
+            ? "deleted on the server"
+            : key === "already_deleted"
+              ? "already deleted"
+              : "none (this session's key is not hosted)"}
+        </dd>
+      </dl>
+      <p className="muted small panel-foot">
+        On-chain revocation stops payments. Deleting the hosted key is a separate server step, reported here.
+      </p>
     </section>
   );
 }
@@ -292,10 +297,19 @@ export function ClaudeSessionPanel(props: {
   };
 
   if (!loaded) return null;
+  const head = (badge: ReactNode) => (
+    <div className="panel-head">
+      <div>
+        <h2>Claude session (Claude Web and Mobile)</h2>
+        <p className="muted small">Hosted connector · the session key is sealed on the server</p>
+      </div>
+      {badge}
+    </div>
+  );
   if (disabled)
     return (
-      <section className="card" data-testid="claude-disabled">
-        <h2>Claude session (Claude Web and Mobile)</h2>
+      <section className="panel" data-testid="claude-disabled">
+        {head(<Badge>Not enabled</Badge>)}
         <p className="muted">
           Hosted Claude payments are not enabled on this deployment. Claude can still connect read-only.
         </p>
@@ -303,71 +317,117 @@ export function ClaudeSessionPanel(props: {
     );
   if (props.activeClaude && phase.kind !== "registered")
     return (
-      <section className="card" data-testid="claude-active">
-        <h2>Claude session (Claude Web and Mobile)</h2>
+      <section className="panel" data-testid="claude-active">
+        {head(<Badge tone="ok">Session registered</Badge>)}
         <p>
-          Active hosted Claude session <code>{props.activeClaude}</code>. Revoke it from the Sessions table
-          below.
+          Active hosted Claude session <code>{props.activeClaude}</code>.
+        </p>
+        <p className="muted small">
+          To stop Claude's payments, revoke this session under <a href="#sessions">Sessions</a> from your
+          Owner wallet. Revoke it there before setting up a new one.
         </p>
       </section>
     );
 
+  const current =
+    phase.kind === "idle" ? 0 : phase.kind === "prepared" ? 1 : phase.kind === "created" ? 2 : 4;
+  const funded =
+    phase.kind === "created" && phase.balanceWei !== undefined && gasGuidance(phase.balanceWei).funded;
   return (
-    <section className="card" data-testid="claude-panel">
-      <h2>Claude session (Claude Web and Mobile)</h2>
-      <p className="muted">
-        The server creates Claude's session key and keeps it sealed; you only see its public address. Your
-        vault's on-chain limits decide what Claude can spend. Amounts are raw tUSD8 units (6 decimals).
-      </p>
+    <section className="panel" data-testid="claude-panel">
+      {head(
+        phase.kind === "registered" ? (
+          <Badge tone="ok">Registered</Badge>
+        ) : phase.kind === "idle" ? (
+          <Badge>Not set up</Badge>
+        ) : (
+          <Badge tone="info">Setup in progress</Badge>
+        ),
+      )}
+      <Stepper
+        label="Claude session setup"
+        current={current}
+        steps={[
+          { title: "Prepare key", hint: "Server creates it" },
+          { title: "Create session", hint: "Your limits", wallet: true },
+          { title: "Fund gas", hint: "tQDAY for fees", wallet: true },
+          { title: "Register", hint: "Connect Claude" },
+        ]}
+      />
       {phase.kind === "idle" && (
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() =>
-            run(async () => {
-              try {
-                const r = await api.post<{ sessionAddress: string }>("/api/hosted-session/prepare", {});
-                setPhase({ kind: "prepared", session: getAddress(r.sessionAddress) });
-              } catch (e) {
-                // another tab or browser prepared one: load it instead (the server never replaces it)
-                if (e instanceof TenantApiError && e.code === "hosted_key_pending") await resume();
-                else throw e;
-              }
-            })
-          }
-        >
-          1 · Prepare Claude session key
-        </button>
+        <div className="step-body">
+          <p>
+            The server creates Claude's session key and keeps it sealed; you only ever see its public address.
+            Your vault's on-chain limits decide what Claude can spend.
+          </p>
+          <button
+            type="button"
+            className="primary"
+            disabled={busy}
+            onClick={() =>
+              run(async () => {
+                try {
+                  const r = await api.post<{ sessionAddress: string }>("/api/hosted-session/prepare", {});
+                  setPhase({ kind: "prepared", session: getAddress(r.sessionAddress) });
+                } catch (e) {
+                  // another tab or browser prepared one: load it instead (the server never replaces it)
+                  if (e instanceof TenantApiError && e.code === "hosted_key_pending") await resume();
+                  else throw e;
+                }
+              })
+            }
+          >
+            Prepare Claude session key
+          </button>
+        </div>
       )}
       {phase.kind !== "idle" && (
-        <p>
+        <p className="small">
           Claude session address: <code data-testid="claude-address">{phase.session}</code>
         </p>
       )}
       {phase.kind === "prepared" && (
-        <>
-          <h3>2 · Set Claude's limits and create the session from your Owner wallet</h3>
+        <div className="step-body">
+          <h3>
+            Set Claude's limits and create the session <WalletMark />
+          </h3>
+          <p className="muted small">Amounts are raw tUSD8 units (6 decimals): 10000 = 0.01 tUSD8.</p>
           <div className="grid">
             <label>
-              Per-payment limit{" "}
-              <input value={perTx} onChange={(e) => setPerTx(e.target.value.replace(/\D/g, ""))} />
+              Per-payment limit
+              <input
+                inputMode="numeric"
+                value={perTx}
+                onChange={(e) => setPerTx(e.target.value.replace(/\D/g, ""))}
+              />
+              <span className="hint">{fmt6(BigInt(perTx || "0"))}</span>
             </label>
             <label>
-              Session cap{" "}
-              <input value={sessionCap} onChange={(e) => setSessionCap(e.target.value.replace(/\D/g, ""))} />
+              Session cap
+              <input
+                inputMode="numeric"
+                value={sessionCap}
+                onChange={(e) => setSessionCap(e.target.value.replace(/\D/g, ""))}
+              />
+              <span className="hint">{fmt6(BigInt(sessionCap || "0"))}</span>
             </label>
             <label>
-              Session lifetime (days){" "}
-              <input value={days} onChange={(e) => setDays(e.target.value.replace(/\D/g, ""))} />
+              Session lifetime (days)
+              <input
+                inputMode="numeric"
+                value={days}
+                onChange={(e) => setDays(e.target.value.replace(/\D/g, ""))}
+              />
             </label>
           </div>
           <label>
             Allowed services (bytes32, one per line)
-            <textarea rows={2} cols={70} value={services} onChange={(e) => setServices(e.target.value)} />
+            <textarea rows={2} value={services} onChange={(e) => setServices(e.target.value)} />
           </label>
-          <p>
+          <div className="actions">
             <button
               type="button"
+              className="primary"
               disabled={busy}
               onClick={() =>
                 run(async () => {
@@ -376,14 +436,16 @@ export function ClaudeSessionPanel(props: {
               }
             >
               Review createSession
-            </button>{" "}
-            <button type="button" disabled={busy} onClick={discard}>
+            </button>
+            <button type="button" className="danger" disabled={busy} onClick={discard}>
               Discard this key
             </button>
-          </p>
+          </div>
           {review && (
             <div className="card">
-              <h3>{review.title}</h3>
+              <h3>
+                {review.title} <WalletMark />
+              </h3>
               <table>
                 <tbody>
                   {review.details.map(([k, v]) => (
@@ -398,6 +460,7 @@ export function ClaudeSessionPanel(props: {
               </table>
               <button
                 type="button"
+                className="primary"
                 disabled={busy}
                 onClick={() =>
                   run(async () => {
@@ -421,62 +484,86 @@ export function ClaudeSessionPanel(props: {
                   })
                 }
               >
-                Open my wallet to confirm
+                {busy ? "Waiting for your wallet…" : "Open my wallet to confirm"}
               </button>
-              <p className="muted">Nothing is sent until you confirm in your wallet.</p>
+              <p className="muted small">Nothing is sent until you confirm in your wallet.</p>
             </div>
           )}
-          <p className="muted">
+          <p className="muted small panel-foot">
             Already sent createSession for this address?{" "}
-            <button type="button" disabled={busy} onClick={() => run(() => checkBalance(phase.session))}>
+            <button
+              type="button"
+              className="small"
+              disabled={busy}
+              onClick={() => run(() => checkBalance(phase.session))}
+            >
               Continue to gas check
             </button>
           </p>
-        </>
+        </div>
       )}
       {phase.kind === "created" && (
         <>
-          <h3>3 · Fund gas for Claude's payments</h3>
-          <p>
-            Claude's session key sends its own payment transactions, so its address needs tQDAY. Send tQDAY
-            from your wallet to <code>{phase.session}</code>. The signer refuses a fee above{" "}
-            {formatEther(HOSTED_FEE_CEILING_WEI)} tQDAY per payment.
-          </p>
-          {phase.balanceWei !== undefined && (
-            <p data-testid="claude-gas">
-              Balance: <b>{formatEther(phase.balanceWei)} tQDAY</b>, enough for about{" "}
-              {gasGuidance(phase.balanceWei).payments.toString()} payments at the fee ceiling.
-              {!gasGuidance(phase.balanceWei).funded && <span className="err"> Not funded yet.</span>}
+          <div className="step-body">
+            <h3>
+              Fund gas for Claude's payments <WalletMark />
+            </h3>
+            <p>
+              Claude's session key sends its own payment transactions, so its address needs tQDAY. Send tQDAY
+              from your wallet to <Addr value={phase.session} full />. The signer refuses a fee above{" "}
+              {formatEther(HOSTED_FEE_CEILING_WEI)} tQDAY per payment.
             </p>
-          )}
-          <button type="button" disabled={busy} onClick={() => run(() => checkBalance(phase.session))}>
-            Check balance again
-          </button>
-          <h3>4 · Register the Claude session</h3>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() =>
-              run(async () => {
-                await api.post("/api/hosted-session/register", { sessionAddress: phase.session });
-                setPhase({ kind: "registered", session: phase.session });
-                props.onRegistered();
-              })
-            }
-          >
-            Register
-          </button>{" "}
-          <button type="button" disabled={busy} onClick={discard}>
-            Discard this key
-          </button>
+            {phase.balanceWei !== undefined && (
+              <Notice tone={funded ? "ok" : "warn"} testId="claude-gas">
+                Balance: <b>{formatEther(phase.balanceWei)} tQDAY</b>, enough for about{" "}
+                {gasGuidance(phase.balanceWei).payments.toString()} payments at the fee ceiling.
+                {!gasGuidance(phase.balanceWei).funded && <span className="err"> Not funded yet.</span>}
+              </Notice>
+            )}
+            <div className="actions">
+              <button type="button" disabled={busy} onClick={() => run(() => checkBalance(phase.session))}>
+                Check balance again
+              </button>
+            </div>
+          </div>
+          <div className="step-body">
+            <h3>Register the Claude session</h3>
+            <p className="muted small">
+              The server checks the session on chain (active, unrevoked, market-data allowed) before it
+              registers.
+            </p>
+            <div className="actions">
+              <button
+                type="button"
+                className="primary"
+                disabled={busy}
+                onClick={() =>
+                  run(async () => {
+                    await api.post("/api/hosted-session/register", { sessionAddress: phase.session });
+                    setPhase({ kind: "registered", session: phase.session });
+                    props.onRegistered();
+                  })
+                }
+              >
+                Register
+              </button>
+              <button type="button" className="danger" disabled={busy} onClick={discard}>
+                Discard this key
+              </button>
+            </div>
+          </div>
         </>
       )}
       {phase.kind === "registered" && (
-        <p data-testid="claude-registered">
+        <Notice tone="ok" testId="claude-registered">
           Registered. Connect the ProofMeter connector in Claude Web or Mobile and sign in with this account.
-        </p>
+        </Notice>
       )}
-      {err && <p className="err">{err}</p>}
+      {err && (
+        <Notice tone="bad" alert>
+          {err}
+        </Notice>
+      )}
     </section>
   );
 }

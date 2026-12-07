@@ -38,7 +38,14 @@ export interface Me {
   /** "viewer": a read-only principal (TENANT_VIEWERS) observing one vault; it has no tenant or onboarding. */
   role?: "owner" | "viewer";
   tenant: { tenantId: string; ownerAddress: string | null } | null;
-  vault: { address: string; deployTx?: string; deployBlock?: string; ownerAddress?: string } | null;
+  vault: {
+    address: string;
+    deployTx?: string;
+    deployBlock?: string;
+    ownerAddress?: string;
+    /** Set when the deployment failed re-verification (hosted sessions are then paused). */
+    suspended?: string | null;
+  } | null;
   sessions: Array<{ address: string; runtime: string; revokedAt: number | null }>;
   onboardingStep: "prove_owner" | "deploy_vault" | "create_session" | "ready" | "viewer";
   chainId: number;

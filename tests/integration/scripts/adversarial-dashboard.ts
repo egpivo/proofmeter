@@ -1,7 +1,7 @@
 /**
  * LOCAL ANVIL — DETERMINISTIC ADVERSARIAL TEST — NOT LIVE AEVUM.
  * Runs the funded-vault adversarial scenario with telemetry and session labels, then
- *   1. writes apps/dashboard/public/demo/local-anvil.json (git-ignored demo evidence, local tier only), and
+ *   1. writes apps/dashboard/public/demo/local-anvil.json (committed demo evidence, local tier only), and
  *   2. serves the read-only ops API on :8403 so the existing Owner Dashboard shows the same local chain.
  * Everything runs on a throwaway Anvil. No Aevum RPC, no keys. Ctrl-C stops it (pass --no-serve to exit after writing).
  *

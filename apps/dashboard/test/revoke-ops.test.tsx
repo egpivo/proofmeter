@@ -248,6 +248,27 @@ describe("revoke lifecycle", () => {
     expect(q(host, "revoke-tx")?.textContent).toBe(TX2);
   });
 
+  it("a failed account record keeps the on-chain revoke reported as confirmed", async () => {
+    const send = vi.fn(async () => ({ txHash: TX1 }));
+    const onRevoked = vi.fn(async () => {
+      throw new Error("the server still did not see the revocation on chain after 24 attempts");
+    });
+    const { host } = await mount(
+      { send, wait: async () => ({ status: "success" as const, txHash: TX1 }) },
+      onRevoked,
+    );
+    act(() => revokeButtons(host)[0]?.click());
+    await flush();
+    const ok = q(host, "revoke-confirmed");
+    expect(ok?.textContent).toContain("revoked on chain");
+    expect(ok?.textContent).toContain("recording it in your account failed");
+    expect(ok?.textContent).toContain("after 24 attempts");
+    expect(ok?.textContent).not.toContain("Reload");
+    expect(q(host, "revoke-failed")).toBeNull();
+    expect(q(host, "revoke-reverted")).toBeNull();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
   it("a pre-send wallet error says nothing was sent and releases the guard", async () => {
     const { host } = await mount({
       send: vi.fn(async () => {

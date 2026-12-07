@@ -943,6 +943,28 @@ export function TenantApp(props: { config: TenantConfig }) {
   return <OwnerDashboard api={api} auth={auth} me={me} config={config} reload={reload} actions={signOut} />;
 }
 
+/**
+ * Records the Owner's confirmed on-chain revoke in the account registry. The server re-reads the chain and
+ * answers not_revoked_on_chain while its RPC lags the wallet's, so that answer is retried; any other error, or
+ * still not seeing it after every attempt, throws. The on-chain revocation itself is not affected either way.
+ */
+export async function recordRevocation(
+  api: Pick<TenantApi, "post">,
+  session: string,
+  opts: { attempts?: number; delayMs?: number } = {},
+): Promise<RevokeOutcome> {
+  const attempts = opts.attempts ?? 24;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await api.post<RevokeOutcome>("/api/sessions/revoke", { sessionAddress: session });
+    } catch (e) {
+      if (!(e instanceof TenantApiError) || e.code !== "not_revoked_on_chain") throw e;
+      if (i < attempts - 1) await new Promise((r) => setTimeout(r, opts.delayMs ?? 5000));
+    }
+  }
+  throw new Error(`the server still did not see the revocation on chain after ${attempts} attempts`);
+}
+
 export function OwnerDashboard(props: {
   api: TenantApi;
   auth: ApiAuth;
@@ -1005,17 +1027,8 @@ export function OwnerDashboard(props: {
         </p>
       }
       onRevoked={async (session) => {
-        // the Owner's own revokeSession transaction must be on chain before the registry records it
-        for (let i = 0; i < 24; i++) {
-          try {
-            setRevoked(await api.post<RevokeOutcome>("/api/sessions/revoke", { sessionAddress: session }));
-            reload();
-            return;
-          } catch (e) {
-            if (!(e instanceof TenantApiError) || e.code !== "not_revoked_on_chain") throw e;
-            await new Promise((r) => setTimeout(r, 5000));
-          }
-        }
+        setRevoked(await recordRevocation(api, session));
+        reload();
       }}
     />
   );

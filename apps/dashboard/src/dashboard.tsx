@@ -647,8 +647,9 @@ export function RevokeNotice(props: { op: RevokeOp; onRecheck: () => void }) {
           )}
           {op.record === "failed" && (
             <p className="small">
-              The revocation is on chain, but recording it in your account failed: {op.recordError}. Reload to
-              retry.
+              The revocation is confirmed on chain and payments are stopped, but recording it in your account
+              failed: {op.recordError}. Your account may still list this session as active; this is not
+              retried automatically.
             </p>
           )}
         </Notice>

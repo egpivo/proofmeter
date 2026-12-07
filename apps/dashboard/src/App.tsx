@@ -42,6 +42,8 @@ export function VaultDashboard(props: {
   /** Owner items for the "Needs attention" panel, with their count (e.g. waiting approvals). */
   attentionExtra?: ReactNode;
   extraCount?: number;
+  /** Owner only: whether the approval queue was read. Undefined (viewer, single-vault) = not checked here. */
+  approvalState?: "loading" | "checked" | "unavailable";
   /** Owner: payment approvals, shown first under Governance. */
   approvals?: ReactNode;
   approvalsCount?: number;
@@ -54,7 +56,13 @@ export function VaultDashboard(props: {
   const attention = data ? attentionItems(data) : [];
   const access = props.access ?? (props.readOnly ? "viewer" : "owner");
   const tabs: Tab[] = [
-    { id: "overview", label: "Overview", count: attention.length + (props.extraCount ?? 0) || undefined },
+    {
+      id: "overview",
+      label: "Overview",
+      count:
+        attention.length + (props.extraCount ?? 0) + (props.approvalState === "unavailable" ? 1 : 0) ||
+        undefined,
+    },
     { id: "governance", label: "Governance", count: props.approvalsCount || undefined },
     { id: "agents", label: "Agents & Sessions" },
     { id: "activity", label: "Activity" },
@@ -111,6 +119,7 @@ export function VaultDashboard(props: {
               attention={attention}
               attentionExtra={props.attentionExtra}
               extraCount={props.extraCount}
+              approvalState={props.approvalState}
               suspended={props.suspended}
             />
           )}

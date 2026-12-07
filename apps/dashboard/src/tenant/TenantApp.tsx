@@ -753,17 +753,29 @@ function CodexSetup(props: { api: TenantApi; active: string | undefined }) {
   );
 }
 
-/** Polls the number of payments waiting for the Owner's approval (for the tab badge and the Overview). */
-function useWaitingApprovals(api: TenantApi, enabled: boolean) {
-  const [n, setN] = useState(0);
+/**
+ * Polls the Owner's approval queue. A failed read is reported as "unavailable", never as zero waiting
+ * payments: "nothing to approve" is only shown after the queue was actually read.
+ */
+export type ApprovalQueue =
+  | { state: "loading" }
+  | { state: "ok"; waiting: number }
+  | { state: "unavailable" };
+export function useWaitingApprovals(api: TenantApi, enabled: boolean): ApprovalQueue {
+  const [q, setQ] = useState<ApprovalQueue>({ state: "loading" });
   useEffect(() => {
     if (!enabled) return;
     let live = true;
     const load = () =>
       api
         .get<{ intents: Array<{ status: string }> }>("/api/approvals")
-        .then((r) => live && setN(r.intents.filter((i) => i.status === "awaiting_approval").length))
-        .catch(() => {});
+        .then((r) => {
+          if (live)
+            setQ({ state: "ok", waiting: r.intents.filter((i) => i.status === "awaiting_approval").length });
+        })
+        .catch(() => {
+          if (live) setQ({ state: "unavailable" });
+        });
     load();
     const t = setInterval(load, 10_000);
     return () => {
@@ -771,7 +783,7 @@ function useWaitingApprovals(api: TenantApi, enabled: boolean) {
       clearInterval(t);
     };
   }, [api, enabled]);
-  return n;
+  return q;
 }
 
 const ONBOARDING_STEPS = [
@@ -934,7 +946,8 @@ export function OwnerDashboard(props: {
 }) {
   const { api, me, config, reload } = props;
   const [revoked, setRevoked] = useState<RevokeOutcome>();
-  const waiting = useWaitingApprovals(api, true);
+  const queue = useWaitingApprovals(api, true);
+  const waiting = queue.state === "ok" ? queue.waiting : 0;
   const activeOf = (rt: string) => me.sessions.find((s) => s.runtime === rt && s.revokedAt === null)?.address;
   return (
     <VaultDashboard
@@ -944,8 +957,14 @@ export function OwnerDashboard(props: {
       registry={me.sessions}
       suspended={me.vault?.suspended ?? null}
       extraCount={waiting}
+      approvalState={queue.state === "ok" ? "checked" : queue.state}
       attentionExtra={
-        waiting > 0 ? (
+        queue.state === "unavailable" ? (
+          <Notice tone="warn" title="Approval status unavailable">
+            The approval queue could not be read, so payments may be waiting for you. It is retried every 10
+            seconds; see <a href="#governance">Governance</a>.
+          </Notice>
+        ) : waiting > 0 ? (
           <Notice
             tone="warn"
             title={`${waiting} payment${waiting === 1 ? "" : "s"} waiting for your approval`}

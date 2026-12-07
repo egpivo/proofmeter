@@ -6,8 +6,7 @@
  * authority. The client checks are only input hygiene.
  *
  * Safety rules:
- * - Mutual exclusion: no import { Button } from "../components/ui/button";
-import while a transaction step is busy or a durable record from this browser is still
+ * - Mutual exclusion: no import while a transaction step is busy or a durable record from this browser is still
  *   submitting/submitted (also after reload), and no transaction action while an import is in flight.
  * - Exactly one POST per click, never retried. When the outcome is unclear (network, 5xx, 408/429, or an
  *   "already registered" answer) the account state is read back from /api/me before anything else is offered.

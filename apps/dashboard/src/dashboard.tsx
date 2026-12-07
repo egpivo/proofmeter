@@ -93,7 +93,13 @@ export function attentionItems(d: DashboardData): Attention[] {
 
 // ------------------------------------------------------------------ overview
 
-export function StatusSummary(props: { d: DashboardData; attention: number; suspended?: string | null }) {
+export function StatusSummary(props: {
+  d: DashboardData;
+  attention: number;
+  suspended?: string | null;
+  /** Owner only. Undefined: this view cannot see an approval queue, so it says nothing about one. */
+  approvalState?: "loading" | "checked" | "unavailable";
+}) {
   const { overview: o, sessions } = props.d;
   const tok = tokFmt(o.network.tokenDecimals);
   const cap = big(o.onchain.ownerCapRaw);
@@ -143,18 +149,27 @@ export function StatusSummary(props: { d: DashboardData; attention: number; susp
       <div>
         <div className="label">Needs attention</div>
         <div className="value">
-          {props.attention === 0 ? (
+          {props.approvalState === "unavailable" ? (
+            <Badge tone="warn">{props.attention > 0 ? `${props.attention}+` : "Unknown"}</Badge>
+          ) : props.attention === 0 ? (
             <Badge tone="ok">Nothing</Badge>
           ) : (
             <Badge tone="warn">{props.attention}</Badge>
           )}
         </div>
-        <div className="sub">
-          {props.attention === 0 ? "No exceptions or waiting approvals." : "See the list below."}
-        </div>
+        <div className="sub">{attentionSub(props.attention, props.approvalState)}</div>
       </div>
     </section>
   );
+}
+
+/** What "Needs attention" may truthfully claim: approvals are mentioned only when the queue was read. */
+export function attentionSub(n: number, approvals?: "loading" | "checked" | "unavailable"): string {
+  if (approvals === "unavailable") return "The approval queue could not be read. See the list below.";
+  if (n > 0) return "See the list below.";
+  if (approvals === "checked") return "No exceptions or waiting approvals.";
+  if (approvals === "loading") return "No exceptions. Checking the approval queue…";
+  return "No exceptions in the vault's on-chain data.";
 }
 
 export function AttentionPanel(props: { items: Attention[]; extra?: ReactNode }) {
@@ -186,6 +201,7 @@ export function OverviewSection(props: {
   attention: Attention[];
   attentionExtra?: ReactNode;
   extraCount?: number;
+  approvalState?: "loading" | "checked" | "unavailable";
   suspended?: string | null;
 }) {
   const { d } = props;
@@ -199,6 +215,7 @@ export function OverviewSection(props: {
       <StatusSummary
         d={d}
         attention={props.attention.length + (props.extraCount ?? 0)}
+        approvalState={props.approvalState}
         suspended={props.suspended}
       />
       <AttentionPanel items={props.attention} extra={props.attentionExtra} />

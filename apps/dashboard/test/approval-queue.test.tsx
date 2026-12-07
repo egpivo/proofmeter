@@ -1,0 +1,45 @@
+/** useWaitingApprovals: a failed read is "unavailable", never zero waiting payments (PR #48 review). */
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { describe, expect, it } from "vitest";
+import { type ApprovalQueue, useWaitingApprovals } from "../src/tenant/TenantApp.js";
+import type { TenantApi } from "../src/tenant/tenantApi.js";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+async function probe(api: TenantApi): Promise<ApprovalQueue> {
+  let seen: ApprovalQueue = { state: "loading" };
+  function P() {
+    seen = useWaitingApprovals(api, true);
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  await act(async () => {
+    root.render(<P />);
+  });
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 0));
+  });
+  root.unmount();
+  return seen;
+}
+
+describe("approval queue state", () => {
+  it("counts awaiting_approval intents after a successful read", async () => {
+    const api: TenantApi = {
+      get: async <T,>() => ({ intents: [{ status: "awaiting_approval" }, { status: "approved" }] }) as T,
+      post: async <T,>() => ({}) as T,
+    };
+    expect(await probe(api)).toEqual({ state: "ok", waiting: 1 });
+  });
+  it("reports unavailable, not zero, when the read fails", async () => {
+    const api: TenantApi = {
+      get: async () => {
+        throw new Error("503");
+      },
+      post: async <T,>() => ({}) as T,
+    };
+    expect(await probe(api)).toEqual({ state: "unavailable" });
+  });
+});

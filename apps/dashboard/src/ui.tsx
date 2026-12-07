@@ -209,9 +209,16 @@ export function useHashTab(tabs: Tab[], aliases: Record<string, string> = {}): s
 type Theme = "light" | "dark";
 function initialTheme(): Theme {
   if (typeof window === "undefined") return "light";
-  const saved = window.localStorage?.getItem("pm-theme");
+  let saved: string | null = null;
+  try {
+    saved = window.localStorage?.getItem("pm-theme") ?? null;
+  } catch {
+    // storage blocked (privacy mode): fall back to the system preference
+  }
   if (saved === "light" || saved === "dark") return saved;
-  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  const mq =
+    typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+  return mq?.matches ? "dark" : "light";
 }
 
 /** Light/dark switch (the template's `.dark` class strategy); the choice is kept in localStorage only. */
@@ -229,7 +236,11 @@ export function ThemeToggle() {
       aria-label={`Switch to ${next} theme`}
       title={`Switch to ${next} theme`}
       onClick={() => {
-        window.localStorage?.setItem("pm-theme", next);
+        try {
+          window.localStorage?.setItem("pm-theme", next);
+        } catch {
+          // storage blocked: the choice lasts for this page only
+        }
         setTheme(next);
       }}
     >

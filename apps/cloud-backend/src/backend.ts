@@ -22,7 +22,9 @@ import { ApprovalStore, DisagreementLedger, TelemetryStore } from "@proofmeter/s
 import {
   buildTenantApi,
   DeploymentGuard,
+  HostedKeyStore,
   parseCorsOrigins,
+  parseKek,
   parseViewers,
   remoteJwks,
   TenantRegistry,
@@ -31,14 +33,33 @@ import {
 import { createPublicClient, http, type PublicClient } from "viem";
 import { parseRequireApproval } from "./approval-flag.js";
 import { handleRequest } from "./handle.js";
-import { alarmPeriodMs, runMaintenance } from "./maintenance.js";
+import { type HostedSignerEnv, parseHostedSignerEnv } from "./hosted-signer-env.js";
+import {
+  ALARM_SUBREQUEST_BUDGET,
+  alarmPeriodMs,
+  newBoundedSyncState,
+  nextAlarmDelayMs,
+  runMaintenance,
+  syncVaultsBounded,
+} from "./maintenance.js";
 import { createRemoteMcp, remoteMcpEnv } from "./remote-mcp/handler.js";
+import { createHostedPayments } from "./remote-mcp/payments.js";
+import { installSubrequestBudget, subrequestsRemaining, withSubrequestBudget } from "./subrequest-budget.js";
+
+/**
+ * Outbound requests that must remain before signing, so a signed payment can always be broadcast within the
+ * same invocation. Measured in workerd (Aevum fork): 6 from the pre-sign check through the broadcast
+ * (pending nonce, gas price, 2x chainId + getCode for the H2 boundary, sendRawTransaction). Worst case with
+ * viem's default 3 retries on each of the 5 reads, the broadcast never retried: 5 x 4 + 1 = 21.
+ */
+export const RESERVE_FOR_SIGNING = 21;
+
 import type { FastifyShim } from "./shims/fastify.js";
 import { setFsMode } from "./shims/fs.js";
 import { durableObjectBackend, setSqlBackend } from "./shims/sql-backend.js";
 import { resetSqliteShim } from "./shims/sqlite.js";
 
-export interface Env {
+export interface Env extends HostedSignerEnv {
   BACKEND: DurableObjectNamespace;
   AUTH0_ISSUER: string;
   AUTH0_AUDIENCE: string;
@@ -69,6 +90,8 @@ export const PATHS = {
   ops: "/proofmeter/provider/ops.sqlite",
   ledger: "/proofmeter/provider/provider-disagreements.sqlite",
   approvals: "/proofmeter/tenant/approvals.sqlite",
+  /** One payment journal per hosted Claude session (Option B). */
+  hostedDir: "/proofmeter/hosted",
 } as const;
 
 /** The Worker is the only caller; it forwards the Cloudflare client address as X-Forwarded-For. */
@@ -83,13 +106,14 @@ function need(env: Env, k: keyof Env): string {
 export class ProofMeterBackend extends DurableObject<Env> {
   private tenant!: FastifyShim;
   private provider!: FastifyShim;
-  private tick!: () => Promise<void>;
+  private tick!: () => Promise<boolean>;
   private sweep!: () => number;
   private everyMs = 30_000;
   private remote: ReturnType<typeof createRemoteMcp> | undefined;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    installSubrequestBudget();
     setFsMode("workers");
     setSqlBackend(durableObjectBackend(ctx.storage as never));
     resetSqliteShim();
@@ -118,6 +142,11 @@ export class ProofMeterBackend extends DurableObject<Env> {
       expectationFor: tenantPolicyVaultExpectation,
     });
     const issuer = need(env, "AUTH0_ISSUER");
+    // ---- Option B hosted Claude session signer: OFF unless HOSTED_SIGNER_KEK is set
+    const mcp = remoteMcpEnv(env);
+    const hosted = parseHostedSignerEnv(env);
+    if (hosted && !mcp) throw new Error("HOSTED_SIGNER_KEK requires the remote MCP (MCP_PUBLIC_URL)");
+    const hostedKeys = hosted ? await HostedKeyStore.create(parseKek(hosted.kek), hosted.kekId) : undefined;
     this.tenant = buildTenantApi({
       registry,
       auth: { issuer, audience: need(env, "AUTH0_AUDIENCE"), jwks: remoteJwks(issuer) },
@@ -131,9 +160,29 @@ export class ProofMeterBackend extends DurableObject<Env> {
       viewers: parseViewers(env.TENANT_VIEWERS),
       corsOrigins: parseCorsOrigins(env.TENANT_CORS_ORIGINS),
       approvals,
+      ...(hostedKeys ? { hostedKeys } : {}),
     }) as unknown as FastifyShim;
-    // ---- Read-only remote MCP (no signer, no payment tool); same registry and indexes as the Dashboard
-    const mcp = remoteMcpEnv(env);
+    // ---- Remote MCP; read-only unless the hosted signer is configured (then proofmeter.pay, Claude session only)
+    const boundaryClient = createPublicClient({
+      chain: chainFor(cfg),
+      transport: http(cfg.rpcUrl, { retryCount: 0 }),
+    });
+    const payments =
+      hosted && hostedKeys && mcp
+        ? createHostedPayments({
+            registry,
+            keys: hostedKeys,
+            client,
+            providerUrl: new URL(mcp.publicUrl).origin,
+            // in-process dispatch to this object's own Provider (no Worker self-fetch, no extra subrequest)
+            fetchImpl: ((input: RequestInfo | URL, init?: RequestInit) =>
+              handleRequest(this.provider, new Request(input, init), WORKER_PEER)) as typeof fetch,
+            policy: hosted.policy,
+            dbDir: PATHS.hostedDir,
+            boundaryRpc: { request: (a) => boundaryClient.request(a as never) },
+            requestBudget: { remaining: subrequestsRemaining, reserveForSigning: RESERVE_FOR_SIGNING },
+          })
+        : undefined;
     this.remote = mcp
       ? createRemoteMcp({
           ...mcp,
@@ -144,18 +193,29 @@ export class ProofMeterBackend extends DurableObject<Env> {
           client,
           allowedOrigins: [],
           log: (m) => console.warn(m),
+          ...(payments ? { payments } : {}),
         })
       : undefined;
     let running = false;
+    const syncState = newBoundedSyncState();
+    // returns true while an index pass has not reached its target (the next alarm then comes early)
     this.tick = async () => {
-      if (running) return;
+      if (running) return false;
       running = true;
       try {
         registry.purgeChallenges();
         const d = await deployments.reconcile();
         for (const [v, s] of Object.entries(d)) if (s !== "verified") console.warn("deployment", v, s);
-        const r = await indexers.syncAll(deployments.syncable());
-        for (const [v, s] of Object.entries(r)) if (s.startsWith("error")) console.warn("index", v, s);
+        // bounded per alarm (Workers Free subrequest limit): see maintenance.ts
+        const r = await syncVaultsBounded({
+          vaults: deployments.syncable(),
+          remaining: subrequestsRemaining,
+          state: syncState,
+          sync: (v, limit) => indexers.get(v.vaultAddress, v.deployBlock).sync(limit),
+        });
+        for (const [v, s] of Object.entries(r.results))
+          if (s.startsWith("error")) console.warn("index", v, s);
+        return r.behind;
       } finally {
         running = false;
       }
@@ -190,16 +250,31 @@ export class ProofMeterBackend extends DurableObject<Env> {
 
   /** Quote-retention sweep and sync pass (T5 + per-vault indexing), independently; then the next alarm. */
   async alarm(): Promise<void> {
+    let behind = false;
     try {
-      const r = await runMaintenance({ sweep: this.sweep, sync: this.tick });
+      const r = await withSubrequestBudget(
+        () =>
+          runMaintenance({
+            sweep: this.sweep,
+            sync: async () => {
+              behind = await this.tick();
+            },
+          }),
+        ALARM_SUBREQUEST_BUDGET,
+      );
       if (r.sweepError) console.warn("quote retention sweep failed", r.sweepError);
       if (r.syncError) console.warn("sync pass failed", r.syncError);
     } finally {
-      await this.ctx.storage.setAlarm(Date.now() + this.everyMs);
+      await this.ctx.storage.setAlarm(Date.now() + nextAlarmDelayMs(this.everyMs, behind));
     }
   }
 
   async fetch(req: Request): Promise<Response> {
+    // every request handled by this object stays below the Workers subrequest limit (see subrequest-budget.ts)
+    return withSubrequestBudget(() => this.route(req));
+  }
+
+  private async route(req: Request): Promise<Response> {
     const p = new URL(req.url).pathname;
     if (this.remote?.matches(p)) return this.remote.handle(req);
     const app = p.startsWith("/api/") || p.startsWith("/ops/") ? this.tenant : this.provider;

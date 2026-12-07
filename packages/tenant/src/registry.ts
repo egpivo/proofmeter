@@ -46,15 +46,43 @@ export interface VaultRecord {
   suspendedAt: number | null;
   suspendedReason: string | null;
 }
+/** codex = local plugin signer (Codex Desktop); claude = hosted signer behind the remote MCP (Claude Web/Mobile). */
+export type SessionRuntime = "codex" | "claude";
+export type SessionCustody = "local_plugin" | "hosted";
+/** The only runtime/custody pairs: Codex keeps its local key; the Claude session key is hosted. */
+export const SESSION_KINDS = {
+  codex: "local_plugin",
+  claude: "hosted",
+} as const satisfies Record<SessionRuntime, SessionCustody>;
+
+/** A hosted session key sealed by the hosted key store (AES-256-GCM); never the plaintext key. */
+export interface SealedHostedKey {
+  sessionAddress: Address;
+  vaultAddress: Address;
+  chainId: number;
+  kekId: string;
+  iv: string;
+  ciphertext: string;
+}
+
 export interface AgentSession {
   sessionAddress: Address;
   vaultAddress: Address;
-  runtime: "codex";
-  custody: "local_plugin";
+  runtime: SessionRuntime;
+  custody: SessionCustody;
   keystoreRef: string | null;
   createdAt: number;
   revokedAt: number | null;
 }
+
+const AGENT_SESSIONS_TABLE = (name: string) => `CREATE TABLE IF NOT EXISTS ${name} (
+  session_address TEXT PRIMARY KEY CHECK (length(session_address) = 42),
+  vault_address TEXT NOT NULL REFERENCES vaults(vault_address),
+  runtime TEXT NOT NULL CHECK (runtime IN ('codex', 'claude')),
+  custody TEXT NOT NULL CHECK (custody IN ('local_plugin', 'hosted')),
+  keystore_ref TEXT,
+  created_at INTEGER NOT NULL, revoked_at INTEGER,
+  CHECK ((runtime = 'codex' AND custody = 'local_plugin') OR (runtime = 'claude' AND custody = 'hosted')));`;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS tenants (
@@ -75,15 +103,21 @@ CREATE TABLE IF NOT EXISTS vaults (
   deploy_tx TEXT NOT NULL UNIQUE, deploy_block INTEGER NOT NULL,
   runtime_verified_at INTEGER NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS vaults_one_per_tenant ON vaults(tenant_id);
-CREATE TABLE IF NOT EXISTS agent_sessions (
+${AGENT_SESSIONS_TABLE("agent_sessions")}
+CREATE UNIQUE INDEX IF NOT EXISTS agent_sessions_one_active
+  ON agent_sessions(vault_address, runtime) WHERE revoked_at IS NULL;
+CREATE TABLE IF NOT EXISTS hosted_session_keys (
   session_address TEXT PRIMARY KEY CHECK (length(session_address) = 42),
   vault_address TEXT NOT NULL REFERENCES vaults(vault_address),
-  runtime TEXT NOT NULL CHECK (runtime IN ('codex')),
-  custody TEXT NOT NULL CHECK (custody IN ('local_plugin')),
-  keystore_ref TEXT,
-  created_at INTEGER NOT NULL, revoked_at INTEGER);
-CREATE UNIQUE INDEX IF NOT EXISTS agent_sessions_one_active
-  ON agent_sessions(vault_address, runtime) WHERE revoked_at IS NULL;`;
+  chain_id INTEGER NOT NULL,
+  kek_id TEXT NOT NULL,
+  iv TEXT NOT NULL,
+  ciphertext TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  registered_at INTEGER,
+  destroyed_at INTEGER);
+CREATE UNIQUE INDEX IF NOT EXISTS hosted_session_keys_one_pending
+  ON hosted_session_keys(vault_address) WHERE registered_at IS NULL AND destroyed_at IS NULL;`;
 
 const now = () => Math.floor(Date.now() / 1000);
 const addr = (a: string) => getAddress(a);
@@ -115,7 +149,29 @@ export class TenantRegistry {
     if (!vcols.includes("suspended_at")) this.db.exec("ALTER TABLE vaults ADD COLUMN suspended_at INTEGER");
     if (!vcols.includes("suspended_reason"))
       this.db.exec("ALTER TABLE vaults ADD COLUMN suspended_reason TEXT");
+    this.migrateAgentSessions();
     if (fresh) chmodSync(path, 0o640);
+  }
+
+  /**
+   * Registries created before hosted sessions allowed only runtime 'codex' / custody 'local_plugin'.
+   * SQLite cannot alter a CHECK constraint, so the table is rebuilt once, inside one transaction, keeping
+   * every row and the one-active-per-(vault, runtime) index.
+   */
+  private migrateAgentSessions(): void {
+    const row = this.db
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'agent_sessions'")
+      .get() as { sql: string } | undefined;
+    if (!row || row.sql.includes("'claude'")) return;
+    this.tx(() => {
+      this.db.exec(`${AGENT_SESSIONS_TABLE("agent_sessions_v2")}
+        INSERT INTO agent_sessions_v2 (session_address, vault_address, runtime, custody, keystore_ref, created_at, revoked_at)
+          SELECT session_address, vault_address, runtime, custody, keystore_ref, created_at, revoked_at FROM agent_sessions;
+        DROP TABLE agent_sessions;
+        ALTER TABLE agent_sessions_v2 RENAME TO agent_sessions;
+        CREATE UNIQUE INDEX IF NOT EXISTS agent_sessions_one_active
+          ON agent_sessions(vault_address, runtime) WHERE revoked_at IS NULL;`);
+    });
   }
 
   close(): void {
@@ -387,8 +443,19 @@ export class TenantRegistry {
   }
 
   // ------------------------------------------------------------------ agent sessions
-  /** Records the tenant's Codex session (already created on-chain by the Owner's own wallet; caller verifies). */
-  registerSession(principal: string, sessionAddress: Address): AgentSession {
+  /**
+   * Records an agent session already created on chain by the Owner's own wallet (the caller verifies it).
+   * Default: the Codex local-plugin session. `runtime: "claude"` registers the hosted Claude session; it
+   * requires this vault's pending hosted key for exactly that address, which becomes registered in the same
+   * transaction. One active session per (vault, runtime): Codex and Claude sessions are independent.
+   */
+  registerSession(
+    principal: string,
+    sessionAddress: Address,
+    runtime: SessionRuntime = "codex",
+  ): AgentSession {
+    const custody = SESSION_KINDS[runtime];
+    if (!custody) throw new RegistryError("invalid_runtime");
     return this.tx(() => {
       const t = this.activeTenant(principal);
       const v = this.vaultForTenant(t.tenantId);
@@ -400,16 +467,117 @@ export class TenantRegistry {
         .prepare("SELECT vault_address, revoked_at FROM agent_sessions WHERE session_address = ?")
         .get(s) as { vault_address: string; revoked_at: number | null } | undefined;
       if (prior) throw new RegistryError("session_already_registered");
+      if (custody === "hosted") {
+        const k = this.db
+          .prepare(
+            "UPDATE hosted_session_keys SET registered_at = ? WHERE session_address = ? AND vault_address = ? AND registered_at IS NULL AND destroyed_at IS NULL",
+          )
+          .run(now(), s, v.vaultAddress);
+        if (Number(k.changes) !== 1) throw new RegistryError("hosted_key_not_prepared");
+      } else if (this.db.prepare("SELECT 1 FROM hosted_session_keys WHERE session_address = ?").get(s)) {
+        // a hosted key's address can never be registered as a local-plugin session
+        throw new RegistryError("session_already_registered");
+      }
       this.db
         .prepare(
-          "INSERT INTO agent_sessions (session_address, vault_address, runtime, custody, created_at) VALUES (?, ?, 'codex', 'local_plugin', ?)",
+          "INSERT INTO agent_sessions (session_address, vault_address, runtime, custody, created_at) VALUES (?, ?, ?, ?, ?)",
         )
-        .run(s, v.vaultAddress, now());
+        .run(s, v.vaultAddress, runtime, custody, now());
       return this.session(s) as AgentSession;
     });
   }
 
-  revokeSession(principal: string, sessionAddress: Address): AgentSession {
+  /**
+   * Stores a freshly generated hosted session key, sealed, as this tenant's pending Claude key. Any earlier
+   * pending (never registered) key of the vault is destroyed. Refused while a Claude session is active.
+   */
+  putPendingHostedKey(principal: string, k: SealedHostedKey): void {
+    this.tx(() => {
+      const t = this.activeTenant(principal);
+      const v = this.vaultForTenant(t.tenantId);
+      if (!v) throw new RegistryError("vault_not_registered");
+      if (addr(k.vaultAddress) !== v.vaultAddress) throw new RegistryError("vault_mismatch");
+      const s = addr(k.sessionAddress);
+      if (s === t.ownerAddress || s === v.vaultAddress) throw new RegistryError("invalid_session");
+      if (this.activeSessionForRuntime(v.vaultAddress, "claude"))
+        throw new RegistryError("active_session_exists");
+      this.db
+        .prepare(
+          "UPDATE hosted_session_keys SET ciphertext = '', iv = '', destroyed_at = ? WHERE vault_address = ? AND registered_at IS NULL AND destroyed_at IS NULL",
+        )
+        .run(now(), v.vaultAddress);
+      this.db
+        .prepare(
+          "INSERT INTO hosted_session_keys (session_address, vault_address, chain_id, kek_id, iv, ciphertext, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .run(s, v.vaultAddress, k.chainId, k.kekId, k.iv, k.ciphertext, now());
+    });
+  }
+
+  /** The vault's pending (prepared, not yet registered) hosted key, if any: address and chain only. */
+  pendingHostedKey(vault: Address): { sessionAddress: Address; chainId: number } | undefined {
+    const r = this.db
+      .prepare(
+        "SELECT session_address, chain_id FROM hosted_session_keys WHERE vault_address = ? AND registered_at IS NULL AND destroyed_at IS NULL",
+      )
+      .get(addr(vault)) as { session_address: string; chain_id: number } | undefined;
+    return r ? { sessionAddress: getAddress(r.session_address), chainId: Number(r.chain_id) } : undefined;
+  }
+
+  /** Deletes the tenant's pending (never activated) hosted key. Returns its address, or undefined if none. */
+  discardPendingHostedKey(principal: string): Address | undefined {
+    return this.tx(() => {
+      const v = this.vaultForPrincipal(principal);
+      const p = this.pendingHostedKey(v.vaultAddress);
+      if (!p) return undefined;
+      this.db
+        .prepare(
+          "UPDATE hosted_session_keys SET ciphertext = '', iv = '', destroyed_at = ? WHERE session_address = ? AND registered_at IS NULL AND destroyed_at IS NULL",
+        )
+        .run(now(), p.sessionAddress);
+      return p.sessionAddress;
+    });
+  }
+
+  /**
+   * The sealed key of an ACTIVE hosted session of exactly this vault; undefined for any other session
+   * (another vault's, a revoked one, a Codex one, a destroyed key).
+   */
+  hostedKeyFor(vault: Address, session: Address): SealedHostedKey | undefined {
+    const s = this.activeSessionOfVault(vault, session);
+    if (s?.custody !== "hosted") return undefined;
+    const r = this.db
+      .prepare(
+        "SELECT * FROM hosted_session_keys WHERE session_address = ? AND vault_address = ? AND registered_at IS NOT NULL AND destroyed_at IS NULL",
+      )
+      .get(s.sessionAddress, s.vaultAddress) as Record<string, unknown> | undefined;
+    if (!r) return undefined;
+    return {
+      sessionAddress: getAddress(String(r.session_address)),
+      vaultAddress: getAddress(String(r.vault_address)),
+      chainId: Number(r.chain_id),
+      kekId: String(r.kek_id),
+      iv: String(r.iv),
+      ciphertext: String(r.ciphertext),
+    };
+  }
+
+  /** The vault's active session of one runtime (at most one, by the unique index). */
+  activeSessionForRuntime(vault: Address, runtime: SessionRuntime): AgentSession | undefined {
+    const r = this.db
+      .prepare("SELECT * FROM agent_sessions WHERE vault_address = ? AND runtime = ? AND revoked_at IS NULL")
+      .get(addr(vault), runtime) as Record<string, unknown> | undefined;
+    return r && toSession(r);
+  }
+
+  /**
+   * Records an on-chain revocation. For a hosted session the sealed key is deleted in the same transaction;
+   * `hostedKey` reports that separately: "deleted" (by this call), "already_deleted", or "none" (Codex).
+   */
+  revokeSession(
+    principal: string,
+    sessionAddress: Address,
+  ): AgentSession & { hostedKey: "deleted" | "already_deleted" | "none" } {
     return this.tx(() => {
       const v = this.vaultForPrincipal(principal);
       const s = this.session(sessionAddress);
@@ -417,7 +585,17 @@ export class TenantRegistry {
       this.db
         .prepare("UPDATE agent_sessions SET revoked_at = ? WHERE session_address = ? AND revoked_at IS NULL")
         .run(now(), s.sessionAddress);
-      return this.session(s.sessionAddress) as AgentSession;
+      // a revoked hosted session's key is destroyed in the same transaction; it can never sign again
+      const k = this.db
+        .prepare(
+          "UPDATE hosted_session_keys SET ciphertext = '', iv = '', destroyed_at = ? WHERE session_address = ? AND destroyed_at IS NULL",
+        )
+        .run(now(), s.sessionAddress);
+      const exists = this.db
+        .prepare("SELECT 1 FROM hosted_session_keys WHERE session_address = ?")
+        .get(s.sessionAddress);
+      const hostedKey = Number(k.changes) === 1 ? "deleted" : exists ? "already_deleted" : "none";
+      return { ...(this.session(s.sessionAddress) as AgentSession), hostedKey };
     });
   }
 
@@ -457,6 +635,8 @@ const UNIQUE_CODES: Record<string, string> = {
   "vaults.deploy_tx": "deploy_tx_already_registered",
   "agent_sessions.session_address": "session_already_registered",
   "agent_sessions.vault_address, agent_sessions.runtime": "active_session_exists",
+  "hosted_session_keys.session_address": "session_already_registered",
+  "hosted_session_keys.vault_address": "hosted_key_conflict",
   "owner_challenges.nonce": "challenge_conflict",
 };
 export function uniqueConflict(e: unknown): RegistryError | undefined {
@@ -492,8 +672,8 @@ function toSession(r: Record<string, unknown>): AgentSession {
   return {
     sessionAddress: getAddress(String(r.session_address)),
     vaultAddress: getAddress(String(r.vault_address)),
-    runtime: "codex",
-    custody: "local_plugin",
+    runtime: String(r.runtime) === "claude" ? "claude" : "codex",
+    custody: String(r.custody) === "hosted" ? "hosted" : "local_plugin",
     keystoreRef: r.keystore_ref ? String(r.keystore_ref) : null,
     createdAt: Number(r.created_at),
     revokedAt: r.revoked_at === null || r.revoked_at === undefined ? null : Number(r.revoked_at),

@@ -11,6 +11,7 @@ import {
   AEVUM_POLICY_VAULT_INPUTS,
   type BoundaryRpc,
   createLiveSigningBoundary,
+  hostedSessionSigner,
   keystoreSessionSigner,
   type RuntimeExpectation,
   SigningBoundaryRefusal,
@@ -280,5 +281,82 @@ describe("M1 negative: H2 refuses every identity mismatch before signing", () =>
         ),
       }),
     ).toThrow();
+  });
+});
+
+describe("Option B: the hosted Claude signer passes the same H2 boundary before EVERY signature", () => {
+  /** Counts the boundary's own fresh RPC reads (eth_chainId, eth_getCode, immutables, ...). */
+  const counting = () => {
+    const inner = rpc();
+    const calls: string[] = [];
+    return {
+      calls,
+      rpc: {
+        request: (a: { method: string; params?: unknown[] }) => {
+          calls.push(a.method);
+          return inner.request(a);
+        },
+      },
+    };
+  };
+  const hosted = (o: { boundary?: boolean; live?: boolean; vault?: Address; rpc?: BoundaryRpc } = {}) => {
+    const pk = generatePrivateKey();
+    const address = privateKeyToAccount(pk).address;
+    const vault = o.vault ?? vaultA;
+    const s = hostedSessionSigner(pk, {
+      expectedAddress: address,
+      policy: { ...policy(vault), ...(o.live === false ? { liveSigningEnabledFor: undefined } : {}) },
+      forbiddenAddresses: [ownerA.address],
+      ...(o.boundary === false
+        ? {}
+        : {
+            liveBoundary: createLiveSigningBoundary({
+              rpc: o.rpc ?? rpc(),
+              expectedSigner: address,
+              expectation: tenantPolicyVaultExpectation({ vault: vaultA, owner: ownerA.address }),
+              timeoutMs: 2000,
+            }),
+          }),
+    });
+    return s.account as LocalAccount;
+  };
+
+  it("signs a tier-0 pay to the tenant vault, re-reading the chain for each signature", async () => {
+    const c = counting();
+    const a = hosted({ rpc: c.rpc });
+    await expect(a.signTransaction(tx(vaultA))).resolves.toMatch(/^0x/);
+    const first = c.calls.length;
+    expect(c.calls).toContain("eth_chainId");
+    expect(c.calls).toContain("eth_getCode");
+    await expect(a.signTransaction(tx(vaultA))).resolves.toMatch(/^0x/);
+    expect(c.calls.length).toBe(first * 2); // no cached evidence: the full check runs again
+  });
+  it("no boundary on Aevum -> boundary_missing, before the key is used", async () => {
+    expect((await refusal(hosted({ boundary: false }).signTransaction(tx(vaultA)))).code).toBe(
+      "boundary_missing",
+    );
+  });
+  it("live signing not enabled for 44005 -> refused", async () => {
+    await expect(hosted({ live: false }).signTransaction(tx(vaultA))).rejects.toBeInstanceOf(
+      SigningPolicyViolation,
+    );
+  });
+  it("tampered vault runtime -> code_mismatch", async () => {
+    const test = createTestClient({ mode: "anvil", transport: http(rpcUrl) });
+    const original = await code(vaultA);
+    const b = hexToBytes(original);
+    b[100] = (b[100] as number) ^ 0xff;
+    await test.setCode({ address: vaultA, bytecode: toHex(b) });
+    try {
+      expect((await refusal(hosted().signTransaction(tx(vaultA)))).code).toBe("code_mismatch");
+    } finally {
+      await test.setCode({ address: vaultA, bytecode: original });
+    }
+  });
+  it("another destination than the bound vault -> refused by the pay-only policy before the boundary", async () => {
+    await expect(hosted().signTransaction(tx(vaultB))).rejects.toBeInstanceOf(SigningPolicyViolation);
+  });
+  it("a hosted signer configured for another vault refuses to load", async () => {
+    expect((await refusal(() => hosted({ vault: vaultB }))).code).toBe("vault_not_pinned");
   });
 });

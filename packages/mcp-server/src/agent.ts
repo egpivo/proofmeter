@@ -56,6 +56,7 @@ import { AuditStore } from "./audit-store.js";
 import { assertKnownCapability, type ProofmeterCapability, usesPaymentJournal } from "./capability.js";
 import { DEFAULT_FINALITY, type FinalityPolicy, finalHead, isFinalCanonical } from "./finality.js";
 import { type JournalRow, LeaseLostError, PaymentJournal, UnresolvedExistsError } from "./journal.js";
+import type { SignatureFuse } from "./signature-fuse.js";
 import type { SessionSigner } from "./signer.js";
 import { SigningBoundaryRefusal } from "./signing-boundary.js";
 
@@ -102,6 +103,18 @@ export interface AgentOptions {
    * before signing, so an unexpectedly successful simulation cannot proceed to signing once it is spent.
    */
   maxSignatures?: number;
+  /**
+   * Persistent per-session fuse (hosted signer): checked and counted right where `maxSignatures` is, but
+   * survives restarts. Never a substitute for the on-chain caps.
+   */
+  signatureFuse?: SignatureFuse;
+  /**
+   * Hosted runtime with a hard per-invocation outbound request limit (Cloudflare Workers): signing is refused
+   * (nothing signed, nothing consumed) unless at least `reserveForSigning` outbound requests remain for
+   * preparing, boundary-checking and broadcasting the transaction. Steps after the broadcast that run out of
+   * budget leave the payment pending with its original requestId/txHash for recover_payment.
+   */
+  requestBudget?: { remaining(): number; readonly reserveForSigning: number };
   /**
    * P1: before signing, ask the Provider (GET /v1/approvals/:requestId) whether this payment needs the
    * Owner's approval. The SERVER's configuration decides (off by default: autonomous payment); this
@@ -857,9 +870,21 @@ export class ProofMeterAgent {
 
     // 6. sign locally, derive the hash from the signed bytes, persist it BEFORE broadcasting
     if (this.leaseLost) refuse("session_busy", "signing", "payment lease lost before signing");
+    if (this.o.requestBudget && this.o.requestBudget.remaining() < this.o.requestBudget.reserveForSigning)
+      refuse(
+        "request_budget_exhausted",
+        "signing",
+        `fewer than ${this.o.requestBudget.reserveForSigning} outbound requests left in this invocation; retry`,
+      );
     if (this.o.maxSignatures !== undefined && this.signatures >= this.o.maxSignatures)
       refuse("signature_budget_exhausted", "signing", `limit ${this.o.maxSignatures} per process`);
     this.signatures++; // counted before signing is attempted (conservative)
+    if (this.o.signatureFuse && !this.o.signatureFuse.consume())
+      refuse(
+        "signature_budget_exhausted",
+        "signing",
+        `persistent limit ${this.o.signatureFuse.limit} signatures for this session`,
+      );
     const wallet = createWalletClient({
       account: signer.account,
       chain: chainFor(cfg),
@@ -959,7 +984,7 @@ export class ProofMeterAgent {
 
     // 8-10. confirm, verify, claim: the same state machine reconciliation uses
     ctx.stage = "confirmation";
-    const out = await this.advance(q.requestId, this.o.receiptTimeoutMs ?? 60_000);
+    const out = await this.advanceOrPending(q.requestId, this.o.receiptTimeoutMs ?? 60_000);
     if (out) return { ...out, recovered: ctx.retry === true };
     throw this.unresolvedError(this.journal.get(q.requestId) as JournalRow);
   }
@@ -1008,7 +1033,7 @@ export class ProofMeterAgent {
           transactionState: row.state,
         });
       // signed / broadcast_unknown / pending / confirmed / reverted / rpc_verified: read-only reconciliation
-      const out = await this.advance(row.requestId, 0, true);
+      const out = await this.advanceOrPending(row.requestId, 0);
       if (out) return { ...out, recovered: true };
       throw this.unresolvedError(this.journal.get(row.requestId) as JournalRow);
     });
@@ -1148,6 +1173,31 @@ export class ProofMeterAgent {
         : "payment outcome not final; do not submit another payment",
       { requestId: row.requestId, txHash: row.txHash, transactionState: row.state },
     );
+  }
+
+  /**
+   * advance() for a row that is already signed: an RPC, explorer or request-budget failure while confirming,
+   * verifying or claiming never surfaces as a bare error. The journal row is left as it stands and the caller
+   * gets the structured pending outcome with the original requestId and txHash (recover, never re-pay).
+   */
+  private async advanceOrPending(requestId: string, waitMs: number) {
+    try {
+      return await this.advance(requestId, waitMs, true);
+    } catch (e) {
+      if (e instanceof PaymentRefused) throw e;
+      const row = this.journal.get(requestId) as JournalRow;
+      this.record({
+        stage: "confirmation",
+        outcome: "pending",
+        reason: "confirmation_interrupted",
+        detail: redact(safeMessage(e)),
+        txHash: row.txHash as Hex,
+        serviceId: row.serviceId,
+        requestId: row.requestId,
+        amountRaw: row.amountRaw,
+      });
+      throw this.unresolvedError(row);
+    }
   }
 
   /** Drives one journal row forward until it is delivered, terminal, or cannot progress now. */

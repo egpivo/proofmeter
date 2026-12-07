@@ -32,6 +32,11 @@ export interface AuthConfig {
   clientIds: ReadonlySet<string>;
   /** Seconds since epoch (injectable for tests). */
   now?: () => number;
+  /**
+   * Scope named in 401/403 challenges (MCP Scope Selection Strategy: clients request the challenged scope).
+   * Default proofmeter.read; "proofmeter.read proofmeter.pay" while hosted payments are enabled.
+   */
+  challengeScope?: string;
 }
 
 export interface VerifiedIdentity {
@@ -63,7 +68,7 @@ export function challenge(
 
 const invalidToken = (cfg: AuthConfig, internal: string) =>
   new RemoteError(401, "invalid_token", internal, {
-    "WWW-Authenticate": challenge(cfg, "invalid_token", REQUIRED_SCOPE),
+    "WWW-Authenticate": challenge(cfg, "invalid_token", cfg.challengeScope ?? REQUIRED_SCOPE),
   });
 
 const BEARER_RE = /^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/;
@@ -146,7 +151,7 @@ export async function verifyAccessToken(token: string, cfg: AuthConfig): Promise
   }
   if (!scopes.has(REQUIRED_SCOPE))
     throw new RemoteError(403, "insufficient_scope", "scope lacks proofmeter.read", {
-      "WWW-Authenticate": challenge(cfg, "insufficient_scope", REQUIRED_SCOPE),
+      "WWW-Authenticate": challenge(cfg, "insufficient_scope", cfg.challengeScope ?? REQUIRED_SCOPE),
     });
   return { principal: `${iss}|${sub}`, issuer: iss, subject: sub, scopes, clientId: cid, expiresAt: exp };
 }

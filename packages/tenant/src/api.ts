@@ -4,6 +4,7 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import { type Address, getAddress, isAddress, type PublicClient } from "viem";
 import { type AuthConfig, AuthError, verifyAccessToken } from "./auth.js";
 import { registerCors } from "./cors.js";
+import type { HostedKeyStore } from "./hosted-keys.js";
 import type { VaultIndexers } from "./indexers.js";
 import { POLICY_VAULT_CREATION_CODE } from "./policy-vault-creation.generated.js";
 import { RegistryError, type TenantRegistry, type VaultRecord } from "./registry.js";
@@ -52,6 +53,11 @@ export interface TenantApiOptions {
    * rejects intents of their own vault; nobody else can. Absent: the /api/approvals routes answer 404.
    */
   approvals?: OwnerApprovalPort;
+  /**
+   * Option B hosted Claude session signer: the hosted key store (KEK from a deployment secret). Absent
+   * (the default): /api/hosted-session/* answer 404 hosted_signer_disabled and no key is ever generated.
+   */
+  hostedKeys?: Pick<HostedKeyStore, "generate">;
 }
 
 /** The ApprovalStore operations the Tenant API uses (see @proofmeter/shared/node ApprovalStore). */
@@ -124,6 +130,13 @@ const STATUS: Record<string, number> = {
   conflict: 409,
   vault_suspended: 409,
   intent_not_found: 404,
+  hosted_signer_disabled: 404,
+  hosted_key_not_prepared: 409,
+  hosted_key_conflict: 409,
+  deployment_unverified: 503,
+  vault_mismatch: 409,
+  invalid_session: 400,
+  chain_mismatch: 409,
 };
 
 /**
@@ -327,7 +340,67 @@ export function buildTenantApi(o: TenantApiOptions): FastifyInstance {
       throw new RegistryError("not_revoked_on_chain", "send revokeSession from your Owner wallet first");
     const rec = o.registry.revokeSession(p, own.sessionAddress);
     await invalidateOps(rec.vaultAddress); // T3
-    return { session: rec.sessionAddress, revokedAt: rec.revokedAt };
+    // separate outcomes: the on-chain revocation (verified above), the registry record, the hosted key
+    return {
+      session: rec.sessionAddress,
+      revokedOnChain: true,
+      revokedAt: rec.revokedAt,
+      runtime: rec.runtime,
+      hostedKey: rec.hostedKey,
+    };
+  });
+
+  // ---------------------------------------------------------------- Option B: hosted Claude session
+  // Off unless the deployment configures a hosted key store (HOSTED_SIGNER_KEK). The Owner never sends
+  // or receives a key: prepare generates the session key server side and returns only its address; the
+  // Owner then calls PolicyVault.createSession for that address from their own wallet, with their own
+  // caps, expiry and allowlist; register verifies that on chain and activates the Claude session.
+  app.post("/api/hosted-session/prepare", async (req) => {
+    if (!o.hostedKeys) throw new RegistryError("hosted_signer_disabled");
+    const p = principal(req);
+    const v = o.registry.vaultForPrincipal(p);
+    if (v.suspendedAt !== null) throw new RegistryError("deployment_unverified");
+    const sealed = await o.hostedKeys.generate(v.vaultAddress, o.cfg.chainId);
+    o.registry.putPendingHostedKey(p, sealed);
+    return {
+      runtime: "claude",
+      sessionAddress: sealed.sessionAddress,
+      vault: v.vaultAddress,
+      chainId: o.cfg.chainId,
+      next: "From your Owner wallet call PolicyVault.createSession for this address with the caps, expiry and services you allow Claude, then call /api/hosted-session/register.",
+    };
+  });
+  app.post("/api/hosted-session/register", async (req) => {
+    if (!o.hostedKeys) throw new RegistryError("hosted_signer_disabled");
+    const p = principal(req);
+    const v = o.registry.vaultForPrincipal(p);
+    const s = str(body(req).sessionAddress, "sessionAddress");
+    if (!isAddress(s)) throw new RegistryError("invalid_address");
+    const pending = o.registry.pendingHostedKey(v.vaultAddress);
+    if (pending?.sessionAddress !== getAddress(s)) throw new RegistryError("hosted_key_not_prepared");
+    // exact chain: the key was sealed for this deployment's chain, and the RPC really is that chain
+    if (pending.chainId !== o.cfg.chainId) throw new RegistryError("chain_mismatch");
+    const rpcChain = await o.client.getChainId().catch(() => {
+      throw new ChainUnavailableError("chain read failed");
+    });
+    if (rpcChain !== o.cfg.chainId) throw new RegistryError("chain_mismatch");
+    await verifySessionOnChain(o.client, { vault: v.vaultAddress, session: getAddress(s), serviceId });
+    const rec = o.registry.registerSession(p, getAddress(s), "claude");
+    await invalidateOps(rec.vaultAddress);
+    return {
+      session: rec.sessionAddress,
+      vault: rec.vaultAddress,
+      runtime: rec.runtime,
+      custody: rec.custody,
+    };
+  });
+
+  /** Deletes the caller's prepared but never activated hosted key (an active session is revoked instead). */
+  app.post("/api/hosted-session/discard", async (req) => {
+    if (!o.hostedKeys) throw new RegistryError("hosted_signer_disabled");
+    const discarded = o.registry.discardPendingHostedKey(principal(req));
+    if (!discarded) throw new RegistryError("hosted_key_not_prepared");
+    return { sessionAddress: discarded, hostedKey: "deleted" };
   });
 
   /** Codex plugin descriptor for the caller's own active session (no secrets: addresses only). */
@@ -335,7 +408,7 @@ export function buildTenantApi(o: TenantApiOptions): FastifyInstance {
     const p = principal(req);
     const t = o.registry.activeTenant(p);
     const v = o.registry.vaultForPrincipal(p);
-    const s = o.registry.sessionsForVault(v.vaultAddress).find((x) => x.revokedAt === null);
+    const s = o.registry.activeSessionForRuntime(v.vaultAddress, "codex");
     if (!s) throw new RegistryError("session_not_found");
     return {
       schema: "proofmeter.codex-session/v2",
@@ -410,7 +483,8 @@ export function buildTenantApi(o: TenantApiOptions): FastifyInstance {
     let ops = opsByVault.get(v.vaultAddress)?.api;
     if (!ops) {
       const labels: Record<string, string> = {};
-      for (const s of o.registry.sessionsForVault(v.vaultAddress)) labels[s.sessionAddress] = "Codex";
+      for (const s of o.registry.sessionsForVault(v.vaultAddress))
+        labels[s.sessionAddress] = s.runtime === "claude" ? "Claude" : "Codex";
       ops = buildOpsApi({
         cfg: o.indexers.cfgFor(v.vaultAddress, v.deployBlock),
         publicClient: o.client,

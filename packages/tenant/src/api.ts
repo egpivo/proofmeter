@@ -1,5 +1,11 @@
 import { buildOpsApi } from "@proofmeter/ops-indexer";
-import { DEMO_SERVICE_ID, FixedWindowLimiter, type IntentView, type NetworkConfig } from "@proofmeter/shared";
+import {
+  DEMO_SERVICE_ID,
+  FixedWindowLimiter,
+  type IntentView,
+  type NetworkConfig,
+  policyVaultAbi,
+} from "@proofmeter/shared";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { type Address, getAddress, isAddress, type PublicClient } from "viem";
 import { type AuthConfig, AuthError, verifyAccessToken } from "./auth.js";
@@ -132,6 +138,8 @@ const STATUS: Record<string, number> = {
   intent_not_found: 404,
   hosted_signer_disabled: 404,
   hosted_key_not_prepared: 409,
+  hosted_key_pending: 409,
+  hosted_key_on_chain: 409,
   hosted_key_conflict: 409,
   deployment_unverified: 503,
   vault_mismatch: 409,
@@ -360,6 +368,8 @@ export function buildTenantApi(o: TenantApiOptions): FastifyInstance {
     const p = principal(req);
     const v = o.registry.vaultForPrincipal(p);
     if (v.suspendedAt !== null) throw new RegistryError("deployment_unverified");
+    // never replace a pending key implicitly: GET /api/hosted-session/pending resumes it
+    if (o.registry.pendingHostedKey(v.vaultAddress)) throw new RegistryError("hosted_key_pending");
     const sealed = await o.hostedKeys.generate(v.vaultAddress, o.cfg.chainId);
     o.registry.putPendingHostedKey(p, sealed);
     return {
@@ -395,12 +405,67 @@ export function buildTenantApi(o: TenantApiOptions): FastifyInstance {
     };
   });
 
-  /** Deletes the caller's prepared but never activated hosted key (an active session is revoked instead). */
+  /** Public on-chain facts about a pending hosted key's address (read-only; fails closed if unreadable). */
+  const pendingChainState = async (vault: Address, session: Address) => {
+    try {
+      const [s, balance, block] = await Promise.all([
+        o.client.readContract({
+          address: vault,
+          abi: policyVaultAbi,
+          functionName: "getSession",
+          args: [session],
+        }),
+        o.client.getBalance({ address: session }),
+        o.client.getBlock(),
+      ]);
+      const createdOnChain = s.generation > 0n;
+      return {
+        createdOnChain,
+        revoked: s.revoked,
+        expiry: Number(s.expiry),
+        authorized: createdOnChain && !s.revoked && block.timestamp < BigInt(s.expiry),
+        nativeBalanceWei: balance.toString(),
+      };
+    } catch {
+      throw new ChainUnavailableError("chain read failed");
+    }
+  };
+
+  /** The caller's pending (prepared, not registered) hosted key, so onboarding can resume in any browser. */
+  app.get("/api/hosted-session/pending", async (req) => {
+    if (!o.hostedKeys) throw new RegistryError("hosted_signer_disabled");
+    const v = o.registry.vaultForPrincipal(principal(req));
+    const p = o.registry.pendingHostedKey(v.vaultAddress);
+    if (!p) return { pending: null };
+    return {
+      pending: {
+        sessionAddress: p.sessionAddress,
+        chainId: p.chainId,
+        onChain: await pendingChainState(v.vaultAddress, p.sessionAddress),
+      },
+    };
+  });
+
+  /**
+   * Deletes the caller's prepared but never activated hosted key (an active session is revoked instead).
+   * Once the address was created on chain or holds gas, deleting its key needs the Owner's explicit
+   * acknowledgement ({ acknowledgeOnChain: true }): an authorized session should also be revoked, and gas
+   * sent to it becomes unrecoverable.
+   */
   app.post("/api/hosted-session/discard", async (req) => {
     if (!o.hostedKeys) throw new RegistryError("hosted_signer_disabled");
+    const v = o.registry.vaultForPrincipal(principal(req));
+    const p = o.registry.pendingHostedKey(v.vaultAddress);
+    if (!p) throw new RegistryError("hosted_key_not_prepared");
+    const onChain = await pendingChainState(v.vaultAddress, p.sessionAddress);
+    if ((onChain.createdOnChain || onChain.nativeBalanceWei !== "0") && body(req).acknowledgeOnChain !== true)
+      throw new RegistryError(
+        "hosted_key_on_chain",
+        "this address was created on chain or holds gas; discard only with acknowledgeOnChain",
+      );
     const discarded = o.registry.discardPendingHostedKey(principal(req));
-    if (!discarded) throw new RegistryError("hosted_key_not_prepared");
-    return { sessionAddress: discarded, hostedKey: "deleted" };
+    if (discarded !== p.sessionAddress) throw new RegistryError("hosted_key_not_prepared");
+    return { sessionAddress: discarded, hostedKey: "deleted", onChain };
   });
 
   /** Codex plugin descriptor for the caller's own active session (no secrets: addresses only). */

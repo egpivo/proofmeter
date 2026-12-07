@@ -114,12 +114,14 @@ describe("registry: independent Codex and Claude sessions on one vault", () => {
     expect(code(() => reg.revokeSession(B.p, codex.sessionAddress))).toBe("session_not_found");
   });
 
-  it("a new prepare destroys the earlier unregistered key; prepare is refused while Claude is active", async () => {
+  it("a new prepare never replaces a pending key; only an explicit discard does; refused while Claude is active", async () => {
     const s1 = await keys.generate(A.vault as Address, 44005);
     reg.putPendingHostedKey(A.p, s1);
     const s2 = await keys.generate(A.vault as Address, 44005);
+    expect(code(() => reg.putPendingHostedKey(A.p, s2))).toBe("hosted_key_pending");
+    expect(reg.pendingHostedKey(getAddress(A.vault))?.sessionAddress).toBe(s1.sessionAddress);
+    expect(reg.discardPendingHostedKey(A.p)).toBe(s1.sessionAddress);
     reg.putPendingHostedKey(A.p, s2);
-    expect(reg.pendingHostedKey(getAddress(A.vault))?.sessionAddress).toBe(s2.sessionAddress);
     expect(code(() => reg.registerSession(A.p, s1.sessionAddress, "claude"))).toBe("hosted_key_not_prepared");
     reg.registerSession(A.p, s2.sessionAddress, "claude");
     const s3 = await keys.generate(A.vault as Address, 44005);

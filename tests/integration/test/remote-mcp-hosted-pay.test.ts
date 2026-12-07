@@ -776,6 +776,17 @@ describe("Option B: hosted Claude session signer", () => {
     // a new key can be provisioned, but activation checks the exact chain, and a pending key can be discarded
     const prep = await api("POST", "/api/hosted-session/prepare", "alice");
     expect(prep.status).toBe(200);
+    // resume: a second prepare (refresh, another browser) never replaces the pending key; the lookup returns it
+    expect((await api("POST", "/api/hosted-session/prepare", "alice")).json.error).toBe("hosted_key_pending");
+    const pend = await api("GET", "/api/hosted-session/pending", "alice");
+    expect(pend.json.pending.sessionAddress).toBe(prep.json.sessionAddress);
+    expect(pend.json.pending.onChain).toMatchObject({
+      createdOnChain: false,
+      authorized: false,
+      nativeBalanceWei: "0",
+    });
+    expect((await api("GET", "/api/hosted-session/pending", "viewer")).status).toBe(403);
+    expect((await api("GET", "/api/hosted-session/pending", "bob")).json.pending).toBeNull();
     const other = buildTenantApi({
       registry,
       auth: { issuer: ISS, audience: AUD, jwks: (async () => pub) as never },
@@ -795,8 +806,18 @@ describe("Option B: hosted Claude session signer", () => {
     });
     expect(wrongChain.json().error).toBe("chain_mismatch");
     await other.close();
-    const d = await api("POST", "/api/hosted-session/discard", "alice");
-    expect(d.json).toEqual({ sessionAddress: prep.json.sessionAddress, hostedKey: "deleted" });
+    // a funded pending address is never discarded without the Owner's explicit acknowledgement
+    await test().setBalance({ address: prep.json.sessionAddress, value: 10n ** 15n });
+    const refused = await api("POST", "/api/hosted-session/discard", "alice");
+    expect(refused.status).toBe(409);
+    expect(refused.json.error).toBe("hosted_key_on_chain");
+    expect((await api("GET", "/api/hosted-session/pending", "alice")).json.pending.sessionAddress).toBe(
+      prep.json.sessionAddress,
+    );
+    const d = await api("POST", "/api/hosted-session/discard", "alice", { acknowledgeOnChain: true });
+    expect(d.json).toMatchObject({ sessionAddress: prep.json.sessionAddress, hostedKey: "deleted" });
+    expect(d.json.onChain.nativeBalanceWei).toBe(String(10n ** 15n));
+    expect((await api("GET", "/api/hosted-session/pending", "alice")).json.pending).toBeNull();
     expect((await api("POST", "/api/hosted-session/discard", "alice")).json.error).toBe(
       "hosted_key_not_prepared",
     );

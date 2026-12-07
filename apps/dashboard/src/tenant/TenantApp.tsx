@@ -760,7 +760,9 @@ function CodexSetup(props: { api: TenantApi; active: string | undefined }) {
 export type ApprovalQueue =
   | { state: "loading" }
   | { state: "ok"; waiting: number }
-  | { state: "unavailable" };
+  | { state: "unavailable" }
+  /** This deployment has no approval queue (the route answers 404): no claim about approvals is made. */
+  | { state: "disabled" };
 export function useWaitingApprovals(api: TenantApi, enabled: boolean): ApprovalQueue {
   const [q, setQ] = useState<ApprovalQueue>({ state: "loading" });
   useEffect(() => {
@@ -773,8 +775,13 @@ export function useWaitingApprovals(api: TenantApi, enabled: boolean): ApprovalQ
           if (live)
             setQ({ state: "ok", waiting: r.intents.filter((i) => i.status === "awaiting_approval").length });
         })
-        .catch(() => {
-          if (live) setQ({ state: "unavailable" });
+        .catch((e: unknown) => {
+          if (!live) return;
+          setQ(
+            e instanceof TenantApiError && e.status === 404
+              ? { state: "disabled" }
+              : { state: "unavailable" },
+          );
         });
     load();
     const t = setInterval(load, 10_000);
@@ -957,7 +964,7 @@ export function OwnerDashboard(props: {
       registry={me.sessions}
       suspended={me.vault?.suspended ?? null}
       extraCount={waiting}
-      approvalState={queue.state === "ok" ? "checked" : queue.state}
+      approvalState={queue.state === "ok" ? "checked" : queue.state === "disabled" ? undefined : queue.state}
       attentionExtra={
         queue.state === "unavailable" ? (
           <Notice tone="warn" title="Approval status unavailable">

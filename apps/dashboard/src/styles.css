@@ -800,11 +800,10 @@
     .blocks {
       grid-template-columns: minmax(0, 1fr);
     }
+    /* two columns: time | source tag, then event | link (the on-/off-chain tag is never hidden) */
     ol.timeline li {
-      grid-template-columns: 150px minmax(0, 1fr) auto;
-    }
-    ol.timeline li .tagcell {
-      display: none;
+      grid-template-columns: minmax(0, 1fr) auto;
+      row-gap: 2px;
     }
   }
   @media (max-width: 640px) {
@@ -848,9 +847,6 @@
     }
     ol.timeline li {
       grid-template-columns: minmax(0, 1fr) auto;
-    }
-    ol.timeline .when {
-      grid-column: 1 / -1;
     }
     dl.kv,
     .card dl {

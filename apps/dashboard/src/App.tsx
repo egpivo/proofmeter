@@ -12,7 +12,7 @@ import {
   SettingsSection,
   useOpsData,
 } from "./dashboard.js";
-import { PageHead, Shell, type Tab, useHashTab, VaultIdentity } from "./ui.js";
+import { Notice, PageHead, Shell, type Tab, useHashTab, VaultIdentity } from "./ui.js";
 
 export { canOfferRevoke } from "./dashboard.js";
 
@@ -79,38 +79,50 @@ export function VaultDashboard(props: {
       identity={<VaultIdentity network={n?.name} chainId={n?.chainId} vault={n?.vault} />}
     >
       {props.banner}
+      {props.suspended && (
+        <Notice tone="bad" alert title="Hosted payments are paused">
+          This vault's deployment failed re-verification ({props.suspended}). Vault data may be unavailable
+          until it is resolved.
+        </Notice>
+      )}
+      {tab === "governance" && (
+        <PageHead
+          title="Governance"
+          sub="The rules every agent payment must pass. They are enforced by the PolicyVault contract, not by this Dashboard."
+        />
+      )}
+      {tab === "agents" && (
+        <PageHead
+          title="Agents & Sessions"
+          sub="Each agent pays with its own session key, inside limits the vault enforces on chain."
+        />
+      )}
+      {/* Owner panels stay mounted across sections and independent of /ops, so an in-flight wallet action
+          (e.g. Claude createSession) keeps its state and approvals stay reachable when vault data is down. */}
+      {props.approvals && <div hidden={tab !== "governance"}>{props.approvals}</div>}
+      {props.integrations && <div hidden={tab !== "agents"}>{props.integrations}</div>}
       {!data ? (
-        <>
-          {tab === "agents" && props.integrations}
-          <OpsState error={error} loading />
-        </>
+        <OpsState error={error} loading />
       ) : (
         <>
           {error && (
-            <p className="err small" role="status">
-              Last refresh failed: {error}. Showing the previous data.
-            </p>
+            <Notice tone="warn" alert title="Vault data is not current">
+              Last refresh failed: {error}. Showing the previous data; it is retried every 15 seconds.
+            </Notice>
           )}
           {tab === "activity" ? (
             <ActivitySection d={data} />
           ) : tab === "governance" ? (
-            <GovernanceSection d={data} approvals={props.approvals} />
+            <GovernanceSection d={data} />
           ) : tab === "agents" ? (
-            <>
-              <PageHead
-                title="Agents & Sessions"
-                sub="Each agent pays with its own session key, inside limits the vault enforces on chain."
-              />
-              {props.integrations}
-              <SessionsSection
-                d={data}
-                readOnly={props.readOnly}
-                registry={props.registry}
-                onRevoked={props.onRevoked}
-                refresh={refresh}
-                after={props.sessionsAfter}
-              />
-            </>
+            <SessionsSection
+              d={data}
+              readOnly={props.readOnly}
+              registry={props.registry}
+              onRevoked={props.onRevoked}
+              refresh={refresh}
+              after={props.sessionsAfter}
+            />
           ) : tab === "settings" ? (
             <SettingsSection d={data} access={access} extra={props.settingsExtra} />
           ) : (
@@ -121,6 +133,7 @@ export function VaultDashboard(props: {
               extraCount={props.extraCount}
               approvalState={props.approvalState}
               suspended={props.suspended}
+              stale={!!error}
             />
           )}
         </>

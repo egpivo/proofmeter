@@ -362,12 +362,16 @@ export function Shell(props: {
   );
   return (
     <SidebarProvider>
-      <a
-        href="#main"
+      <button
+        type="button"
+        onClick={() => {
+          // a button, not href="#main": the URL hash selects the section and must not change
+          document.getElementById("main")?.focus();
+        }}
         className="fixed start-44 z-50 -translate-y-52 bg-primary px-4 py-2 font-medium text-primary-foreground text-sm no-underline shadow-sm transition focus:translate-y-3"
       >
         Skip to main content
-      </a>
+      </button>
       {nav && (
         <Sidebar collapsible="icon">
           <SidebarHeader>

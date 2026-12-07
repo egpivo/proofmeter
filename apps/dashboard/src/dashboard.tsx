@@ -99,6 +99,8 @@ export function StatusSummary(props: {
   suspended?: string | null;
   /** Owner only. Undefined: this view cannot see an approval queue, so it says nothing about one. */
   approvalState?: "loading" | "checked" | "unavailable";
+  /** The last refresh failed: the figures are from an earlier read. */
+  stale?: boolean;
 }) {
   const { overview: o, sessions } = props.d;
   const tok = tokFmt(o.network.tokenDecimals);
@@ -116,6 +118,8 @@ export function StatusSummary(props: {
         <div className="value">
           {props.suspended ? (
             <Badge tone="bad">Paused</Badge>
+          ) : props.stale ? (
+            <Badge tone="warn">Not current</Badge>
           ) : stale ? (
             <Badge tone="warn">Index stopped</Badge>
           ) : (
@@ -125,7 +129,9 @@ export function StatusSummary(props: {
         <div className="sub">
           {props.suspended
             ? `Deployment re-verification failed (${props.suspended}).`
-            : `PolicyVault limits apply to every payment. Read at block ${o.onchain.readAtBlock}.`}
+            : props.stale
+              ? `Last successful read at block ${o.onchain.readAtBlock}; the latest refresh failed.`
+              : `PolicyVault limits apply to every payment. Read at block ${o.onchain.readAtBlock}.`}
         </div>
       </div>
       <div>
@@ -151,6 +157,8 @@ export function StatusSummary(props: {
         <div className="value">
           {props.approvalState === "unavailable" ? (
             <Badge tone="warn">{props.attention > 0 ? `${props.attention}+` : "Unknown"}</Badge>
+          ) : props.attention === 0 && props.approvalState === "loading" ? (
+            <Badge tone="neutral">Checking</Badge>
           ) : props.attention === 0 ? (
             <Badge tone="ok">Nothing</Badge>
           ) : (
@@ -203,6 +211,7 @@ export function OverviewSection(props: {
   extraCount?: number;
   approvalState?: "loading" | "checked" | "unavailable";
   suspended?: string | null;
+  stale?: boolean;
 }) {
   const { d } = props;
   const dec = d.overview.network.tokenDecimals;
@@ -217,6 +226,7 @@ export function OverviewSection(props: {
         attention={props.attention.length + (props.extraCount ?? 0)}
         approvalState={props.approvalState}
         suspended={props.suspended}
+        stale={props.stale}
       />
       <AttentionPanel items={props.attention} extra={props.attentionExtra} />
       <TimelineBlock t={d.timeline} decimals={dec} limit={5} title="Recent activity" />
@@ -288,16 +298,11 @@ export function SessionLimitsTable(props: { d: DashboardData }) {
   );
 }
 
-export function GovernanceSection(props: { d: DashboardData; approvals?: ReactNode }) {
+export function GovernanceSection(props: { d: DashboardData }) {
   const { d } = props;
   const dec = d.overview.network.tokenDecimals;
   return (
     <>
-      <PageHead
-        title="Governance"
-        sub="The rules every agent payment must pass. They are enforced by the PolicyVault contract, not by this Dashboard."
-      />
-      {props.approvals}
       <div className="blocks">
         <BudgetBarBlock b={d.visuals.budget} decimals={dec} />
         <VelocityGauge v={d.visuals.velocity} decimals={dec} />
@@ -666,7 +671,10 @@ export function OpsState(props: { error?: string; loading: boolean }) {
     return (
       <Notice tone="bad" alert title="Vault data is unavailable">
         <p>{props.error}</p>
-        <p className="muted small">It is retried every 15 seconds. Nothing has changed on chain.</p>
+        <p className="muted small">
+          It is retried every 15 seconds. This read error did not change anything on chain; the vault keeps
+          enforcing its limits.
+        </p>
       </Notice>
     );
   if (props.loading) return <p className="muted">Loading vault data…</p>;

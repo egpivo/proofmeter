@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it } from "vitest";
 import { type ApprovalQueue, useWaitingApprovals } from "../src/tenant/TenantApp.js";
-import type { TenantApi } from "../src/tenant/tenantApi.js";
+import { type TenantApi, TenantApiError } from "../src/tenant/tenantApi.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -49,5 +49,14 @@ describe("approval queue state", () => {
       post: async <T,>() => ({}) as T,
     };
     expect(await probe(api)).toEqual({ state: "unavailable" });
+  });
+  it("treats a 404 (no approval queue on this deployment) as disabled, not as an alarm", async () => {
+    const api: TenantApi = {
+      get: async () => {
+        throw new TenantApiError(404, "not_found");
+      },
+      post: async <T,>() => ({}) as T,
+    };
+    expect(await probe(api)).toEqual({ state: "disabled" });
   });
 });

@@ -1,0 +1,79 @@
+{
+  "schema": "proofmeter.demo-evidence/v1",
+  "generatedAt": "2026-12-02T11:57:45.908Z",
+  "section": {
+    "tier": "AEVUM_FORK",
+    "banner": "AEVUM FORK — CONTRACT-LEVEL REHEARSAL — NOT A LIVE TRANSACTION",
+    "subtitle": "The deployed PolicyVault code was exercised on a local Anvil fork of Aevum state (block 4,579,354) using impersonated accounts, without private keys. The Claude and Codex ETH payments were executed as fork-local transactions; the induced BTC payment was simulated with eth_call and reverted with VelocityCapExceeded. Nothing was sent to Aevum.",
+    "sessions": [],
+    "sequence": [
+      {
+        "id": "fork-claude-eth",
+        "title": "Claude ETH payment executed as a fork-local transaction",
+        "outcome": "success",
+        "prov": {
+          "tier": "AEVUM_FORK",
+          "origin": "fork-local-transaction",
+          "timestamp": "2026-12-01T06:39:31.416Z",
+          "evidenceSource": "owner-tx-prep-20261201/fork-rehearsal.out"
+        }
+      },
+      {
+        "id": "fork-codex-eth",
+        "title": "Codex ETH payment executed as a fork-local transaction",
+        "outcome": "success",
+        "prov": {
+          "tier": "AEVUM_FORK",
+          "origin": "fork-local-transaction",
+          "timestamp": "2026-12-01T06:39:31.416Z",
+          "evidenceSource": "owner-tx-prep-20261201/fork-rehearsal.out"
+        }
+      },
+      {
+        "id": "fork-btc",
+        "title": "Induced BTC payment simulated with eth_call",
+        "detail": "PolicyVault.pay reverts with custom error 0xa5afe0fe = VelocityCapExceeded(). No transaction is created.",
+        "outcome": "rejected",
+        "prov": {
+          "tier": "AEVUM_FORK",
+          "origin": "fork-eth-call",
+          "timestamp": "2026-12-01T06:39:31.416Z",
+          "evidenceSource": "owner-tx-prep-20261201/fork-rehearsal.out"
+        }
+      }
+    ],
+    "drawer": {
+      "snapshots": [
+        {
+          "label": "After Codex ETH (fork)",
+          "ownerSpentRaw": "160000",
+          "vaultBalanceRaw": "0"
+        },
+        {
+          "label": "After simulated BTC (fork)",
+          "ownerSpentRaw": "160000",
+          "vaultBalanceRaw": "0"
+        }
+      ],
+      "items": [
+        {
+          "label": "Revert data",
+          "value": "0xa5afe0fe = VelocityCapExceeded()"
+        },
+        {
+          "label": "Fork block",
+          "value": "4,579,354 (state before the live run)"
+        }
+      ],
+      "prov": {
+        "tier": "AEVUM_FORK",
+        "origin": "fork-rehearsal-output",
+        "timestamp": "2026-12-01T06:39:31.416Z",
+        "evidenceSource": "owner-tx-prep-20261201/fork-rehearsal.out"
+      }
+    },
+    "limitations": [
+      "These are fork-local transactions and an eth_call simulation on a local fork: not MCP payment attempts and not live Aevum transactions."
+    ]
+  }
+}

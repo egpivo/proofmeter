@@ -28,5 +28,4 @@ coverage/
 .proofmeter/
 .playwright-mcp/
 
-# Generated demo evidence (local only)
-apps/dashboard/public/demo/
+# Demo evidence (apps/dashboard/public/demo/) is committed: Netlify serves it to the public ?view=demo page.

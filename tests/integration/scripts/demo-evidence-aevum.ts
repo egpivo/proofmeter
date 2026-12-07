@@ -2,7 +2,7 @@
  * Builds the two Aevum-related demo evidence files for the Dashboard presentation view from PRESERVED records only:
  *   aevum-replay.json   LIVE AEVUM - RECORDED EVIDENCE (live run of 2026-12-01)
  *   aevum-fork.json     AEVUM FORK - CONTRACT-LEVEL REHEARSAL (eth_call on a local fork; nothing sent to Aevum)
- * Read-only: no RPC, no keys. Output (git-ignored): apps/dashboard/public/demo/.
+ * Read-only: no RPC, no keys. Output (committed, served by Netlify): apps/dashboard/public/demo/.
  *
  *   node --experimental-strip-types --no-warnings scripts/demo-evidence-aevum.ts [--audit-dir ~/proofmeter-audit]
  *

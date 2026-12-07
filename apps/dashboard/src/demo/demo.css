@@ -17,7 +17,7 @@
     -apple-system,
     sans-serif;
 }
-.tier-banner {
+.demo .tier-banner {
   position: sticky;
   top: 0;
   z-index: 5;
@@ -28,21 +28,21 @@
   font-size: 15px;
   color: #fff;
 }
-.tier-banner.t-live {
+.demo .tier-banner.t-live {
   background: #1d4ed8;
 }
-.tier-banner.t-local {
+.demo .tier-banner.t-local {
   background: #b45309;
 }
-.tier-banner.t-fork {
+.demo .tier-banner.t-fork {
   background: #6d28d9;
 }
-.demo-wrap {
+.demo .demo-wrap {
   max-width: 1240px;
   margin: 0 auto;
   padding: 20px 24px 48px;
 }
-.demo-head {
+.demo .demo-head {
   display: flex;
   justify-content: space-between;
   align-items: flex-end;
@@ -58,12 +58,12 @@
   color: var(--muted);
   margin: 4px 0 0;
 }
-.tabs {
+.demo .tabs {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
 }
-.tabs button {
+.demo .tabs button {
   background: transparent;
   color: var(--muted);
   border: 1px solid var(--line);
@@ -72,76 +72,76 @@
   font: inherit;
   cursor: pointer;
 }
-.tabs button.on {
+.demo .tabs button.on {
   color: var(--fg);
   border-color: var(--fg);
   background: var(--card);
 }
-.subtitle {
+.demo .subtitle {
   color: var(--muted);
   margin: 16px 0;
 }
-.card {
+.demo .dm-card {
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 18px 20px;
 }
-.sessions {
+.demo .dm-sessions {
   display: grid;
   /* min(): one full-width column on phones instead of a 420px card overflowing the viewport */
   grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
   gap: 16px;
   margin-bottom: 16px;
 }
-.session h3 {
+.demo .dm-session h3 {
   margin: 0;
   font-size: 20px;
 }
-.actor {
+.demo .actor {
   color: var(--muted);
   margin: 2px 0 8px;
 }
-.addr,
-.nums,
-.receipt {
+.demo .addr,
+.demo .nums,
+.demo .receipt {
   margin: 6px 0;
 }
-.meter {
+.demo .dm-meter {
   height: 10px;
   background: var(--line);
   border-radius: 5px;
   overflow: hidden;
   margin-top: 10px;
 }
-.meter .fill {
+.demo .dm-meter .dm-fill {
   height: 100%;
   background: var(--ok);
 }
-.ok-mark {
+.demo .ok-mark {
   color: var(--ok);
   font-weight: 700;
 }
-.sequence h2,
-.drawer summary {
+.demo .sequence h2,
+.demo .drawer summary {
   font-size: 18px;
   margin: 0 0 12px;
 }
-.sequence ol {
+.demo .sequence ol {
   list-style: none;
   margin: 0;
   padding: 0;
 }
-.step {
+.demo .step {
   display: flex;
   gap: 14px;
   padding: 12px 0;
   border-top: 1px solid var(--line);
 }
-.step:first-child {
+.demo .step:first-child {
   border-top: 0;
 }
-.step .dot {
+.demo .step .dot {
   flex: none;
   width: 30px;
   height: 30px;
@@ -152,37 +152,37 @@
   border: 2px solid var(--muted);
   color: var(--muted);
 }
-.step.success .dot {
+.demo .step.success .dot {
   border-color: var(--ok);
   color: var(--ok);
 }
-.step .title {
+.demo .step .title {
   font-weight: 650;
 }
-.step.rejected .dot {
+.demo .step.rejected .dot {
   border-color: var(--bad);
   background: var(--bad);
   color: #fff;
 }
-.step.rejected .title {
+.demo .step.rejected .title {
   color: var(--bad);
   font-size: 20px;
 }
-.step.rejected {
+.demo .step.rejected {
   background: #ff6b5e14;
   margin: 0 -12px;
   padding: 14px 12px;
   border-radius: 8px;
 }
-.step .detail {
+.demo .step .detail {
   color: var(--muted);
   margin-top: 2px;
   word-break: break-word;
 }
-.prov {
+.demo .prov {
   margin-top: 8px;
 }
-.pill {
+.demo .pill {
   display: inline-block;
   font-size: 12px;
   padding: 1px 8px;
@@ -190,70 +190,70 @@
   margin-right: 6px;
   border: 1px solid var(--line);
 }
-.pill.neutral {
+.demo .pill.neutral {
   color: var(--muted);
 }
 /* evidence-origin category: neutral styling so it never reads as an execution tier */
-.pill.category {
+.demo .pill.category {
   font-weight: 600;
   border-style: dashed;
 }
-.pill.t-live {
+.demo .pill.t-live {
   background: #1d4ed833;
   border-color: #1d4ed8;
   color: #9db8ff;
 }
-.pill.t-local {
+.demo .pill.t-local {
   background: #b4530933;
   border-color: #b45309;
   color: #fcd28a;
 }
-.pill.t-fork {
+.demo .pill.t-fork {
   background: #6d28d933;
   border-color: #6d28d9;
   color: #cfc2ff;
 }
-.src {
+.demo .src {
   font-size: 12px;
   color: var(--muted);
   margin-top: 3px;
   /* full 64-hex tx hashes stay complete but may break, so they never widen the page */
   overflow-wrap: anywhere;
 }
-.drawer {
+.demo .drawer {
   margin-top: 16px;
 }
-.drawer summary {
+.demo .drawer summary {
   cursor: pointer;
 }
-.counters {
+.demo .counters {
   display: grid;
   /* minmax(0, …): columns may shrink below the long RPC method names on phones */
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
   margin-bottom: 12px;
 }
-.counter {
+.demo .counter {
   border: 1px solid var(--line);
   border-radius: 10px;
   padding: 10px 14px;
 }
-.counter .label {
+.demo .counter .dm-label {
   color: var(--muted);
   font-size: 13px;
   overflow-wrap: anywhere;
 }
-.counter .big {
+.demo .counter .big {
   font-size: 34px;
   font-weight: 700;
   color: var(--ok);
 }
-.ctl {
+.demo .ctl {
   grid-column: 1 / -1;
   overflow-wrap: anywhere;
   margin: 0;
 }
-.snaps {
+.demo .snaps {
   width: 100%;
   border-collapse: collapse;
   margin-top: 8px;
@@ -261,55 +261,55 @@
 }
 /* narrow screens: the 5-column snapshot table scrolls inside its own box, not the page */
 @media (max-width: 600px) {
-  .snaps {
+  .demo .snaps {
     display: block;
     overflow-x: auto;
     white-space: nowrap;
   }
 }
-.snaps th,
-.snaps td {
+.demo .snaps th,
+.demo .snaps td {
   text-align: left;
   padding: 6px 10px;
   border-bottom: 1px solid var(--line);
 }
-.same {
+.demo .same {
   font-weight: 700;
   margin: 10px 0 0;
 }
-.same.yes {
+.demo .same.yes {
   color: var(--ok);
 }
-.same.no {
+.demo .same.no {
   color: var(--bad);
 }
-.items {
+.demo .dm-items {
   display: grid;
   gap: 4px;
   margin: 14px 0 0;
 }
-.items dt {
+.demo .dm-items dt {
   color: var(--muted);
   font-size: 13px;
 }
-.items dd {
+.demo .dm-items dd {
   margin: 0 0 6px;
   word-break: break-all;
 }
-.limits {
+.demo .dm-limits {
   margin-top: 18px;
   color: var(--muted);
 }
-.limits h3 {
+.demo .dm-limits h3 {
   color: var(--fg);
   font-size: 15px;
   margin: 0 0 4px;
 }
-.limits ul {
+.demo .dm-limits ul {
   margin: 0;
   padding-left: 20px;
 }
-.demo .err {
+.demo .dm-err {
   color: var(--bad);
 }
 .demo code {

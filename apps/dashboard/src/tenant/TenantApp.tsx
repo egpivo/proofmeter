@@ -1,9 +1,11 @@
 import type { Auth0Client } from "@auth0/auth0-spa-js";
 import { AEVUM_TESTNET, DEMO_SERVICE_ID, requiresLegacyTx } from "@proofmeter/shared";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Address, getAddress } from "viem";
-import { App } from "../App.js";
+import { VaultDashboard } from "../App.js";
 import type { ApiAuth } from "../api.js";
+import { Button } from "../components/ui/button";
+import { Addr, Badge, Notice, PageHead, Panel, Shell, Stepper, WalletMark } from "../ui.js";
 import { initAuth } from "./auth.js";
 import { ClaudeSessionPanel, type RevokeOutcome, RevokeOutcomeCard } from "./ClaudeSession.js";
 import { DeploymentStatus } from "./DeploymentStatus.js";
@@ -62,8 +64,10 @@ const errText = (e: unknown) =>
 /** Shows one transaction in full and only then asks the Owner's wallet to confirm it. */
 function ConfirmTx(props: { tx: PlannedTx; busy: boolean; onConfirm: () => void }) {
   return (
-    <div className="card">
-      <h3>{props.tx.title}</h3>
+    <div className="card" data-testid="confirm-tx">
+      <h3>
+        {props.tx.title} <WalletMark />
+      </h3>
       <table>
         <tbody>
           {props.tx.details.map(([k, v]) => (
@@ -76,12 +80,12 @@ function ConfirmTx(props: { tx: PlannedTx; busy: boolean; onConfirm: () => void 
           ))}
         </tbody>
       </table>
-      <p className="muted">
+      <p className="muted small">
         Your wallet will show this transaction; nothing is sent until you confirm it there.
       </p>
-      <button type="button" disabled={props.busy} onClick={props.onConfirm}>
+      <Button type="button" disabled={props.busy} onClick={props.onConfirm}>
         {props.busy ? "Waiting for your wallet…" : "Open my wallet to confirm"}
-      </button>
+      </Button>
     </div>
   );
 }
@@ -130,32 +134,42 @@ function WalletBar(props: {
   const { w, owner, expectedChainId } = props;
   if (!w.eth)
     return (
-      <p>
-        <button type="button" onClick={() => w.connectWallet().catch(() => {})}>
-          Connect wallet
-        </button>
-      </p>
+      <div className="actions">
+        <Button type="button" onClick={() => w.connectWallet().catch(() => {})}>
+          Connect Owner wallet
+        </Button>
+        <span className="muted small">
+          Every step below is sent from your own wallet; nothing is signed for you.
+        </span>
+      </div>
     );
   const wrongAccount = owner && w.account !== getAddress(owner);
   const wrongChain = w.chainId !== expectedChainId;
   return (
-    <div className="card">
-      <p className="muted">
-        Connected: <code>{w.account ?? "no account"}</code> on chain {w.chainId ?? "?"}
-      </p>
+    <div className="card" data-testid="wallet-bar">
+      <div className="actions" style={{ marginTop: 0 }}>
+        <span className="small muted">Owner wallet</span>
+        {w.account ? <Addr value={w.account} full /> : <span className="muted">no account</span>}
+        {!wrongAccount && !wrongChain ? (
+          <Badge tone="ok">Ready to sign</Badge>
+        ) : (
+          <Badge tone="bad">Transactions blocked</Badge>
+        )}
+        <span className="small muted">chain {w.chainId ?? "?"}</span>
+      </div>
       {wrongAccount && (
-        <p className="err">
+        <Notice tone="bad" alert>
           This is not your registered Owner wallet {owner}. Switch accounts in your wallet; every transaction
           is blocked until you do.
-        </p>
+        </Notice>
       )}
       {wrongChain && (
-        <p className="err">
+        <Notice tone="bad" alert>
           Wrong network.{" "}
-          <button type="button" onClick={() => w.switchChain().catch(() => {})}>
+          <Button variant="outline" size="sm" type="button" onClick={() => w.switchChain().catch(() => {})}>
             Switch to chain {expectedChainId}
-          </button>
-        </p>
+          </Button>
+        </Notice>
       )}
     </div>
   );
@@ -173,9 +187,17 @@ function StepStatusLine(props: { s: PolicyStepStatus }) {
           : a.kind === "retry"
             ? "reverted: retry needed"
             : "to do";
+  const tone =
+    a.kind === "done" || a.kind === "done_on_chain"
+      ? "ok"
+      : a.kind === "unknown" || a.kind === "retry"
+        ? "bad"
+        : a.kind === "pending"
+          ? "warn"
+          : "neutral";
   return (
     <li>
-      {props.s.tx.title}: <b>{label}</b>
+      {props.s.tx.title}: <Badge tone={tone}>{label}</Badge>
     </li>
   );
 }
@@ -184,7 +206,7 @@ function StepStatusLine(props: { s: PolicyStepStatus }) {
 function InFlight(props: { action: StepAction; onCheck: () => void; onNotSent: () => void; busy: boolean }) {
   const a = props.action;
   return (
-    <div className="card">
+    <div className="card" role={a.kind === "unknown" ? "alert" : undefined}>
       {a.kind === "pending" ? (
         <p>
           A transaction for this step is already submitted and still pending: <code>{a.txHash}</code>. Nothing
@@ -197,14 +219,16 @@ function InFlight(props: { action: StepAction; onCheck: () => void; onNotSent: (
           wait for it. Only if you are sure nothing was sent, allow a new attempt.
         </p>
       )}
-      <button type="button" disabled={props.busy} onClick={props.onCheck}>
-        Check again
-      </button>{" "}
-      {a.kind === "unknown" && (
-        <button type="button" disabled={props.busy} onClick={props.onNotSent}>
-          I checked my wallet: it was not sent
-        </button>
-      )}
+      <div className="actions">
+        <Button type="button" disabled={props.busy} onClick={props.onCheck}>
+          Check again
+        </Button>
+        {a.kind === "unknown" && (
+          <Button variant="outline" type="button" disabled={props.busy} onClick={props.onNotSent}>
+            I checked my wallet: it was not sent
+          </Button>
+        )}
+      </div>
     </div>
   );
 }
@@ -325,13 +349,15 @@ function Onboarding(props: { api: TenantApi; me: Me; reload: () => void; config:
 
   if (me.onboardingStep === "prove_owner")
     return (
-      <section className="card">
-        <h2>1 · Connect and prove your Owner wallet</h2>
+      <Panel>
+        <h2>
+          Prove your Owner wallet <WalletMark />
+        </h2>
         <p>
           Sign a one-time message that proves you control this wallet. Signing costs nothing and authorizes no
           transaction.
         </p>
-        <button
+        <Button
           type="button"
           disabled={locked}
           onClick={() =>
@@ -351,9 +377,13 @@ function Onboarding(props: { api: TenantApi; me: Me; reload: () => void; config:
           }
         >
           Connect wallet and sign
-        </button>
-        {msg && <p className="err">{msg}</p>}
-      </section>
+        </Button>
+        {msg && (
+          <p className="err" role="alert">
+            {msg}
+          </p>
+        )}
+      </Panel>
     );
 
   const bar = <WalletBar w={w} owner={owner ?? null} expectedChainId={expectedChainId} />;
@@ -379,7 +409,8 @@ function Onboarding(props: { api: TenantApi; me: Me; reload: () => void; config:
         Open your wallet's activity list and check every recent ProofMeter transaction first. Chain state is
         always checked again before anything is offered.
       </p>
-      <button
+      <Button
+        variant="outline"
         type="button"
         disabled={locked}
         onClick={() =>
@@ -390,7 +421,7 @@ function Onboarding(props: { api: TenantApi; me: Me; reload: () => void; config:
         }
       >
         I checked my wallet activity: reset the local record
-      </button>
+      </Button>
     </div>
   );
 
@@ -404,8 +435,10 @@ function Onboarding(props: { api: TenantApi; me: Me; reload: () => void; config:
         await checkDeploy();
       });
     return (
-      <section className="card">
-        <h2>2 · Deploy your own PolicyVault</h2>
+      <Panel>
+        <h2>
+          Deploy your own PolicyVault <WalletMark />
+        </h2>
         <p>
           You need a little tQDAY for gas and some tUSD8 on the QDay Aevum testnet (chain 44005). Get both
           yourself from the QDay faucet (Discord <code>/faucet &lt;your address&gt;</code> or
@@ -440,7 +473,7 @@ function Onboarding(props: { api: TenantApi; me: Me; reload: () => void; config:
           ) : (
             <>
               {a.kind === "retry" && <p className="err">Your previous deployment reverted ({a.txHash}).</p>}
-              <button
+              <Button
                 type="button"
                 disabled={locked || !canSend}
                 onClick={() =>
@@ -455,10 +488,14 @@ function Onboarding(props: { api: TenantApi; me: Me; reload: () => void; config:
                 }
               >
                 {a.kind === "retry" ? "Review the deployment again" : "Review the deployment"}
-              </button>
+              </Button>
             </>
           ))}
-        {msg && <p className="muted">{msg}</p>}
+        {msg && (
+          <p className="err" role="alert">
+            {msg}
+          </p>
+        )}
         <ImportVaultForm
           api={api}
           onDone={reload}
@@ -470,7 +507,7 @@ function Onboarding(props: { api: TenantApi; me: Me; reload: () => void; config:
             confirmedBlocks: true,
           })}
         />
-      </section>
+      </Panel>
     );
   }
 
@@ -536,8 +573,10 @@ function Onboarding(props: { api: TenantApi; me: Me; reload: () => void; config:
       }
     };
     return (
-      <section className="card">
-        <h2>3 · Fund the vault, set your policies and create the Codex session</h2>
+      <Panel>
+        <h2>
+          Fund the vault, set your limits and create the Codex session <WalletMark />
+        </h2>
         <p>
           Create the Codex session key on your own computer (for example <code>cast wallet new</code>, saved
           as the plugin's local keystore) and paste only its <b>public address</b> here. Amounts are raw tUSD8
@@ -574,7 +613,7 @@ function Onboarding(props: { api: TenantApi; me: Me; reload: () => void; config:
             placeholder="0x…"
           />
         </label>
-        <div className="grid">
+        <div className="pm-fields">
           {field("deposit", "Deposit")}
           {field("ownerCap", "Owner cap")}
           {field("velocity", "Velocity cap")}
@@ -582,11 +621,11 @@ function Onboarding(props: { api: TenantApi; me: Me; reload: () => void; config:
           {field("sessionCap", "Session cap")}
           {field("days", "Session lifetime (days)")}
         </div>
-        <button type="button" disabled={locked || !canSend} onClick={() => run(review)}>
+        <Button type="button" disabled={locked || !canSend} onClick={() => run(review)}>
           {policy ? "Check again" : "Review the transactions"}
-        </button>
+        </Button>
         {policy && (
-          <ol>
+          <ol className="checklist">
             {policy.steps.map((s) => (
               <StepStatusLine key={s.tx.id} s={s} />
             ))}
@@ -629,8 +668,12 @@ function Onboarding(props: { api: TenantApi; me: Me; reload: () => void; config:
             }
           />
         )}
-        {msg && <p className="err">{msg}</p>}
-      </section>
+        {msg && (
+          <p className="err" role="alert">
+            {msg}
+          </p>
+        )}
+      </Panel>
     );
   }
   return bar;
@@ -639,31 +682,45 @@ function Onboarding(props: { api: TenantApi; me: Me; reload: () => void; config:
 /** Read-only (viewer) notice. Blocked attempts are off-chain observations and are never shown as chain events. */
 export function ViewerBanner(props: { vault: string | undefined }) {
   return (
-    <section className="card" data-testid="viewer-banner">
-      <h2>Read-only view</h2>
+    <Notice tone="info" title="Read-only view" testId="viewer-banner">
       <p>
         You are viewing the Owner's vault <code>{props.vault ?? "(not available)"}</code> with read-only
         access. You cannot send transactions, change policies or manage sessions.
       </p>
-      <p className="muted">
-        Everything below is read from the chain (receipts, budgets, session status). Blocked payment attempts
+      <p className="muted small">
+        Everything here is read from the chain (receipts, budgets, session status). Blocked payment attempts
         are off-chain observations recorded on the agent's own computer; they are not on-chain events and are
         not shown here.
       </p>
-    </section>
+    </Notice>
   );
 }
 
-function CodexSetup(props: { api: TenantApi }) {
+function CodexSetup(props: { api: TenantApi; active: string | undefined }) {
   const [err, setErr] = useState<string>();
   return (
-    <section className="card">
-      <h2>Connect Codex Desktop</h2>
-      <p>
-        Download your session descriptor and save it as <code>session.json</code> in the ProofMeter Codex
-        plugin data folder, next to your local session keystore. It contains public addresses only.
-      </p>
-      <button
+    <Panel data-testid="codex-setup">
+      <div className="panel-head">
+        <div>
+          <h2>Codex Desktop</h2>
+          <p className="muted small">Local plugin · the session key stays on your computer</p>
+        </div>
+        {props.active ? <Badge tone="ok">Session registered</Badge> : <Badge>No active session</Badge>}
+      </div>
+      {props.active && (
+        <p className="small">
+          Session <Addr value={props.active} />
+        </p>
+      )}
+      <ol className="checklist small">
+        <li>Download the session descriptor below. It contains public addresses only.</li>
+        <li>
+          Save it as <code>session.json</code> in the ProofMeter Codex plugin data folder, next to your local
+          session keystore.
+        </li>
+        <li>Restart Codex Desktop. Payments it makes appear under Activity once they are on chain.</li>
+      </ol>
+      <Button
         type="button"
         onClick={() =>
           props.api
@@ -682,11 +739,73 @@ function CodexSetup(props: { api: TenantApi }) {
         }
       >
         Download session.json
-      </button>
-      {err && <p className="err">{err}</p>}
-    </section>
+      </Button>
+      {err && (
+        <p className="err" role="alert">
+          {err}
+        </p>
+      )}
+      <p className="muted small panel-foot">
+        Blocked or pending attempts recorded by your local Codex plugin stay on your computer and are not
+        shown in this Dashboard.
+      </p>
+    </Panel>
   );
 }
+
+/**
+ * Polls the Owner's approval queue. A failed read is reported as "unavailable", never as zero waiting
+ * payments: "nothing to approve" is only shown after the queue was actually read.
+ */
+export type ApprovalQueue =
+  | { state: "loading" }
+  | { state: "ok"; waiting: number }
+  | { state: "unavailable" }
+  /** This deployment has no approval queue (the route answers 404): no claim about approvals is made. */
+  | { state: "disabled" };
+export function useWaitingApprovals(api: TenantApi, enabled: boolean): ApprovalQueue {
+  const [q, setQ] = useState<ApprovalQueue>({ state: "loading" });
+  useEffect(() => {
+    if (!enabled) return;
+    let live = true;
+    const load = () =>
+      api
+        .get<{ intents: Array<{ status: string }> }>("/api/approvals")
+        .then((r) => {
+          if (live)
+            setQ({ state: "ok", waiting: r.intents.filter((i) => i.status === "awaiting_approval").length });
+        })
+        .catch((e: unknown) => {
+          if (!live) return;
+          setQ(
+            e instanceof TenantApiError && e.status === 404
+              ? { state: "disabled" }
+              : { state: "unavailable" },
+          );
+        });
+    load();
+    const t = setInterval(load, 10_000);
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
+  }, [api, enabled]);
+  return q;
+}
+
+const ONBOARDING_STEPS = [
+  { title: "Prove Owner wallet", hint: "Free signature", wallet: true },
+  { title: "Deploy PolicyVault", hint: "One transaction", wallet: true },
+  { title: "Fund and set limits", hint: "Creates the Codex session", wallet: true },
+  { title: "Ready", hint: "Dashboard and agents" },
+];
+const ONBOARDING_INDEX: Record<Me["onboardingStep"], number> = {
+  prove_owner: 0,
+  deploy_vault: 1,
+  create_session: 2,
+  ready: 4,
+  viewer: 4,
+};
 
 export function TenantApp(props: { config: TenantConfig }) {
   const { config } = props;
@@ -694,7 +813,6 @@ export function TenantApp(props: { config: TenantConfig }) {
   const [authed, setAuthed] = useState<boolean>();
   const [me, setMe] = useState<Me>();
   const [error, setError] = useState<string>();
-  const [revoked, setRevoked] = useState<RevokeOutcome>();
 
   useEffect(() => {
     // StrictMode mounts twice in development: both mounts share one initialization (see auth.ts), and only
@@ -743,102 +861,175 @@ export function TenantApp(props: { config: TenantConfig }) {
 
   if (error)
     return (
-      <main className="wrap">
-        <p className="err">{error}</p>
+      <div className="signin">
+        <Notice tone="bad" alert title="Something went wrong">
+          <p>{error}</p>
+        </Notice>
         {!authed && (
-          <button type="button" onClick={signInAgain}>
-            Sign in again
-          </button>
+          <div className="actions">
+            <Button type="button" onClick={signInAgain}>
+              Sign in again
+            </Button>
+          </div>
         )}
-      </main>
+      </div>
     );
   if (authed === undefined)
     return (
       <main className="wrap">
-        <p>Loading…</p>
+        <p className="muted">Loading…</p>
       </main>
     );
   if (!authed)
     return (
-      <main className="wrap">
-        <h1>ProofMeter</h1>
-        <p>Sign in to manage your own PolicyVault, spending policies and Codex payment session.</p>
-        <button type="button" onClick={() => client?.loginWithRedirect()}>
-          Sign in
-        </button>
+      <div className="signin">
+        <div className="brand">
+          <span className="brand-mark" aria-hidden="true">
+            P
+          </span>
+          ProofMeter
+        </div>
+        <h1>Payment governance for AI agents</h1>
         <p className="muted">
+          Sign in to manage your PolicyVault, the spending limits your agents pay within, and their payment
+          sessions.
+        </p>
+        <Button type="button" onClick={() => client?.loginWithRedirect()}>
+          Sign in
+        </Button>
+        <p className="muted small panel-foot">
           Public evidence demo: <a href="?view=demo">?view=demo</a>
         </p>
-      </main>
+      </div>
     );
   const logout = () =>
     client?.logout({ logoutParams: { returnTo: `${window.location.origin}${window.location.pathname}` } });
+  const signOut = (
+    <Button variant="outline" size="sm" type="button" onClick={logout}>
+      Sign out
+    </Button>
+  );
+  if (!me)
+    return (
+      <Shell actions={signOut}>
+        <p className="muted">Loading your account…</p>
+      </Shell>
+    );
+  if (me.role === "viewer")
+    return me.vault ? (
+      <VaultDashboard
+        auth={auth}
+        readOnly
+        access="viewer"
+        actions={signOut}
+        banner={<ViewerBanner vault={me.vault.address} />}
+      />
+    ) : (
+      <Shell access="viewer" actions={signOut}>
+        <ViewerBanner vault={undefined} />
+      </Shell>
+    );
+  if (me.onboardingStep !== "ready")
+    return (
+      <Shell access="owner" actions={signOut}>
+        <PageHead
+          title="Set up your vault"
+          sub="Three Owner-wallet steps. Your progress is kept; you can leave and come back at any point."
+        />
+        <Stepper steps={ONBOARDING_STEPS} current={ONBOARDING_INDEX[me.onboardingStep]} label="Vault setup" />
+        <Onboarding api={api} me={me} reload={reload} config={config} />
+      </Shell>
+    );
+  return <OwnerDashboard api={api} auth={auth} me={me} config={config} reload={reload} actions={signOut} />;
+}
+
+/**
+ * Records the Owner's confirmed on-chain revoke in the account registry. The server re-reads the chain and
+ * answers not_revoked_on_chain while its RPC lags the wallet's, so that answer is retried; any other error, or
+ * still not seeing it after every attempt, throws. The on-chain revocation itself is not affected either way.
+ */
+export async function recordRevocation(
+  api: Pick<TenantApi, "post">,
+  session: string,
+  opts: { attempts?: number; delayMs?: number } = {},
+): Promise<RevokeOutcome> {
+  const attempts = opts.attempts ?? 24;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await api.post<RevokeOutcome>("/api/sessions/revoke", { sessionAddress: session });
+    } catch (e) {
+      if (!(e instanceof TenantApiError) || e.code !== "not_revoked_on_chain") throw e;
+      if (i < attempts - 1) await new Promise((r) => setTimeout(r, opts.delayMs ?? 5000));
+    }
+  }
+  throw new Error(`the server still did not see the revocation on chain after ${attempts} attempts`);
+}
+
+export function OwnerDashboard(props: {
+  api: TenantApi;
+  auth: ApiAuth;
+  me: Me;
+  config: TenantConfig;
+  reload: () => void;
+  actions: ReactNode;
+}) {
+  const { api, me, config, reload } = props;
+  const [revoked, setRevoked] = useState<RevokeOutcome>();
+  const queue = useWaitingApprovals(api, true);
+  const waiting = queue.state === "ok" ? queue.waiting : 0;
+  const activeOf = (rt: string) => me.sessions.find((s) => s.runtime === rt && s.revokedAt === null)?.address;
   return (
-    <div>
-      <header className="wrap">
-        <button type="button" onClick={logout}>
-          Sign out
-        </button>
-      </header>
-      {!me ? (
-        <main className="wrap">
-          <p>Loading your account…</p>
-        </main>
-      ) : me.role === "viewer" ? (
-        <>
-          <main className="wrap">
-            <ViewerBanner vault={me.vault?.address} />
-          </main>
-          {me.vault && <App auth={auth} readOnly />}
-        </>
-      ) : me.onboardingStep !== "ready" ? (
-        <main className="wrap">
-          <Onboarding api={api} me={me} reload={reload} config={config} />
-        </main>
-      ) : (
-        <>
-          <main className="wrap">
-            <PaymentApprovals api={api} />
-            <CodexSetup api={api} />
-            {me.vault && me.tenant?.ownerAddress && (
-              <ClaudeSessionPanel
-                api={api}
-                vault={getAddress(me.vault.address)}
-                owner={getAddress(me.tenant.ownerAddress)}
-                chainId={config.chainId}
-                activeClaude={
-                  me.sessions.find((s) => s.runtime === "claude" && s.revokedAt === null)?.address
-                }
-                onRegistered={reload}
-              />
-            )}
-            {revoked && <RevokeOutcomeCard r={revoked} />}
-            <p className="muted">
-              This Dashboard shows on-chain facts for your own vault (receipts, budgets, session status).
-              Blocked or pending attempts recorded by your local Codex plugin stay on your computer and are
-              not shown here.
-            </p>
-          </main>
-          <App
-            auth={auth}
-            onRevoked={async (session) => {
-              // the Owner's own revokeSession transaction must be on chain before the registry records it
-              for (let i = 0; i < 24; i++) {
-                try {
-                  setRevoked(
-                    await api.post<RevokeOutcome>("/api/sessions/revoke", { sessionAddress: session }),
-                  );
-                  reload();
-                  return;
-                } catch (e) {
-                  if (!(e instanceof TenantApiError) || e.code !== "not_revoked_on_chain") throw e;
-                  await new Promise((r) => setTimeout(r, 5000));
-                }
-              }
-            }}
-          />
-        </>
-      )}
-    </div>
+    <VaultDashboard
+      auth={props.auth}
+      access="owner"
+      actions={props.actions}
+      registry={me.sessions}
+      suspended={me.vault?.suspended ?? null}
+      extraCount={waiting}
+      approvalState={queue.state === "ok" ? "checked" : queue.state === "disabled" ? undefined : queue.state}
+      attentionExtra={
+        queue.state === "unavailable" ? (
+          <Notice tone="warn" title="Approval status unavailable">
+            The approval queue could not be read, so payments may be waiting for you. It is retried every 10
+            seconds; see <a href="#governance">Governance</a>.
+          </Notice>
+        ) : waiting > 0 ? (
+          <Notice
+            tone="warn"
+            title={`${waiting} payment${waiting === 1 ? "" : "s"} waiting for your approval`}
+          >
+            <a href="#governance">Review under Governance</a>
+          </Notice>
+        ) : undefined
+      }
+      sessionsAfter={revoked && <RevokeOutcomeCard r={revoked} />}
+      approvals={<PaymentApprovals api={api} />}
+      approvalsCount={waiting}
+      integrations={
+        <div className="grid-2">
+          <CodexSetup api={api} active={activeOf("codex")} />
+          {me.vault && me.tenant?.ownerAddress && (
+            <ClaudeSessionPanel
+              api={api}
+              vault={getAddress(me.vault.address)}
+              owner={getAddress(me.tenant.ownerAddress)}
+              chainId={config.chainId}
+              activeClaude={activeOf("claude")}
+              onRegistered={reload}
+            />
+          )}
+        </div>
+      }
+      settingsExtra={
+        <p className="muted small">
+          Signed-in Owner address: <code>{me.tenant?.ownerAddress ?? "not proven yet"}</code>. Agent setup
+          (Codex Desktop, Claude Web and Mobile) is under <a href="#agents">Agents &amp; Sessions</a>.
+        </p>
+      }
+      onRevoked={async (session) => {
+        setRevoked(await recordRevocation(api, session));
+        reload();
+      }}
+    />
   );
 }

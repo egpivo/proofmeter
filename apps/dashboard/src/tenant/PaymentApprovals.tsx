@@ -1,6 +1,8 @@
 import { AEVUM_TESTNET, type IntentView, intentViewIsConsistent } from "@proofmeter/shared";
 import { useCallback, useEffect, useState } from "react";
+import { Button } from "../components/ui/button";
 import { formatTime, formatUnits } from "../format.js";
+import { Panel } from "../ui.js";
 import { type TenantApi, TenantApiError } from "./tenantApi.js";
 
 /**
@@ -87,14 +89,19 @@ export function IntentCard(props: {
       {blocked ? (
         <p className="muted">{blocked}</p>
       ) : (
-        <p>
-          <button type="button" disabled={props.busy} onClick={() => props.onDecide("approve")}>
+        <div className="actions">
+          <Button type="button" disabled={props.busy} onClick={() => props.onDecide("approve")}>
             Approve this exact payment
-          </button>{" "}
-          <button type="button" disabled={props.busy} onClick={() => props.onDecide("reject")}>
+          </Button>
+          <Button
+            variant="destructive-outline"
+            type="button"
+            disabled={props.busy}
+            onClick={() => props.onDecide("reject")}
+          >
             Reject
-          </button>
-        </p>
+          </Button>
+        </div>
       )}
     </div>
   );
@@ -133,13 +140,18 @@ export function PaymentApprovals(props: { api: TenantApi; pollMs?: number }) {
       });
   };
   return (
-    <section className="card" data-testid="payment-approvals">
+    <Panel data-testid="payment-approvals">
       <h2>Payment approvals</h2>
       <p className="muted">
-        Your agent cannot pay until you approve the exact payment here. Each approval can be used once, for
-        this amount, recipient and request only.
+        When this deployment requires Owner approval, a payment waits here until you approve it; otherwise
+        agents pay on their own within your on-chain limits. Each approval can be used once, for this amount,
+        recipient and request only.
       </p>
-      {err && <p className="err">{err}</p>}
+      {err && (
+        <p className="err" role="alert">
+          {err}
+        </p>
+      )}
       {intents === undefined ? (
         <p>Loading…</p>
       ) : waiting.length === 0 ? (
@@ -167,6 +179,6 @@ export function PaymentApprovals(props: { api: TenantApi; pollMs?: number }) {
           </ul>
         </details>
       )}
-    </section>
+    </Panel>
   );
 }

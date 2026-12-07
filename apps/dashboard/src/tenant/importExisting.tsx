@@ -13,6 +13,7 @@
  */
 import { useState } from "react";
 import { type Address, getAddress, isAddressEqual } from "viem";
+import { Button } from "../components/ui/button";
 import { validateSessionAddress } from "./flow.js";
 import { type Me, type TenantApi, TenantApiError } from "./tenantApi.js";
 
@@ -161,7 +162,8 @@ function ImportForm(
       <label>
         <input value={value} onChange={(e) => setValue(e.target.value)} placeholder={props.placeholder} />
       </label>{" "}
-      <button
+      <Button
+        variant="outline"
         type="button"
         disabled={busy || !!blocked || value.trim() === ""}
         onClick={async () => {
@@ -181,7 +183,7 @@ function ImportForm(
         }}
       >
         {busy ? "Registering…" : props.submitLabel}
-      </button>
+      </Button>
       {err && <p className="err">{err}</p>}
     </details>
   );

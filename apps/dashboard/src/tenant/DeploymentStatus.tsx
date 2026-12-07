@@ -1,4 +1,5 @@
 import { getAddress, type Hex } from "viem";
+import { Button } from "../components/ui/button";
 import type { DeploymentProgress, WatcherView } from "./finality.js";
 
 const STATE_TEXT: Record<DeploymentProgress["state"], string> = {
@@ -101,9 +102,9 @@ export function DeploymentStatus(props: {
         Checked automatically every 30–60 seconds; you can close this page and come back later. Do not deploy
         again.
       </p>
-      <button type="button" onClick={props.onRefresh}>
+      <Button variant="outline" type="button" onClick={props.onRefresh}>
         Check now
-      </button>
+      </Button>
     </div>
   );
 }

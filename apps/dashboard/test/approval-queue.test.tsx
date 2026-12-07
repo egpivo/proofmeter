@@ -8,15 +8,23 @@ import type { TenantApi } from "../src/tenant/tenantApi.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+function Probe(props: { api: TenantApi; onState: (q: ApprovalQueue) => void }) {
+  props.onState(useWaitingApprovals(props.api, true));
+  return null;
+}
+
 async function probe(api: TenantApi): Promise<ApprovalQueue> {
   let seen: ApprovalQueue = { state: "loading" };
-  function P() {
-    seen = useWaitingApprovals(api, true);
-    return null;
-  }
   const root = createRoot(document.createElement("div"));
   await act(async () => {
-    root.render(<P />);
+    root.render(
+      <Probe
+        api={api}
+        onState={(q) => {
+          seen = q;
+        }}
+      />,
+    );
   });
   await act(async () => {
     await new Promise((r) => setTimeout(r, 0));

@@ -12,6 +12,7 @@ import {
   SettingsSection,
   useOpsData,
 } from "./dashboard.js";
+import { type RevokeDeps, useRevokeOps } from "./revokeOps.js";
 import { Notice, PageHead, Shell, type Tab, useHashTab, VaultIdentity } from "./ui.js";
 
 export { canOfferRevoke } from "./dashboard.js";
@@ -51,8 +52,12 @@ export function VaultDashboard(props: {
   integrations?: ReactNode;
   sessionsAfter?: ReactNode;
   settingsExtra?: ReactNode;
+  /** Tests only: wallet and receipt mocks for the revoke operation. */
+  revokeDeps?: Partial<RevokeDeps>;
 }) {
   const { data, error, refresh } = useOpsData(props.auth);
+  // Owned here, not by the Sessions section, so a revoke in progress survives section switches.
+  const revokes = useRevokeOps({ refresh, onRevoked: props.onRevoked, deps: props.revokeDeps });
   const attention = data ? attentionItems(data) : [];
   const access = props.access ?? (props.readOnly ? "viewer" : "owner");
   const tabs: Tab[] = [
@@ -119,8 +124,7 @@ export function VaultDashboard(props: {
               d={data}
               readOnly={props.readOnly}
               registry={props.registry}
-              onRevoked={props.onRevoked}
-              refresh={refresh}
+              revokes={props.readOnly ? undefined : revokes}
               after={props.sessionsAfter}
             />
           ) : tab === "settings" ? (

@@ -7,12 +7,11 @@
 
 import type { OpsSession } from "@proofmeter/shared";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
-import type { Address } from "viem";
 import { type ApiAuth, type DashboardData, loadDashboard } from "./api.js";
 import { BudgetBarBlock, SourceTag, TimelineBlock, VelocityGauge } from "./blocks.js";
 import { Button } from "./components/ui/button";
 import { formatTime, formatUnits, shortHex } from "./format.js";
-import { revokeWithInjectedWallet } from "./revoke.js";
+import { REVOKE_IN_FLIGHT, type RevokeOp, type RevokeOps, type RevokePhase } from "./revokeOps.js";
 import { Addr, Badge, Notice, PageHead, Panel, PanelHead, type Tone, WalletMark } from "./ui.js";
 
 /** The Revoke control is offered only for an active session and never in a read-only (viewer) Dashboard. */
@@ -517,6 +516,8 @@ export function SessionCard(props: {
   registry?: RegistrySession;
   readOnly?: boolean;
   onRevoke?: () => void;
+  /** A revoke for this session is waiting for the wallet or the chain. */
+  revokeBusy?: boolean;
 }) {
   const { s, registry } = props;
   const tok = tokFmt(props.decimals);
@@ -577,8 +578,14 @@ export function SessionCard(props: {
       </div>
       <div>
         {canOfferRevoke(s, props.readOnly) && props.onRevoke && (
-          <Button variant="destructive-outline" type="button" onClick={props.onRevoke}>
-            Revoke… <WalletMark />
+          <Button
+            variant="destructive-outline"
+            type="button"
+            onClick={props.onRevoke}
+            disabled={props.revokeBusy}
+            aria-busy={props.revokeBusy || undefined}
+          >
+            {props.revokeBusy ? "Revoking…" : "Revoke…"} <WalletMark />
           </Button>
         )}
       </div>
@@ -586,36 +593,100 @@ export function SessionCard(props: {
   );
 }
 
+function TxLink(props: { op: RevokeOp }) {
+  const h = props.op.txHash;
+  if (!h) return null;
+  return props.op.txUrl ? (
+    <a href={props.op.txUrl} target="_blank" rel="noreferrer" data-testid="revoke-tx">
+      <code>{h}</code>
+    </a>
+  ) : (
+    <code data-testid="revoke-tx">{h}</code>
+  );
+}
+
+/** One revoke operation's status. "unknown" is never shown as a failure: the transaction may still land. */
+export function RevokeNotice(props: { op: RevokeOp; onRecheck: () => void }) {
+  const { op } = props;
+  const who = op.label;
+  const testId = `revoke-${op.phase}`;
+  switch (op.phase) {
+    case "wallet":
+      return (
+        <Notice tone="info" testId={testId} title={`Revoking ${who}`}>
+          Confirm the revoke in your Owner wallet. Nothing has been sent yet.
+        </Notice>
+      );
+    case "pending":
+      return (
+        <Notice tone="info" testId={testId} title={`Revoke of ${who} sent, waiting for confirmation`}>
+          Transaction <TxLink op={op} />. Don't send another revoke for this session.
+        </Notice>
+      );
+    case "unknown":
+      return (
+        <Notice tone="warn" testId={testId} title={`Revoke of ${who} sent, outcome not known yet`}>
+          <p>
+            Transaction <TxLink op={op} /> has no receipt yet ({op.message}). It may still be confirmed, so
+            this is not a failure, and Revoke stays off for this session. Check the transaction in your wallet
+            or the explorer.
+          </p>
+          <Button variant="outline" size="sm" type="button" onClick={props.onRecheck}>
+            Check again
+          </Button>
+        </Notice>
+      );
+    case "confirmed":
+      return (
+        <Notice tone="ok" testId={testId} title={`${who} revoked on chain`}>
+          <p>
+            Transaction <TxLink op={op} /> is confirmed. The session can no longer pay.
+          </p>
+          {op.record === "recording" && (
+            <p className="muted small">Recording the revocation in your account…</p>
+          )}
+          {op.record === "failed" && (
+            <p className="small">
+              The revocation is on chain, but recording it in your account failed: {op.recordError}. Reload to
+              retry.
+            </p>
+          )}
+        </Notice>
+      );
+    case "reverted":
+      return (
+        <Notice tone="bad" alert testId={testId} title={`Revoke of ${who} failed on chain`}>
+          Transaction <TxLink op={op} /> was reverted, so the session was not revoked by it. Its on-chain
+          status has been re-read.
+        </Notice>
+      );
+    case "cancelled":
+      return (
+        <Notice tone="warn" testId={testId}>
+          {op.message}
+        </Notice>
+      );
+    default:
+      return (
+        <Notice tone="bad" alert testId={testId}>
+          {op.message}
+        </Notice>
+      );
+  }
+}
+
 export function SessionsSection(props: {
   d: DashboardData;
   readOnly?: boolean;
   registry?: RegistrySession[];
-  onRevoked?: (session: Address) => Promise<void>;
-  refresh: () => void;
+  /** Revoke operations, owned by the vault Dashboard so they survive section switches. */
+  revokes?: RevokeOps;
   after?: ReactNode;
 }) {
   const { overview: o, sessions } = props.d;
-  const [notice, setNotice] = useState<{ tone: "ok" | "bad"; text: string }>();
-  async function revoke(s: OpsSession) {
-    setNotice(undefined);
-    try {
-      const { txHash } = await revokeWithInjectedWallet({
-        vault: o.network.vault as Address,
-        session: s.address as Address,
-        sessionLabel: s.label,
-        expectedChainId: o.network.chainId,
-        confirm: (m) => window.confirm(m),
-      });
-      setNotice({
-        tone: "ok",
-        text: `Revocation submitted for ${s.label}: ${txHash}. Status updates after the indexer catches up.`,
-      });
-      if (props.onRevoked) await props.onRevoked(s.address as Address);
-      props.refresh();
-    } catch (e) {
-      setNotice({ tone: "bad", text: `Revoke not sent: ${e instanceof Error ? e.message : String(e)}` });
-    }
-  }
+  const ops = Object.values(props.revokes?.ops ?? {}).filter((op) =>
+    sessions.some((s) => s.address.toLowerCase() === op.session.toLowerCase()),
+  );
   const byAddr = new Map((props.registry ?? []).map((r) => [r.address.toLowerCase(), r]));
   const order = { active: 0, expired: 1, revoked: 2 } as const;
   const sorted = [...sessions].sort((a, b) => order[a.status] - order[b.status]);
@@ -630,11 +701,9 @@ export function SessionsSection(props: {
           }
           sub="Each agent pays with its own session key, inside limits the vault enforces on chain."
         />
-        {notice && (
-          <Notice tone={notice.tone} alert={notice.tone === "bad"}>
-            {notice.text}
-          </Notice>
-        )}
+        {ops.map((op) => (
+          <RevokeNotice key={op.session} op={op} onRecheck={() => props.revokes?.recheck(op.session)} />
+        ))}
         {sorted.length === 0 ? (
           <p className="muted">No sessions yet.</p>
         ) : (
@@ -646,7 +715,19 @@ export function SessionsSection(props: {
                 decimals={o.network.tokenDecimals}
                 registry={byAddr.get(s.address.toLowerCase())}
                 readOnly={props.readOnly}
-                onRevoke={() => void revoke(s)}
+                revokeBusy={REVOKE_IN_FLIGHT.has(
+                  props.revokes?.ops[s.address.toLowerCase()]?.phase as RevokePhase,
+                )}
+                onRevoke={
+                  props.revokes
+                    ? () =>
+                        props.revokes?.start(s, {
+                          vault: o.network.vault,
+                          chainId: o.network.chainId,
+                          explorerUrl: o.network.explorerUrl ?? undefined,
+                        })
+                    : undefined
+                }
               />
             ))}
           </div>

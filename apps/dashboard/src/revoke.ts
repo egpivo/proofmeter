@@ -5,6 +5,7 @@ import {
   createWalletClient,
   custom,
   type EIP1193Provider,
+  type Hex,
   isAddressEqual,
 } from "viem";
 
@@ -32,7 +33,7 @@ export function checkRevokeAuthorization(p: {
   if (!p.connected) return { ok: false, reason: "No wallet account connected." };
   if (!p.vaultOwner || !isAddressEqual(p.connected as Address, p.vaultOwner as Address))
     return { ok: false, reason: "Connected account is not PolicyVault.owner(); only the Owner can revoke." };
-  if (!p.confirmed) return { ok: false, reason: "Revocation was not confirmed." };
+  if (!p.confirmed) return { ok: false, reason: NOT_CONFIRMED };
   return { ok: true };
 }
 
@@ -52,7 +53,7 @@ export async function revokeWithInjectedWallet(p: {
   sessionLabel: string;
   expectedChainId: number;
   confirm: (message: string) => boolean;
-}): Promise<{ txHash: string }> {
+}): Promise<{ txHash: Hex }> {
   const eth = typeof window === "undefined" ? undefined : window.ethereum;
   const pre = checkRevokeAuthorization({
     hasInjectedWallet: !!eth,
@@ -101,4 +102,28 @@ export async function revokeWithInjectedWallet(p: {
     ...(requiresLegacyTx(chainId) ? { type: "legacy" as const } : {}),
   });
   return { txHash };
+}
+
+/** The confirmation dialog's "Cancel" ends here (see checkRevokeAuthorization). */
+export const NOT_CONFIRMED = "Revocation was not confirmed.";
+
+/** True when the Owner declined: the confirmation dialog or the wallet's EIP-1193 rejection (code 4001). */
+export function isUserRejection(e: unknown): boolean {
+  for (let x: unknown = e, i = 0; x && i < 8; x = (x as { cause?: unknown }).cause, i++) {
+    const o = x as { code?: unknown; name?: unknown; message?: unknown };
+    if (o.code === 4001 || o.name === "UserRejectedRequestError" || o.message === NOT_CONFIRMED) return true;
+  }
+  return false;
+}
+
+/**
+ * Waits for the revoke transaction's receipt through the Owner's wallet. Resolves only on a definite on-chain
+ * outcome; a timeout or RPC error throws, and the caller must treat that as "outcome unknown", never as failed.
+ */
+export async function waitForRevokeReceipt(txHash: Hex): Promise<"success" | "reverted"> {
+  const eth = typeof window === "undefined" ? undefined : window.ethereum;
+  if (!eth) throw new Error("No injected wallet to read the receipt from.");
+  const reader = createPublicClient({ transport: custom(eth) });
+  const r = await reader.waitForTransactionReceipt({ hash: txHash, timeout: 120_000 });
+  return r.status;
 }

@@ -4,25 +4,30 @@ import type { ApiAuth } from "./api.js";
 import {
   ActivitySection,
   attentionItems,
+  GovernanceSection,
   OpsState,
   OverviewSection,
   type RegistrySession,
   SessionsSection,
+  SettingsSection,
   useOpsData,
 } from "./dashboard.js";
-import { Shell, type Tab, useHashTab, VaultIdentity } from "./ui.js";
+import { PageHead, Shell, type Tab, useHashTab, VaultIdentity } from "./ui.js";
 
 export { canOfferRevoke } from "./dashboard.js";
 
-/** Extra tabs only the Owner gets (approvals, integrations). Rendered inside the same shell. */
-export interface ExtraTab extends Tab {
-  render: () => ReactNode;
-}
+/** Section ids. Older links (#sessions, #integrations, #approvals) keep working through these aliases. */
+const ALIASES: Record<string, string> = {
+  sessions: "agents",
+  integrations: "agents",
+  approvals: "governance",
+};
 
 /**
- * One vault, three views (Overview, Activity, Sessions) plus optional Owner-only tabs. With `auth` (tenant
+ * One vault in five sections: Overview, Governance, Agents & Sessions, Activity, Settings. With `auth` (tenant
  * mode) every /ops call carries the Auth0 access token and the API answers for the caller's own vault only;
  * `readOnly` (viewer) never offers a write control; `onRevoked` lets the tenant API record a revocation.
+ * Owner-only content (approvals, agent setup) is passed in by the tenant app and never rendered read-only.
  */
 export function VaultDashboard(props: {
   auth?: ApiAuth;
@@ -32,38 +37,45 @@ export function VaultDashboard(props: {
   actions?: ReactNode;
   registry?: RegistrySession[];
   suspended?: string | null;
-  /** Shown first on every view (e.g. the read-only notice). */
+  /** Shown first on every section (e.g. the read-only notice). */
   banner?: ReactNode;
   /** Owner items for the "Needs attention" panel, with their count (e.g. waiting approvals). */
   attentionExtra?: ReactNode;
   extraCount?: number;
+  /** Owner: payment approvals, shown first under Governance. */
+  approvals?: ReactNode;
+  approvalsCount?: number;
+  /** Owner: Codex / Claude setup, shown first under Agents & Sessions. */
+  integrations?: ReactNode;
   sessionsAfter?: ReactNode;
-  extraTabs?: ExtraTab[];
+  settingsExtra?: ReactNode;
 }) {
   const { data, error, refresh } = useOpsData(props.auth);
   const attention = data ? attentionItems(data) : [];
+  const access = props.access ?? (props.readOnly ? "viewer" : "owner");
   const tabs: Tab[] = [
     { id: "overview", label: "Overview", count: attention.length + (props.extraCount ?? 0) || undefined },
+    { id: "governance", label: "Governance", count: props.approvalsCount || undefined },
+    { id: "agents", label: "Agents & Sessions" },
     { id: "activity", label: "Activity" },
-    { id: "sessions", label: "Sessions" },
-    ...(props.extraTabs ?? []),
+    { id: "settings", label: "Settings" },
   ];
-  const tab = useHashTab(tabs);
-  const extra = props.extraTabs?.find((t) => t.id === tab);
+  const tab = useHashTab(tabs, ALIASES);
   const n = data?.overview.network;
   return (
     <Shell
-      access={props.access}
+      access={access}
       actions={props.actions}
       tabs={tabs}
       current={tab}
       identity={<VaultIdentity network={n?.name} chainId={n?.chainId} vault={n?.vault} />}
     >
       {props.banner}
-      {extra ? (
-        extra.render()
-      ) : !data ? (
-        <OpsState error={error} loading />
+      {!data ? (
+        <>
+          {tab === "agents" && props.integrations}
+          <OpsState error={error} loading />
+        </>
       ) : (
         <>
           {error && (
@@ -73,15 +85,26 @@ export function VaultDashboard(props: {
           )}
           {tab === "activity" ? (
             <ActivitySection d={data} />
-          ) : tab === "sessions" ? (
-            <SessionsSection
-              d={data}
-              readOnly={props.readOnly}
-              registry={props.registry}
-              onRevoked={props.onRevoked}
-              refresh={refresh}
-              after={props.sessionsAfter}
-            />
+          ) : tab === "governance" ? (
+            <GovernanceSection d={data} approvals={props.approvals} />
+          ) : tab === "agents" ? (
+            <>
+              <PageHead
+                title="Agents & Sessions"
+                sub="Each agent pays with its own session key, inside limits the vault enforces on chain."
+              />
+              {props.integrations}
+              <SessionsSection
+                d={data}
+                readOnly={props.readOnly}
+                registry={props.registry}
+                onRevoked={props.onRevoked}
+                refresh={refresh}
+                after={props.sessionsAfter}
+              />
+            </>
+          ) : tab === "settings" ? (
+            <SettingsSection d={data} access={access} extra={props.settingsExtra} />
           ) : (
             <OverviewSection
               d={data}

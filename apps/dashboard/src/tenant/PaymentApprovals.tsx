@@ -1,6 +1,8 @@
 import { AEVUM_TESTNET, type IntentView, intentViewIsConsistent } from "@proofmeter/shared";
 import { useCallback, useEffect, useState } from "react";
+import { Button } from "../components/ui/button";
 import { formatTime, formatUnits } from "../format.js";
+import { Panel } from "../ui.js";
 import { type TenantApi, TenantApiError } from "./tenantApi.js";
 
 /**
@@ -88,22 +90,17 @@ export function IntentCard(props: {
         <p className="muted">{blocked}</p>
       ) : (
         <div className="actions">
-          <button
-            type="button"
-            className="primary"
-            disabled={props.busy}
-            onClick={() => props.onDecide("approve")}
-          >
+          <Button type="button" disabled={props.busy} onClick={() => props.onDecide("approve")}>
             Approve this exact payment
-          </button>
-          <button
+          </Button>
+          <Button
+            variant="destructive-outline"
             type="button"
-            className="danger"
             disabled={props.busy}
             onClick={() => props.onDecide("reject")}
           >
             Reject
-          </button>
+          </Button>
         </div>
       )}
     </div>
@@ -143,7 +140,7 @@ export function PaymentApprovals(props: { api: TenantApi; pollMs?: number }) {
       });
   };
   return (
-    <section className="panel" data-testid="payment-approvals">
+    <Panel data-testid="payment-approvals">
       <h2>Payment approvals</h2>
       <p className="muted">
         When this deployment requires Owner approval, a payment waits here until you approve it; otherwise
@@ -182,6 +179,6 @@ export function PaymentApprovals(props: { api: TenantApi; pollMs?: number }) {
           </ul>
         </details>
       )}
-    </section>
+    </Panel>
   );
 }

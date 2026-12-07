@@ -1,5 +1,6 @@
 import type { OpsTimeline, OpsVisuals, TimelineEntry } from "@proofmeter/shared";
 import { formatTime, formatUnits, shortHex } from "./format.js";
+import { Panel } from "./ui.js";
 
 export const SOURCE_LABEL = {
   onchain: "On-chain fact",
@@ -29,7 +30,7 @@ export function BudgetBarBlock({ b, decimals }: { b: OpsVisuals["budget"]; decim
   const grey = BigInt(scale) > used ? (BigInt(scale) - used).toString() : "0";
   const rec = b.reconciliation;
   return (
-    <section className="block">
+    <Panel className="pm-block">
       <h2>
         Owner cap usage by agent <SourceTag source="onchain" />
       </h2>
@@ -69,7 +70,7 @@ export function BudgetBarBlock({ b, decimals }: { b: OpsVisuals["budget"]; decim
       <p className={rec.status === "reconciled" ? "muted small" : "err small"}>
         <SourceTag source="derived" /> {rec.message}
       </p>
-    </section>
+    </Panel>
   );
 }
 
@@ -88,7 +89,7 @@ export function VelocityGauge({ v, decimals }: { v: OpsVisuals["velocity"]; deci
     )
     .join(" ");
   return (
-    <section className={`block ${red ? "danger" : ""}`}>
+    <Panel className={red ? "pm-block danger" : "pm-block"}>
       <h2>
         Spending rate limit <SourceTag source="onchain" />
       </h2>
@@ -112,10 +113,8 @@ export function VelocityGauge({ v, decimals }: { v: OpsVisuals["velocity"]; deci
         </p>
       )}
       <svg
-        width={W}
-        height={H + 14}
         viewBox={`0 0 ${W} ${H + 14}`}
-        className="proj"
+        className="proj block h-auto w-full max-w-md"
         role="img"
         aria-label={v.projection.label}
       >
@@ -131,7 +130,7 @@ export function VelocityGauge({ v, decimals }: { v: OpsVisuals["velocity"]; deci
       <p className="muted small">
         <SourceTag source="derived" /> {v.projection.label}. Top line = cap.
       </p>
-    </section>
+    </Panel>
   );
 }
 
@@ -166,7 +165,7 @@ export function TimelineBlock({
 }) {
   const entries = t.entries.slice(-limit).reverse();
   return (
-    <section className="block wide">
+    <Panel className="pm-block wide">
       <h2>{title}</h2>
       {entries.length === 0 ? (
         <p className="muted">No events yet.</p>
@@ -206,6 +205,6 @@ export function TimelineBlock({
         attempts are off-chain telemetry (a blocked simulation broadcasts nothing, so it links to the vault,
         not a transaction).
       </p>
-    </section>
+    </Panel>
   );
 }

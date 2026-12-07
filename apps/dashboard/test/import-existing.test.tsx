@@ -255,7 +255,7 @@ describe("mutual exclusion with the transaction workflow", () => {
       />,
     );
     expect(html).toContain("still unresolved (deploy)");
-    expect(html).toMatch(/<button type="button" disabled="">Register existing vault<\/button>/);
+    expect(html).toMatch(/<button[^>]*\sdisabled=""[^>]*>Register existing vault<\/button>/);
     expect(api.post).not.toHaveBeenCalled();
   });
 });

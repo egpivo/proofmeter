@@ -10,7 +10,8 @@ import {
   type Hex,
   zeroAddress,
 } from "viem";
-import { Addr, Badge, Notice, Stepper, WalletMark } from "../ui.js";
+import { Button } from "../components/ui/button";
+import { Addr, Badge, Notice, Panel, Stepper, WalletMark } from "../ui.js";
 import { guardedSend, type OwnerContext } from "./flow.js";
 import { fmt6, type PlannedTx } from "./onboarding.js";
 import { assertPinnedVault } from "./pinned.js";
@@ -169,7 +170,7 @@ export function RevokeOutcomeCard(props: { r: RevokeOutcome }) {
   const { r } = props;
   const key = r.hostedKey ?? "none";
   return (
-    <section className="panel" data-testid="revoke-outcome" aria-live="polite">
+    <Panel data-testid="revoke-outcome" aria-live="polite">
       <h3 style={{ marginTop: 0 }}>Revocation of {r.runtime === "claude" ? "Claude" : "Codex"} session</h3>
       <dl className="kv">
         <dt>On chain (revokeSession)</dt>
@@ -190,7 +191,7 @@ export function RevokeOutcomeCard(props: { r: RevokeOutcome }) {
       <p className="muted small panel-foot">
         On-chain revocation stops payments. Deleting the hosted key is a separate server step, reported here.
       </p>
-    </section>
+    </Panel>
   );
 }
 
@@ -308,25 +309,25 @@ export function ClaudeSessionPanel(props: {
   );
   if (disabled)
     return (
-      <section className="panel" data-testid="claude-disabled">
+      <Panel data-testid="claude-disabled">
         {head(<Badge>Not enabled</Badge>)}
         <p className="muted">
           Hosted Claude payments are not enabled on this deployment. Claude can still connect read-only.
         </p>
-      </section>
+      </Panel>
     );
   if (props.activeClaude && phase.kind !== "registered")
     return (
-      <section className="panel" data-testid="claude-active">
+      <Panel data-testid="claude-active">
         {head(<Badge tone="ok">Session registered</Badge>)}
         <p>
           Active hosted Claude session <code>{props.activeClaude}</code>.
         </p>
         <p className="muted small">
-          To stop Claude's payments, revoke this session under <a href="#sessions">Sessions</a> from your
-          Owner wallet. Revoke it there before setting up a new one.
+          To stop Claude's payments, revoke this session under <a href="#agents">Agents &amp; Sessions</a>{" "}
+          from your Owner wallet. Revoke it there before setting up a new one.
         </p>
-      </section>
+      </Panel>
     );
 
   const current =
@@ -334,7 +335,7 @@ export function ClaudeSessionPanel(props: {
   const funded =
     phase.kind === "created" && phase.balanceWei !== undefined && gasGuidance(phase.balanceWei).funded;
   return (
-    <section className="panel" data-testid="claude-panel">
+    <Panel data-testid="claude-panel">
       {head(
         phase.kind === "registered" ? (
           <Badge tone="ok">Registered</Badge>
@@ -360,9 +361,8 @@ export function ClaudeSessionPanel(props: {
             The server creates Claude's session key and keeps it sealed; you only ever see its public address.
             Your vault's on-chain limits decide what Claude can spend.
           </p>
-          <button
+          <Button
             type="button"
-            className="primary"
             disabled={busy}
             onClick={() =>
               run(async () => {
@@ -378,7 +378,7 @@ export function ClaudeSessionPanel(props: {
             }
           >
             Prepare Claude session key
-          </button>
+          </Button>
         </div>
       )}
       {phase.kind !== "idle" && (
@@ -392,7 +392,7 @@ export function ClaudeSessionPanel(props: {
             Set Claude's limits and create the session <WalletMark />
           </h3>
           <p className="muted small">Amounts are raw tUSD8 units (6 decimals): 10000 = 0.01 tUSD8.</p>
-          <div className="grid">
+          <div className="pm-fields">
             <label>
               Per-payment limit
               <input
@@ -425,9 +425,8 @@ export function ClaudeSessionPanel(props: {
             <textarea rows={2} value={services} onChange={(e) => setServices(e.target.value)} />
           </label>
           <div className="actions">
-            <button
+            <Button
               type="button"
-              className="primary"
               disabled={busy}
               onClick={() =>
                 run(async () => {
@@ -436,10 +435,10 @@ export function ClaudeSessionPanel(props: {
               }
             >
               Review createSession
-            </button>
-            <button type="button" className="danger" disabled={busy} onClick={discard}>
+            </Button>
+            <Button variant="destructive-outline" type="button" disabled={busy} onClick={discard}>
               Discard this key
-            </button>
+            </Button>
           </div>
           {review && (
             <div className="card">
@@ -458,9 +457,8 @@ export function ClaudeSessionPanel(props: {
                   ))}
                 </tbody>
               </table>
-              <button
+              <Button
                 type="button"
-                className="primary"
                 disabled={busy}
                 onClick={() =>
                   run(async () => {
@@ -485,20 +483,21 @@ export function ClaudeSessionPanel(props: {
                 }
               >
                 {busy ? "Waiting for your wallet…" : "Open my wallet to confirm"}
-              </button>
+              </Button>
               <p className="muted small">Nothing is sent until you confirm in your wallet.</p>
             </div>
           )}
           <p className="muted small panel-foot">
             Already sent createSession for this address?{" "}
-            <button
+            <Button
+              variant="outline"
+              size="sm"
               type="button"
-              className="small"
               disabled={busy}
               onClick={() => run(() => checkBalance(phase.session))}
             >
               Continue to gas check
-            </button>
+            </Button>
           </p>
         </div>
       )}
@@ -521,9 +520,14 @@ export function ClaudeSessionPanel(props: {
               </Notice>
             )}
             <div className="actions">
-              <button type="button" disabled={busy} onClick={() => run(() => checkBalance(phase.session))}>
+              <Button
+                variant="outline"
+                type="button"
+                disabled={busy}
+                onClick={() => run(() => checkBalance(phase.session))}
+              >
                 Check balance again
-              </button>
+              </Button>
             </div>
           </div>
           <div className="step-body">
@@ -533,9 +537,8 @@ export function ClaudeSessionPanel(props: {
               registers.
             </p>
             <div className="actions">
-              <button
+              <Button
                 type="button"
-                className="primary"
                 disabled={busy}
                 onClick={() =>
                   run(async () => {
@@ -546,10 +549,10 @@ export function ClaudeSessionPanel(props: {
                 }
               >
                 Register
-              </button>
-              <button type="button" className="danger" disabled={busy} onClick={discard}>
+              </Button>
+              <Button variant="destructive-outline" type="button" disabled={busy} onClick={discard}>
                 Discard this key
-              </button>
+              </Button>
             </div>
           </div>
         </>
@@ -564,6 +567,6 @@ export function ClaudeSessionPanel(props: {
           {err}
         </Notice>
       )}
-    </section>
+    </Panel>
   );
 }

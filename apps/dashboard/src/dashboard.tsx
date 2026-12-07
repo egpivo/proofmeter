@@ -4,14 +4,16 @@
  * summaries and, where labelled, off-chain observations). Nothing here can sign; the only write action is the
  * Owner's Revoke, which opens the Owner's own wallet (revoke.ts) and is never offered read-only.
  */
+
 import type { OpsSession } from "@proofmeter/shared";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import type { Address } from "viem";
 import { type ApiAuth, type DashboardData, loadDashboard } from "./api.js";
 import { BudgetBarBlock, SourceTag, TimelineBlock, VelocityGauge } from "./blocks.js";
+import { Button } from "./components/ui/button";
 import { formatTime, formatUnits, shortHex } from "./format.js";
 import { revokeWithInjectedWallet } from "./revoke.js";
-import { Addr, Badge, Notice, PanelHead, type Tone, WalletMark } from "./ui.js";
+import { Addr, Badge, Notice, PageHead, Panel, PanelHead, type Tone, WalletMark } from "./ui.js";
 
 /** The Revoke control is offered only for an active session and never in a read-only (viewer) Dashboard. */
 export function canOfferRevoke(s: { status: string }, readOnly: boolean | undefined): boolean {
@@ -158,7 +160,7 @@ export function StatusSummary(props: { d: DashboardData; attention: number; susp
 export function AttentionPanel(props: { items: Attention[]; extra?: ReactNode }) {
   if (props.items.length === 0 && !props.extra) return null;
   return (
-    <section className="panel" aria-labelledby="attention-h">
+    <Panel aria-labelledby="attention-h">
       <PanelHead title={<span id="attention-h">Needs attention</span>} />
       {props.extra}
       {props.items.length > 0 && (
@@ -175,7 +177,7 @@ export function AttentionPanel(props: { items: Attention[]; extra?: ReactNode })
           ))}
         </ul>
       )}
-    </section>
+    </Panel>
   );
 }
 
@@ -190,20 +192,170 @@ export function OverviewSection(props: {
   const dec = d.overview.network.tokenDecimals;
   return (
     <>
+      <PageHead
+        title="Overview"
+        sub="Security state of this vault, what agents can still spend, and the latest on-chain activity."
+      />
       <StatusSummary
         d={d}
         attention={props.attention.length + (props.extraCount ?? 0)}
         suspended={props.suspended}
       />
       <AttentionPanel items={props.attention} extra={props.attentionExtra} />
+      <TimelineBlock t={d.timeline} decimals={dec} limit={5} title="Recent activity" />
+      <p className="muted small">
+        <a href="#activity">All receipts and activity</a> · <a href="#governance">Spending policy</a> ·{" "}
+        <a href="#agents">Agents and sessions</a>
+      </p>
+    </>
+  );
+}
+
+// ------------------------------------------------------------------ governance
+
+/** Every session's on-chain limits in one table (the policy view; the cards on Agents & Sessions add actions). */
+export function SessionLimitsTable(props: { d: DashboardData }) {
+  const { overview: o, sessions } = props.d;
+  const tok = tokFmt(o.network.tokenDecimals);
+  return (
+    <Panel>
+      <PanelHead
+        title={
+          <>
+            Session limits <SourceTag source="onchain" />
+          </>
+        }
+        sub="Per-payment and per-session caps the vault enforces for each agent session key."
+      />
+      {sessions.length === 0 ? (
+        <p className="muted">No sessions yet.</p>
+      ) : (
+        <div className="table-wrap">
+          <table className="stack">
+            <thead>
+              <tr>
+                <th>Session</th>
+                <th>Status</th>
+                <th className="right">Per payment</th>
+                <th className="right">Session cap</th>
+                <th className="right">Remaining</th>
+                <th>Expiry</th>
+              </tr>
+            </thead>
+            <tbody>
+              {sessions.map((s) => (
+                <tr key={s.address}>
+                  <td data-label="Session">
+                    {s.label} <Addr value={s.address} />
+                  </td>
+                  <td data-label="Status">{statusBadge(s)}</td>
+                  <td data-label="Per payment" className="right num">
+                    {tok(s.perTxCapRaw)}
+                  </td>
+                  <td data-label="Session cap" className="right num">
+                    {tok(s.sessionCapRaw)}
+                  </td>
+                  <td data-label="Remaining" className="right num">
+                    {tok(s.remainingRaw)} <span className="muted">({s.remainingPct}%)</span>
+                  </td>
+                  <td data-label="Expiry" title={formatTime(s.expiry)}>
+                    {relTime(s.expiry)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Panel>
+  );
+}
+
+export function GovernanceSection(props: { d: DashboardData; approvals?: ReactNode }) {
+  const { d } = props;
+  const dec = d.overview.network.tokenDecimals;
+  return (
+    <>
+      <PageHead
+        title="Governance"
+        sub="The rules every agent payment must pass. They are enforced by the PolicyVault contract, not by this Dashboard."
+      />
+      {props.approvals}
       <div className="blocks">
         <BudgetBarBlock b={d.visuals.budget} decimals={dec} />
         <VelocityGauge v={d.visuals.velocity} decimals={dec} />
       </div>
-      <TimelineBlock t={d.timeline} decimals={dec} limit={5} title="Recent activity" />
-      <p className="muted small">
-        <a href="#activity">All receipts and activity</a> · <a href="#sessions">Sessions and limits</a>
-      </p>
+      <SessionLimitsTable d={d} />
+    </>
+  );
+}
+
+// ------------------------------------------------------------------ settings
+
+export function SettingsSection(props: { d: DashboardData; access: "owner" | "viewer"; extra?: ReactNode }) {
+  const n = props.d.overview.network;
+  const ix = props.d.overview.indexer;
+  const link = (path: string, v: string) =>
+    n.explorerUrl ? (
+      <a href={`${n.explorerUrl}/${path}/${v}`} target="_blank" rel="noreferrer">
+        <code>{v}</code>
+      </a>
+    ) : (
+      <code>{v}</code>
+    );
+  return (
+    <>
+      <PageHead
+        title="Settings"
+        sub="Vault configuration and access. Read from chain; nothing here can be edited."
+      />
+      <div className="grid-2">
+        <Panel>
+          <PanelHead
+            title={
+              <>
+                Vault configuration <SourceTag source="onchain" />
+              </>
+            }
+          />
+          <dl className="kv">
+            <dt>Network</dt>
+            <dd>
+              {n.name} (chain {n.chainId})
+            </dd>
+            <dt>PolicyVault</dt>
+            <dd>{link("address", n.vault)}</dd>
+            <dt>Owner (PolicyVault.owner)</dt>
+            <dd>{n.owner ? link("address", n.owner) : <span className="muted">not reported</span>}</dd>
+            <dt>Service registry</dt>
+            <dd>{link("address", n.registry)}</dd>
+            <dt>Payment token</dt>
+            <dd>
+              {link("address", n.token)} <span className="muted">· {n.tokenDecimals} decimals</span>
+            </dd>
+            <dt>Receipt index</dt>
+            <dd>
+              {ix.status === "ok" ? <Badge tone="ok">In sync</Badge> : <Badge tone="warn">{ix.status}</Badge>}{" "}
+              <span className="muted">checkpoint block {ix.checkpointBlock ?? "—"}</span>
+            </dd>
+          </dl>
+        </Panel>
+        <Panel>
+          <PanelHead title="Your access" />
+          {props.access === "owner" ? (
+            <p>
+              You are the <b>Owner</b>. Policy changes, session creation and revocation are transactions you
+              sign in your own wallet; the Dashboard never holds an Owner key.
+            </p>
+          ) : (
+            <p>
+              You have <b>read-only</b> access. You cannot send transactions, change policies or manage
+              sessions.
+            </p>
+          )}
+          {props.extra}
+        </Panel>
+      </div>
     </>
   );
 }
@@ -217,7 +369,11 @@ export function ActivitySection(props: { d: DashboardData }) {
   const plain = summaries.items.filter((i) => i.kind === "summary");
   return (
     <>
-      <section className="panel">
+      <PageHead
+        title="Activity"
+        sub="Verified payment receipts and the on-chain event history of this vault."
+      />
+      <Panel>
         <PanelHead
           title={
             <>
@@ -237,9 +393,9 @@ export function ActivitySection(props: { d: DashboardData }) {
                   <th>Agent</th>
                   <th>Service</th>
                   <th className="right">Amount</th>
-                  <th>Request</th>
-                  <th>Transaction</th>
                   <th>Settlement check</th>
+                  <th>Transaction</th>
+                  <th>Request</th>
                 </tr>
               </thead>
               <tbody>
@@ -253,8 +409,12 @@ export function ActivitySection(props: { d: DashboardData }) {
                     <td data-label="Amount" className="right num">
                       {tok(r.amountRaw)}
                     </td>
-                    <td data-label="Request">
-                      <Addr value={r.requestId} />
+                    <td data-label="Settlement check">
+                      {r.verification === "verified" ? (
+                        <Badge tone="ok">Receipt ↔ Transfer verified</Badge>
+                      ) : (
+                        <Badge tone="bad">Transfer mismatch</Badge>
+                      )}
                     </td>
                     <td data-label="Transaction">
                       {r.explorerUrl ? (
@@ -265,12 +425,8 @@ export function ActivitySection(props: { d: DashboardData }) {
                         <Addr value={r.txHash} />
                       )}
                     </td>
-                    <td data-label="Settlement check">
-                      {r.verification === "verified" ? (
-                        <Badge tone="ok">Receipt ↔ Transfer verified</Badge>
-                      ) : (
-                        <Badge tone="bad">Transfer mismatch</Badge>
-                      )}
+                    <td data-label="Request">
+                      <Addr value={r.requestId} />
                     </td>
                   </tr>
                 ))}
@@ -278,9 +434,9 @@ export function ActivitySection(props: { d: DashboardData }) {
             </table>
           </div>
         )}
-      </section>
+      </Panel>
       <TimelineBlock t={timeline} decimals={d} />
-      <section className="panel">
+      <Panel>
         <PanelHead
           title="Spending summaries"
           sub="Computed from indexed receipts; exceptions appear on the Overview."
@@ -304,7 +460,7 @@ export function ActivitySection(props: { d: DashboardData }) {
             broadcasts nothing and emits no Receipt).
           </p>
         </details>
-      </section>
+      </Panel>
     </>
   );
 }
@@ -399,9 +555,9 @@ export function SessionCard(props: {
       </div>
       <div>
         {canOfferRevoke(s, props.readOnly) && props.onRevoke && (
-          <button type="button" className="danger" onClick={props.onRevoke}>
+          <Button variant="destructive-outline" type="button" onClick={props.onRevoke}>
             Revoke… <WalletMark />
-          </button>
+          </Button>
         )}
       </div>
     </article>
@@ -443,7 +599,7 @@ export function SessionsSection(props: {
   const sorted = [...sessions].sort((a, b) => order[a.status] - order[b.status]);
   return (
     <>
-      <section className="panel">
+      <Panel>
         <PanelHead
           title={
             <>
@@ -481,7 +637,7 @@ export function SessionsSection(props: {
             browser.
           </p>
         )}
-      </section>
+      </Panel>
       {props.after}
     </>
   );

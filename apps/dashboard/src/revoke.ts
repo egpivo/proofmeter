@@ -116,14 +116,30 @@ export function isUserRejection(e: unknown): boolean {
   return false;
 }
 
+export type RevokeReceipt =
+  | { status: "success" | "reverted"; txHash: Hex }
+  /** Cancelled or replaced in the wallet by a different same-nonce transaction: not a revoke. */
+  | { status: "replaced"; txHash: Hex };
+
 /**
  * Waits for the revoke transaction's receipt through the Owner's wallet. Resolves only on a definite on-chain
  * outcome; a timeout or RPC error throws, and the caller must treat that as "outcome unknown", never as failed.
+ * viem follows same-nonce replacements: a speed-up ("repriced") is still this revoke, reported with the new
+ * hash; a wallet "Cancel" or any other replacement is reported as replaced, never as a revocation.
  */
-export async function waitForRevokeReceipt(txHash: Hex): Promise<"success" | "reverted"> {
+export async function waitForRevokeReceipt(txHash: Hex): Promise<RevokeReceipt> {
   const eth = typeof window === "undefined" ? undefined : window.ethereum;
   if (!eth) throw new Error("No injected wallet to read the receipt from.");
   const reader = createPublicClient({ transport: custom(eth) });
-  const r = await reader.waitForTransactionReceipt({ hash: txHash, timeout: 120_000 });
-  return r.status;
+  let replacedBy: "repriced" | "other" | undefined;
+  const r = await reader.waitForTransactionReceipt({
+    hash: txHash,
+    timeout: 120_000,
+    onReplaced: (x) => {
+      replacedBy = x.reason === "repriced" ? "repriced" : "other";
+    },
+  });
+  if (r.transactionHash.toLowerCase() === txHash.toLowerCase()) return { status: r.status, txHash };
+  if (replacedBy === "repriced") return { status: r.status, txHash: r.transactionHash };
+  return { status: "replaced", txHash: r.transactionHash };
 }

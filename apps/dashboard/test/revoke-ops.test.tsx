@@ -10,6 +10,7 @@ import type { Hex } from "viem";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { overview, receipts, sessions, summaries, timeline, visuals } from "../preview/fixtures.js";
 import { VaultDashboard } from "../src/App.js";
+import type { RevokeReceipt } from "../src/revoke.js";
 import type { RevokeDeps } from "../src/revokeOps.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -89,7 +90,7 @@ describe("revoke lifecycle", () => {
   it("1-2: a double click and clicks while pending start exactly one wallet request", async () => {
     const sent = deferred<{ txHash: Hex }>();
     const send = vi.fn(() => sent.promise);
-    const wait = vi.fn(() => new Promise<"success">(() => {}));
+    const wait = vi.fn(() => new Promise<RevokeReceipt>(() => {}));
     const { host } = await mount({ send, wait });
     const [btn] = revokeButtons(host);
     // two clicks in the same tick, before React re-renders the disabled button
@@ -107,7 +108,7 @@ describe("revoke lifecycle", () => {
   });
 
   it("3-4: switching sections while pending keeps the operation; Agents shows it again", async () => {
-    const wait = vi.fn(() => new Promise<"success">(() => {}));
+    const wait = vi.fn(() => new Promise<RevokeReceipt>(() => {}));
     const { host } = await mount({ send: vi.fn(async () => ({ txHash: TX1 })), wait });
     act(() => revokeButtons(host)[0]?.click());
     await flush();
@@ -122,7 +123,7 @@ describe("revoke lifecycle", () => {
   });
 
   it("5 + 10: a confirmed revoke keeps its success notice and hash, records it and refreshes sessions", async () => {
-    const mined = deferred<"success">();
+    const mined = deferred<RevokeReceipt>();
     const onRevoked = vi.fn(async () => {});
     const { host, sessionsReads } = await mount(
       { send: vi.fn(async () => ({ txHash: TX1 })), wait: () => mined.promise },
@@ -132,7 +133,7 @@ describe("revoke lifecycle", () => {
     act(() => revokeButtons(host)[0]?.click());
     await flush();
     await go("#overview");
-    mined.resolve("success");
+    mined.resolve({ status: "success", txHash: TX1 });
     await flush();
     await go("#agents");
     const ok = q(host, "revoke-confirmed");
@@ -160,7 +161,7 @@ describe("revoke lifecycle", () => {
   it("7: a reverted transaction is reported as failed on chain and re-reads the session", async () => {
     const { host, sessionsReads } = await mount({
       send: vi.fn(async () => ({ txHash: TX1 })),
-      wait: async () => "reverted" as const,
+      wait: async () => ({ status: "reverted" as const, txHash: TX1 }),
     });
     const before = sessionsReads();
     act(() => revokeButtons(host)[0]?.click());
@@ -177,7 +178,7 @@ describe("revoke lifecycle", () => {
     const wait = vi
       .fn<RevokeDeps["wait"]>()
       .mockRejectedValueOnce(new Error("Timed out while waiting for transaction"))
-      .mockResolvedValueOnce("success");
+      .mockResolvedValueOnce({ status: "success", txHash: TX1 });
     const { host } = await mount({ send, wait });
     act(() => revokeButtons(host)[0]?.click());
     await flush();
@@ -202,7 +203,7 @@ describe("revoke lifecycle", () => {
     const b = deferred<{ txHash: Hex }>();
     const send = vi.fn<RevokeDeps["send"]>().mockReturnValueOnce(a.promise).mockReturnValueOnce(b.promise);
     const wait = vi.fn(async (h: Hex) =>
-      h === TX2 ? ("reverted" as const) : new Promise<"success">(() => {}),
+      h === TX2 ? { status: "reverted" as const, txHash: TX2 } : new Promise<RevokeReceipt>(() => {}),
     );
     const { host } = await mount({ send, wait });
     const [first, second] = revokeButtons(host);
@@ -218,6 +219,33 @@ describe("revoke lifecycle", () => {
     const [x, y] = revokeButtons(host);
     expect(x?.disabled).toBe(true);
     expect(y?.disabled).toBe(false);
+  });
+
+  it("a transaction cancelled or replaced in the wallet is never shown as revoked", async () => {
+    const { host, sessionsReads } = await mount({
+      send: vi.fn(async () => ({ txHash: TX1 })),
+      wait: async () => ({ status: "replaced" as const, txHash: TX2 }),
+    });
+    const before = sessionsReads();
+    act(() => revokeButtons(host)[0]?.click());
+    await flush();
+    expect(q(host, "revoke-confirmed")).toBeNull();
+    const n = q(host, "revoke-replaced");
+    expect(n?.textContent).toContain("not revoked");
+    expect(n?.textContent).toContain(TX2);
+    expect(sessionsReads()).toBeGreaterThan(before);
+    expect(revokeButtons(host)[0]?.disabled).toBe(false);
+  });
+
+  it("a sped-up revoke is confirmed with the replacement hash", async () => {
+    const { host } = await mount({
+      send: vi.fn(async () => ({ txHash: TX1 })),
+      wait: async () => ({ status: "success" as const, txHash: TX2 }),
+    });
+    act(() => revokeButtons(host)[0]?.click());
+    await flush();
+    expect(q(host, "revoke-confirmed")).not.toBeNull();
+    expect(q(host, "revoke-tx")?.textContent).toBe(TX2);
   });
 
   it("a pre-send wallet error says nothing was sent and releases the guard", async () => {

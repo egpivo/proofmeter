@@ -628,8 +628,8 @@ export function RevokeNotice(props: { op: RevokeOp; onRecheck: () => void }) {
         <Notice tone="warn" testId={testId} title={`Revoke of ${who} sent, outcome not known yet`}>
           <p>
             Transaction <TxLink op={op} /> has no receipt yet ({op.message}). It may still be confirmed, so
-            this is not a failure, and Revoke stays off for this session. Check the transaction in your wallet
-            or the explorer.
+            this is not a failure, and Revoke stays off for this session until it resolves or you reload the
+            page. Check the transaction in your wallet or the explorer.
           </p>
           <Button variant="outline" size="sm" type="button" onClick={props.onRecheck}>
             Check again
@@ -651,6 +651,14 @@ export function RevokeNotice(props: { op: RevokeOp; onRecheck: () => void }) {
               retry.
             </p>
           )}
+        </Notice>
+      );
+    case "replaced":
+      return (
+        <Notice tone="bad" alert testId={testId} title={`Revoke of ${who} did not happen`}>
+          Transaction <TxLink op={op} /> was cancelled or replaced in your wallet by{" "}
+          <code>{op.replacedBy}</code>, so the session was not revoked. Its on-chain status has been re-read;
+          you can revoke again.
         </Notice>
       );
     case "reverted":

@@ -9,7 +9,12 @@
 import { explorerTxUrl } from "@proofmeter/shared";
 import { useCallback, useRef, useState } from "react";
 import type { Address, Hex } from "viem";
-import { isUserRejection, revokeWithInjectedWallet, waitForRevokeReceipt } from "./revoke.js";
+import {
+  isUserRejection,
+  type RevokeReceipt,
+  revokeWithInjectedWallet,
+  waitForRevokeReceipt,
+} from "./revoke.js";
 
 export type RevokePhase =
   | "wallet"
@@ -18,7 +23,8 @@ export type RevokePhase =
   | "confirmed"
   | "reverted"
   | "cancelled"
-  | "failed";
+  | "failed"
+  | "replaced";
 
 export interface RevokeOp {
   session: Address;
@@ -27,6 +33,8 @@ export interface RevokeOp {
   txHash?: Hex;
   txUrl?: string;
   message?: string;
+  /** "replaced": the same-nonce transaction that landed instead (e.g. a wallet "Cancel"). */
+  replacedBy?: Hex;
   /** Tenant registry record after a confirmed revoke (only when the Dashboard records revocations). */
   record?: "recording" | "recorded" | "failed";
   recordError?: string;
@@ -43,7 +51,7 @@ export interface RevokeNetwork {
 
 export interface RevokeDeps {
   send: typeof revokeWithInjectedWallet;
-  wait: (txHash: Hex) => Promise<"success" | "reverted">;
+  wait: (txHash: Hex) => Promise<RevokeReceipt>;
   confirm: (message: string) => boolean;
 }
 
@@ -73,6 +81,7 @@ export function useRevokeOps(p: {
   const busy = useRef(new Set<string>());
   const txOf = useRef(new Map<string, Hex>());
   const waiting = useRef(new Set<string>());
+  const explorerOf = useRef(new Map<string, string | undefined>());
   const latest = useRef(p);
   latest.current = p;
   const deps = useCallback((): RevokeDeps => ({ ...defaultDeps, ...latest.current.deps }), []);
@@ -84,10 +93,10 @@ export function useRevokeOps(p: {
 
   const follow = useCallback(
     async (k: string, session: Address, txHash: Hex) => {
-      let status: "success" | "reverted";
+      let receipt: RevokeReceipt;
       waiting.current.add(k);
       try {
-        status = await deps().wait(txHash);
+        receipt = await deps().wait(txHash);
       } catch (e) {
         waiting.current.delete(k);
         // Timeout or RPC error: the transaction may still land. Keep the guard and the hash.
@@ -97,7 +106,17 @@ export function useRevokeOps(p: {
       waiting.current.delete(k);
       busy.current.delete(k);
       txOf.current.delete(k);
-      if (status === "reverted") {
+      if (receipt.status === "replaced") {
+        put(k, { phase: "replaced", replacedBy: receipt.txHash });
+        latest.current.refresh();
+        return;
+      }
+      if (receipt.txHash.toLowerCase() !== txHash.toLowerCase())
+        put(k, {
+          txHash: receipt.txHash,
+          txUrl: explorerTxUrl({ explorerUrl: explorerOf.current.get(k) }, receipt.txHash),
+        });
+      if (receipt.status === "reverted") {
         put(k, { phase: "reverted" });
         latest.current.refresh();
         return;
@@ -146,6 +165,7 @@ export function useRevokeOps(p: {
           return;
         }
         txOf.current.set(k, txHash);
+        explorerOf.current.set(k, net.explorerUrl);
         put(k, { phase: "pending", txHash, txUrl: explorerTxUrl(net, txHash) });
         await follow(k, session, txHash);
       })();

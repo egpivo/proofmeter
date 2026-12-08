@@ -64,14 +64,14 @@ function Session({ c }: { c: SessionCard }) {
   const cap = Number(c.budget.capRaw);
   const pct = cap === 0 ? 0 : Math.min(100, (Number(c.budget.spentRaw) / cap) * 100);
   return (
-    <article className="card session">
+    <article className="dm-card dm-session">
       <h3>{c.title}</h3>
       <p className="actor">{c.actor}</p>
       <p className="addr">
         session <code>{shortHex(c.address)}</code>
       </p>
-      <div className="meter">
-        <div className="fill" style={{ width: `${pct}%` }} />
+      <div className="dm-meter">
+        <div className="dm-fill" style={{ width: `${pct}%` }} />
       </div>
       <p className="nums">
         spent {formatUnits(c.budget.spentRaw, d)} of {formatUnits(c.budget.capRaw, d)} {c.budget.symbol} ·
@@ -106,23 +106,23 @@ function Drawer({ f }: { f: DemoEvidenceFile }) {
   const d = f.section.drawer;
   const c = d.counters;
   return (
-    <details className="card drawer" open>
+    <details className="dm-card drawer" open>
       <summary>Evidence</summary>
       {c && (
         <div className="counters">
           <div className="counter zero">
-            <div className="label">signTransaction (refused request)</div>
+            <div className="dm-label">signTransaction (refused request)</div>
             <div className="big">{c.refused.signTransaction}</div>
           </div>
           <div className="counter zero">
-            <div className="label">eth_sendRawTransaction</div>
+            <div className="dm-label">eth_sendRawTransaction</div>
             <div className="big">{c.refused.eth_sendRawTransaction}</div>
           </div>
           <div className="counter zero">
-            <div className="label">eth_sendTransaction</div>
+            <div className="dm-label">eth_sendTransaction</div>
             <div className="big">{c.refused.eth_sendTransaction}</div>
           </div>
-          <p className="muted ctl">
+          <p className="dm-muted ctl">
             Control, successful Codex ETH payment: signTransaction {c.control.signTransaction},
             eth_sendRawTransaction {c.control.eth_sendRawTransaction}
           </p>
@@ -155,7 +155,7 @@ function Drawer({ f }: { f: DemoEvidenceFile }) {
           {sameState(d.snapshots[0], d.snapshots[1]) ? "Identical before and after" : "State changed"}
         </p>
       )}
-      <dl className="items">
+      <dl className="dm-items">
         {d.items.map((i) => (
           <div key={i.label}>
             <dt>{i.label}</dt>
@@ -215,18 +215,18 @@ export function DemoView() {
             ))}
           </nav>
         </header>
-        {err && <p className="err">Evidence unavailable: {err}</p>}
+        {err && <p className="dm-err">Evidence unavailable: {err}</p>}
         {file && (
           <>
             <p className="subtitle">{file.section.subtitle}</p>
             {file.section.sessions.length > 0 && (
-              <section className="sessions">
+              <section className="dm-sessions">
                 {file.section.sessions.map((c) => (
                   <Session key={c.key} c={c} />
                 ))}
               </section>
             )}
-            <section className="card sequence">
+            <section className="dm-card sequence">
               <h2>{cur.tier === "LOCAL_ANVIL" ? "Security event" : "What happened"}</h2>
               <ol>
                 {file.section.sequence.map((e) => (
@@ -235,7 +235,7 @@ export function DemoView() {
               </ol>
             </section>
             <Drawer f={file} />
-            <section className="limits">
+            <section className="dm-limits">
               <h3>What this does not show</h3>
               <ul>
                 {file.section.limitations.map((l) => (

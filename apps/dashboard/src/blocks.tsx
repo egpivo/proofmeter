@@ -160,7 +160,9 @@ export function TimelineBlock({
                 <SourceTag source={e.source} />
               </span>
               <span className="what">
-                <span className="rt">{e.runtime.startsWith("0x") ? shortHex(e.runtime) : e.runtime}</span>
+                {e.type !== "annotation" && (
+                  <span className="rt">{e.runtime.startsWith("0x") ? shortHex(e.runtime) : e.runtime}</span>
+                )}
                 {e.outcome !== "note" && (
                   <span className={OUTCOME_CLASS[e.outcome]}>{OUTCOME_TEXT[e.outcome]}</span>
                 )}

@@ -140,6 +140,9 @@ describe("budget bar reconciliation", () => {
     });
     expect(bar(40_000n, undefined).reconciliation.status).toBe("indexing_incomplete");
   });
+  it("more indexed Receipts than ownerSpent is a discrepancy even while lagging", () => {
+    expect(bar(20_000n, 90n).reconciliation.status).toBe("discrepancy");
+  });
   it("a non-zero difference with the indexer caught up stays a discrepancy", () => {
     expect(bar(20_000n, 100n).reconciliation).toMatchObject({
       status: "discrepancy",
@@ -279,7 +282,7 @@ describe("payment attribution after a revocation (exact session keys)", () => {
   });
   it("unknown agent identity: neutral wording, no invented agent", () => {
     expect(notes(run({}, three))).toEqual([
-      "Another active session, 0xebe5ce…dac33f, made 3 payments after session 0xc05084…9b1af9 was revoked",
+      "Another session, 0xebe5ce…dac33f, made 3 payments after session 0xc05084…9b1af9 was revoked",
     ]);
   });
   it("revoked session with zero spending, unlabelled (the production case)", () => {
@@ -291,6 +294,22 @@ describe("payment attribution after a revocation (exact session keys)", () => {
       "Session 0xc05084…9b1af9 (generation 1) revoked by the Owner",
     );
     expect(e.filter((x) => x.type === "payment").every((x) => x.session === NEW)).toBe(true);
+  });
+  it("two revocations in one transaction get distinct annotation ids", () => {
+    const e = buildTimeline({
+      receipts: three,
+      revocations: [
+        { session: OLD, generation: 1n, ts: 50, txHash: tx(9) },
+        { session: OTHER, generation: 1n, ts: 50, txHash: tx(9) },
+      ],
+      attempts: [],
+      label: makeLabeler({}),
+      explorerUrl: null,
+      vault: VAULT,
+    });
+    const ids = e.filter((x) => x.type === "annotation").map((x) => x.id);
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(2);
   });
   it("never attributes payments to the revoked session; separate sessions are not merged by agent", () => {
     const e = run({ [OLD]: "Codex", [NEW]: "Codex", [OTHER]: "Codex" }, [...three, rc(OTHER, 1, 63)]);

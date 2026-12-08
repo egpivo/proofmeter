@@ -117,7 +117,8 @@ export function buildBudgetBar(p: {
         ? `Sum of indexed Receipts equals on-chain ownerSpent. ${lag} (normal sync).`
         : "Sum of indexed Receipts equals on-chain ownerSpent.",
     };
-  else if (lagging)
+  // Lag can only hide Receipts (diff > 0). More indexed Receipts than ownerSpent is always a discrepancy.
+  else if (lagging && diff > 0n)
     reconciliation = {
       status: "indexing_incomplete",
       source: "derived",
@@ -328,9 +329,9 @@ export function buildTimeline(p: {
           ? `${payerAgent} made ${pays} with a different session, ${payer}, after its session ${revoked} was revoked`
           : payerAgent
             ? `${payerAgent} session ${payer} made ${pays} after a different session, ${revokedAgent ? `${revokedAgent} session ` : ""}${revoked}, was revoked`
-            : `Another active session, ${payer}, made ${pays} after session ${revoked} was revoked`;
+            : `Another session, ${payer}, made ${pays} after session ${revoked} was revoked`;
       out.push({
-        id: `derived:continued:${lc(v.txHash)}:${lc(first.session)}`,
+        id: `derived:continued:${lc(v.txHash)}:${lc(v.session)}:${lc(first.session)}`,
         ts: first.timestamp,
         source: "derived",
         type: "annotation",

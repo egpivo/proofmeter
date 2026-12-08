@@ -147,7 +147,9 @@ export function StatusSummary(props: {
         <div className="label">Payment sessions</div>
         <div className="value">{active.length} active</div>
         <div className="sub">
-          {active.length ? active.map((s) => s.label).join(", ") : "No agent can pay right now"}
+          {active.length
+            ? active.map((s) => recordedAgent(s) ?? shortHex(s.address)).join(", ")
+            : "No agent can pay right now"}
           {inactive ? ` · ${inactive} revoked or expired` : ""}
         </div>
       </div>

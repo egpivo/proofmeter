@@ -225,6 +225,9 @@
 }
 .demo .drawer summary {
   cursor: pointer;
+  /* the Owner's global `details > summary` colour (styles.css) is too dark on the demo background */
+  color: var(--fg);
+  font-weight: 600;
 }
 .demo .counters {
   display: grid;
@@ -308,6 +311,8 @@
 .demo .dm-limits ul {
   margin: 0;
   padding-left: 20px;
+  /* Tailwind's preflight removes list markers; the caveats are a real list */
+  list-style: disc;
 }
 .demo .dm-err {
   color: var(--bad);

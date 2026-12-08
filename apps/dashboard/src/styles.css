@@ -705,21 +705,17 @@
   .gauge .fill.red {
     background: var(--pm-bad);
   }
-  .proj {
-    max-width: 100%;
+  .velocity-read {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: var(--pm-s1) var(--pm-s3);
+    margin: var(--pm-s2) 0;
   }
-  .proj .curve {
-    stroke: var(--pm-chart-1);
-    stroke-width: 1.5;
-    stroke-dasharray: 4 3;
-  }
-  .proj .capline {
-    stroke: var(--pm-bad);
-    stroke-width: 1;
-  }
-  .proj .axis {
-    font-size: 10px;
-    fill: var(--pm-muted);
+  .velocity-read .pct {
+    font-size: 20px;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
   }
 
   /* ------------------------------------------------------------------ timeline */
@@ -770,7 +766,23 @@
     border-radius: var(--pm-radius);
   }
   .signin .brand {
+    display: flex;
+    align-items: center;
+    gap: var(--pm-s2);
     margin-bottom: var(--pm-s5);
+    font-weight: 650;
+    font-size: 15px;
+  }
+  .signin .brand-mark {
+    display: inline-grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    background: var(--pm-fg);
+    color: var(--pm-surface);
+    font-size: 14px;
+    font-weight: 700;
   }
   .signin h1 {
     margin-bottom: var(--pm-s2);

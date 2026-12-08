@@ -77,32 +77,23 @@ export function BudgetBarBlock({ b, decimals }: { b: OpsVisuals["budget"]; decim
 export function VelocityGauge({ v, decimals }: { v: OpsVisuals["velocity"]; decimals: number }) {
   const tok = (raw: string) => `${formatUnits(raw, decimals)} tUSD8`;
   const red = v.status === "blocked";
-  const pts = v.projection.points;
-  const cap = Number(v.velocityCapRaw) || 1;
-  const maxT = pts.at(-1)?.tSec || 1;
-  const W = 240;
-  const H = 70;
-  const path = pts
-    .map(
-      (p, i) =>
-        `${i ? "L" : "M"}${((p.tSec / maxT) * W).toFixed(1)},${(H - Math.min(1, p.accumulatorRaw / cap) * H).toFixed(1)}`,
-    )
-    .join(" ");
   return (
     <Panel className={red ? "pm-block danger" : "pm-block"}>
       <h2>
         Spending rate limit <SourceTag source="onchain" />
       </h2>
-      <p className="muted small">
-        Recent spending decays with a {v.halfLifeSec}s half-life; a payment that would exceed the cap is
-        refused on chain.
-      </p>
+      <div className="velocity-read">
+        <span className="pct">{v.utilizationPct}%</span>
+        <span className="muted small">
+          {tok(v.accumulatorRaw)} of {tok(v.velocityCapRaw)} cap in use
+        </span>
+      </div>
       <div className="gauge">
         <div className={`fill ${red ? "red" : ""}`} style={{ width: `${v.utilizationPct}%` }} />
       </div>
-      <p className="small">
-        Accumulator {tok(v.accumulatorRaw)} of tier-0 cap {tok(v.velocityCapRaw)} ({v.utilizationPct}%) ·
-        half-life {v.halfLifeSec}s
+      <p className="muted small">
+        Half-life {v.halfLifeSec}s. Recent spending decays over time; a payment that would exceed the cap is
+        refused on chain.
       </p>
       {v.activeBlock && (
         <p className="err small">
@@ -112,24 +103,6 @@ export function VelocityGauge({ v, decimals }: { v: OpsVisuals["velocity"]; deci
           {formatTime(v.activeBlock.ts)}. Clears after {v.activeBlock.runtime}'s next successful payment.
         </p>
       )}
-      <svg
-        viewBox={`0 0 ${W} ${H + 14}`}
-        className="proj block h-auto w-full max-w-md"
-        role="img"
-        aria-label={v.projection.label}
-      >
-        <line x1={0} x2={W} y1={0} y2={0} className="capline" />
-        <path d={path} fill="none" className="curve" />
-        <text x={0} y={H + 12} className="axis">
-          now
-        </text>
-        <text x={W} y={H + 12} textAnchor="end" className="axis">
-          +{maxT}s
-        </text>
-      </svg>
-      <p className="muted small">
-        <SourceTag source="derived" /> {v.projection.label}. Top line = cap.
-      </p>
     </Panel>
   );
 }

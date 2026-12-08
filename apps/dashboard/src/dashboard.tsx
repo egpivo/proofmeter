@@ -272,7 +272,7 @@ export function SessionLimitsTable(props: { d: DashboardData }) {
               {sessions.map((s) => (
                 <tr key={s.address}>
                   <td data-label="Session">
-                    {s.label} <Addr value={s.address} />
+                    {recordedAgent(s) ?? unlabelledName(s)} <Addr value={s.address} />
                   </td>
                   <td data-label="Status">{statusBadge(s)}</td>
                   <td data-label="Per payment" className="right num">
@@ -412,6 +412,7 @@ export function ActivitySection(props: { d: DashboardData }) {
                 <tr>
                   <th>Time</th>
                   <th>Agent</th>
+                  <th>Session</th>
                   <th>Service</th>
                   <th className="right">Amount</th>
                   <th>Settlement check</th>
@@ -424,7 +425,12 @@ export function ActivitySection(props: { d: DashboardData }) {
                   <tr key={`${r.txHash}-${r.requestId}`}>
                     <td data-label="Time">{formatTime(r.timestamp)}</td>
                     <td data-label="Agent">
-                      {r.runtime.startsWith("0x") ? <Addr value={r.runtime} /> : r.runtime}
+                      {recordedAgent({ label: r.runtime, address: r.session }) ?? (
+                        <span className="muted">Not recorded</span>
+                      )}
+                    </td>
+                    <td data-label="Session">
+                      <Addr value={r.session} />
                     </td>
                     <td data-label="Service">{r.serviceLabel ?? <Addr value={r.serviceId} />}</td>
                     <td data-label="Amount" className="right num">
@@ -500,6 +506,20 @@ const CUSTODY: Record<string, { name: string; key: string }> = {
   claude: { name: "Claude (Web and Mobile)", key: "Hosted key, sealed on the server" },
 };
 
+/** The agent recorded for a session, or null. Without a recorded label the API returns the address itself. */
+export function recordedAgent(s: { label: string; address: string }): string | null {
+  return s.label.toLowerCase() === s.address.toLowerCase() ? null : s.label;
+}
+
+/** Name for a session with no recorded agent. Never inferred from the address. */
+export function unlabelledName(s: { status: string }): string {
+  return s.status === "revoked"
+    ? "Revoked session"
+    : s.status === "expired"
+      ? "Expired session"
+      : "Unlabelled session";
+}
+
 function statusBadge(s: OpsSession) {
   return s.status === "active" ? (
     <Badge tone="ok">Active on chain</Badge>
@@ -521,16 +541,19 @@ export function SessionCard(props: {
 }) {
   const { s, registry } = props;
   const tok = tokFmt(props.decimals);
-  const runtime = registry?.runtime ?? s.label.split(" ")[0] ?? s.label;
-  const c = CUSTODY[runtime];
+  const agent = recordedAgent(s);
+  const runtime = registry?.runtime ?? agent?.split(" ")[0];
+  const c = runtime ? CUSTODY[runtime] : undefined;
   const usedPct = 100 - s.remainingPct;
   return (
     <article className={`session ${s.status === "active" ? "" : "inactive"}`} data-testid="session">
       <div className="who">
         <div className="name">
-          {c?.name ?? s.label} {statusBadge(s)}
+          {c?.name ?? agent ?? unlabelledName(s)} {statusBadge(s)}
         </div>
-        <div className="small muted">{c ? c.key : `Session label: ${s.label}`}</div>
+        <div className="small muted">
+          {c ? c.key : agent ? `Session label: ${agent}` : "No agent is recorded for this session key"}
+        </div>
         <div className="small">
           <Addr value={s.address} />
           <span className="muted"> · generation {s.generation}</span>

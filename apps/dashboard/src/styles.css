@@ -595,6 +595,8 @@
     flex-direction: column;
     gap: 6px;
     min-width: 0;
+    /* long addresses in plain text wrap instead of widening the page */
+    overflow-wrap: anywhere;
   }
   .session .who .name {
     font-weight: 650;
@@ -747,6 +749,7 @@
     flex-wrap: wrap;
     align-items: baseline;
     min-width: 0;
+    overflow-wrap: anywhere;
   }
   ol.timeline .rt {
     font-weight: 600;
@@ -894,6 +897,8 @@
       justify-content: space-between;
       gap: var(--pm-s3);
       text-align: right;
+      min-width: 0;
+      overflow-wrap: anywhere;
     }
     table.stack td::before {
       content: attr(data-label);

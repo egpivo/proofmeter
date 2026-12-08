@@ -205,17 +205,17 @@ describe("velocity scenario on anvil (demo summary config)", () => {
       expect(real.has(String(e.txHash))).toBe(true);
     expect(entries.filter((e) => e.type === "payment")).toHaveLength(9);
     expect(entries.filter((e) => e.type === "revocation").map((e) => e.runtime)).toEqual(["Claude", "Codex"]);
-    expect(
-      entries.some(
-        (e) =>
-          e.source === "derived" && e.text === "Codex continued paying after Claude was revoked (1 payment)",
-      ),
-    ).toBe(true);
+    // Attributed to the exact paying session key (both keys shown), never to the revoked session.
+    const continued =
+      /^Codex session 0x[0-9a-f]{6}…[0-9a-f]{6} made 1 payment after a different session, Claude session 0x[0-9a-f]{6}…[0-9a-f]{6}, was revoked$/i;
+    expect(entries.some((e) => e.source === "derived" && continued.test(e.text))).toBe(true);
     // Claude's retry was mined before the Codex renewal in the same second: it must not be called "after" it.
-    expect(entries.some((e) => e.text.startsWith("Claude continued paying after Codex"))).toBe(false);
+    expect(
+      entries.some((e) => e.text.startsWith("Claude session") && /after a different session/.test(e.text)),
+    ).toBe(false);
     expect(entries.filter((e) => e.type === "annotation").map((e) => e.text)).toEqual([
       expect.stringMatching(/^Claude retry succeeded after velocity recovery \(\d+s after the block\)$/),
-      "Codex continued paying after Claude was revoked (1 payment)",
+      expect.stringMatching(continued),
     ]);
   });
 

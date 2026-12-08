@@ -74,6 +74,15 @@ export function BudgetBarBlock({ b, decimals }: { b: OpsVisuals["budget"]; decim
   );
 }
 
+/** "1 hour (3,600 seconds)", "2 minutes (120 seconds)", "45 seconds". */
+export function halfLifeText(sec: number): string {
+  const n = (v: number, u: string) => `${Number.isInteger(v) ? v : v.toFixed(1)} ${u}${v === 1 ? "" : "s"}`;
+  const secs = `${sec.toLocaleString("en-US")} second${sec === 1 ? "" : "s"}`;
+  if (sec >= 3600) return `${n(sec / 3600, "hour")} (${secs})`;
+  if (sec >= 60) return `${n(sec / 60, "minute")} (${secs})`;
+  return secs;
+}
+
 export function VelocityGauge({ v, decimals }: { v: OpsVisuals["velocity"]; decimals: number }) {
   const tok = (raw: string) => `${formatUnits(raw, decimals)} tUSD8`;
   const red = v.status === "blocked";
@@ -92,8 +101,8 @@ export function VelocityGauge({ v, decimals }: { v: OpsVisuals["velocity"]; deci
         <div className={`fill ${red ? "red" : ""}`} style={{ width: `${v.utilizationPct}%` }} />
       </div>
       <p className="muted small">
-        Half-life {v.halfLifeSec}s. Recent spending decays over time; a payment that would exceed the cap is
-        refused on chain.
+        Half-life {halfLifeText(v.halfLifeSec)}. Recent spending decays over time; a payment that would exceed
+        the cap is refused on chain.
       </p>
       {v.activeBlock && (
         <p className="err small">

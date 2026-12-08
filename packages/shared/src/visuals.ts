@@ -25,6 +25,17 @@ export function makeLabeler(labels: Record<string, string>): Labeler {
   return (a) => m.get(lc(a)) ?? a;
 }
 
+/** Shortened session key, e.g. 0xebe5ce…dac33f (same form as the Dashboard's shortHex). */
+export function shortKey(a: string): string {
+  return a.length <= 14 ? a : `${a.slice(0, 8)}…${a.slice(-6)}`;
+}
+
+/** The recorded agent name of a session, or null. A Labeler returns the address itself when it has none. */
+function agentOf(label: Labeler, session: string): string | null {
+  const l = label(session);
+  return lc(l) === lc(session) ? null : l;
+}
+
 // ------------------------------------------------------------------ shared budget bar
 
 export interface BudgetSegment {
@@ -90,25 +101,35 @@ export function buildBudgetBar(p: {
   const remaining = p.ownerCapRaw > p.ownerSpentRaw ? p.ownerCapRaw - p.ownerSpentRaw : 0n;
   const diff = p.ownerSpentRaw - total;
   let reconciliation: BudgetBar["reconciliation"];
-  if (p.indexedToBlock === undefined || p.indexedToBlock < p.headBlock)
+  const lagging = p.indexedToBlock === undefined || p.indexedToBlock < p.headBlock;
+  const lag =
+    p.indexedToBlock === undefined
+      ? "The indexer has no checkpoint yet"
+      : `The indexer is ${p.headBlock - p.indexedToBlock} blocks behind the chain head`;
+  // A zero difference is reconciled even while the indexer catches up: ownerSpent is read at the head,
+  // so every spent unit already has an indexed Receipt. Lag only explains a non-zero difference, and a
+  // non-zero difference with no lag is a real discrepancy. No lag threshold is needed.
+  if (diff === 0n)
+    reconciliation = {
+      status: "reconciled",
+      source: "derived",
+      message: lagging
+        ? `Sum of indexed Receipts equals on-chain ownerSpent. ${lag} (normal sync).`
+        : "Sum of indexed Receipts equals on-chain ownerSpent.",
+    };
+  else if (lagging)
     reconciliation = {
       status: "indexing_incomplete",
       source: "derived",
       differenceRaw: diff.toString(),
-      message: `Indexer is at block ${p.indexedToBlock ?? "none"} of ${p.headBlock}; segments may be incomplete (ownerSpent − receipts = ${diff}).`,
+      message: `On-chain ownerSpent differs from the sum of indexed Receipts by ${diff} raw units. ${lag}, so some Receipts may not be indexed yet.`,
     };
-  else if (diff !== 0n)
+  else
     reconciliation = {
       status: "discrepancy",
       source: "derived",
       differenceRaw: diff.toString(),
       message: `On-chain ownerSpent differs from the sum of indexed Receipts by ${diff} raw units.`,
-    };
-  else
-    reconciliation = {
-      status: "reconciled",
-      source: "derived",
-      message: "Sum of indexed Receipts equals on-chain ownerSpent.",
     };
   return {
     ownerCapRaw: p.ownerCapRaw.toString(),
@@ -247,7 +268,7 @@ export function buildTimeline(p: {
       outcome: "revoked",
       amountRaw: null,
       reason: null,
-      text: `${p.label(v.session)} session (generation ${v.generation}) revoked by the Owner`,
+      text: `${agentOf(p.label, v.session) ? `${agentOf(p.label, v.session)} session` : "Session"} ${shortKey(v.session)} (generation ${v.generation}) revoked by the Owner`,
       txHash: v.txHash,
       link: txLink(v.txHash),
     });
@@ -288,24 +309,37 @@ export function buildTimeline(p: {
     return r.timestamp > v.ts;
   };
   const sortedReceipts = [...p.receipts].sort((a, b) => a.timestamp - b.timestamp);
+  // Payments after a revocation are attributed to the exact session key on each Receipt: never to the
+  // revoked session, and never merged by agent name. Agent names come only from the recorded labels.
   for (const v of p.revocations) {
     const after = sortedReceipts.filter((r) => lc(r.session) !== lc(v.session) && isAfter(r, v));
-    const byRuntime = new Map<string, number>();
-    for (const r of after) byRuntime.set(p.label(r.session), (byRuntime.get(p.label(r.session)) ?? 0) + 1);
-    for (const [rt, n] of byRuntime) {
-      const first = after.find((r) => p.label(r.session) === rt);
+    const bySession = new Map<string, ReceiptFact[]>();
+    for (const r of after) bySession.set(lc(r.session), [...(bySession.get(lc(r.session)) ?? []), r]);
+    const revokedAgent = agentOf(p.label, v.session);
+    const revoked = shortKey(v.session);
+    for (const rs of bySession.values()) {
+      const first = rs[0];
       if (!first) continue;
+      const pays = `${rs.length} payment${rs.length === 1 ? "" : "s"}`;
+      const payerAgent = agentOf(p.label, first.session);
+      const payer = shortKey(first.session);
+      const text =
+        payerAgent && payerAgent === revokedAgent
+          ? `${payerAgent} made ${pays} with a different session, ${payer}, after its session ${revoked} was revoked`
+          : payerAgent
+            ? `${payerAgent} session ${payer} made ${pays} after a different session, ${revokedAgent ? `${revokedAgent} session ` : ""}${revoked}, was revoked`
+            : `Another active session, ${payer}, made ${pays} after session ${revoked} was revoked`;
       out.push({
-        id: `derived:continued:${lc(v.txHash)}:${rt}`,
+        id: `derived:continued:${lc(v.txHash)}:${lc(first.session)}`,
         ts: first.timestamp,
         source: "derived",
         type: "annotation",
-        runtime: rt,
+        runtime: payerAgent ?? first.session,
         session: first.session,
         outcome: "note",
         amountRaw: null,
         reason: null,
-        text: `${rt} continued paying after ${p.label(v.session)} was revoked (${n} payment${n === 1 ? "" : "s"})`,
+        text,
         txHash: null,
         link: { url: null, label: "", kind: "none" },
       });

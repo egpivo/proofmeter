@@ -125,9 +125,29 @@ describe("budget bar reconciliation", () => {
       differenceRaw: "10000",
     });
   });
-  it("flags incomplete indexing", () => {
-    expect(bar(30_000n, 90n).reconciliation.status).toBe("indexing_incomplete");
-    expect(bar(30_000n, undefined).reconciliation.status).toBe("indexing_incomplete");
+  it("a zero difference is reconciled during normal indexer lag (informational, not a warning)", () => {
+    const r = bar(30_000n, 90n).reconciliation;
+    expect(r.status).toBe("reconciled");
+    expect(r.message).toBe(
+      "Sum of indexed Receipts equals on-chain ownerSpent. The indexer is 10 blocks behind the chain head (normal sync).",
+    );
+    expect(r.message).not.toMatch(/may be incomplete|differs/);
+  });
+  it("a non-zero difference while lagging is reported as incomplete indexing", () => {
+    expect(bar(40_000n, 90n).reconciliation).toMatchObject({
+      status: "indexing_incomplete",
+      differenceRaw: "10000",
+    });
+    expect(bar(40_000n, undefined).reconciliation.status).toBe("indexing_incomplete");
+  });
+  it("more indexed Receipts than ownerSpent is a discrepancy even while lagging", () => {
+    expect(bar(20_000n, 90n).reconciliation.status).toBe("discrepancy");
+  });
+  it("a non-zero difference with the indexer caught up stays a discrepancy", () => {
+    expect(bar(20_000n, 100n).reconciliation).toMatchObject({
+      status: "discrepancy",
+      differenceRaw: "-10000",
+    });
   });
 });
 
@@ -201,7 +221,9 @@ describe("timeline provenance", () => {
     expect(e[2]?.source).toBe("offchain-telemetry");
     expect(e[5]?.link.url).toBe(`https://ex.test/tx/${tx(99)}`);
     expect(e[4]?.text).toBe("Claude retry succeeded after velocity recovery (30s after the block)");
-    expect(e[7]?.text).toBe("Codex continued paying after Claude was revoked (1 payment)");
+    expect(e[7]?.text).toBe(
+      "Codex session 0x000000…0000c2 made 1 payment after a different session, Claude session 0x000000…0000c1, was revoked",
+    );
     // successful telemetry is not duplicated next to the on-chain Receipt
     expect(e.filter((x) => x.txHash === tx(20))).toHaveLength(1);
   });
@@ -229,5 +251,72 @@ describe("timeline 'after' semantics", () => {
     const a = blocked(C, "claude", 100);
     expect(activeVelocityBlock({ attempts: [a], receipts: [rc(C, 1, 100)], label })).not.toBeNull();
     expect(activeVelocityBlock({ attempts: [a], receipts: [rc(C, 1, 101)], label })).toBeNull();
+  });
+});
+
+describe("payment attribution after a revocation (exact session keys)", () => {
+  const OLD = `0xc05084d4${"0".repeat(26)}9b1af9`;
+  const NEW = `0xebe5ce4c${"0".repeat(26)}dac33f`;
+  const OTHER = "0x00000000000000000000000000000000000000d3";
+  const run = (labels: Record<string, string>, receipts: ReceiptFact[]) =>
+    buildTimeline({
+      receipts,
+      revocations: [{ session: OLD, generation: 1n, ts: 50, txHash: tx(9) }],
+      attempts: [],
+      label: makeLabeler(labels),
+      explorerUrl: null,
+      vault: VAULT,
+    });
+  const notes = (e: ReturnType<typeof run>) => e.filter((x) => x.type === "annotation").map((x) => x.text);
+  const three = [rc(NEW, 10_000, 60), rc(NEW, 10_000, 61), rc(NEW, 10_000, 62)];
+
+  it("same agent, different sessions: says a different session paid", () => {
+    expect(notes(run({ [OLD]: "Codex", [NEW]: "Codex" }, three))).toEqual([
+      "Codex made 3 payments with a different session, 0xebe5ce…dac33f, after its session 0xc05084…9b1af9 was revoked",
+    ]);
+  });
+  it("different agents, different sessions: names both sessions", () => {
+    expect(notes(run({ [OLD]: "Claude", [NEW]: "Codex" }, three))).toEqual([
+      "Codex session 0xebe5ce…dac33f made 3 payments after a different session, Claude session 0xc05084…9b1af9, was revoked",
+    ]);
+  });
+  it("unknown agent identity: neutral wording, no invented agent", () => {
+    expect(notes(run({}, three))).toEqual([
+      "Another session, 0xebe5ce…dac33f, made 3 payments after session 0xc05084…9b1af9 was revoked",
+    ]);
+  });
+  it("revoked session with zero spending, unlabelled (the production case)", () => {
+    const e = run({ [NEW]: "Codex" }, three);
+    expect(notes(e)).toEqual([
+      "Codex session 0xebe5ce…dac33f made 3 payments after a different session, 0xc05084…9b1af9, was revoked",
+    ]);
+    expect(e.find((x) => x.type === "revocation")?.text).toBe(
+      "Session 0xc05084…9b1af9 (generation 1) revoked by the Owner",
+    );
+    expect(e.filter((x) => x.type === "payment").every((x) => x.session === NEW)).toBe(true);
+  });
+  it("two revocations in one transaction get distinct annotation ids", () => {
+    const e = buildTimeline({
+      receipts: three,
+      revocations: [
+        { session: OLD, generation: 1n, ts: 50, txHash: tx(9) },
+        { session: OTHER, generation: 1n, ts: 50, txHash: tx(9) },
+      ],
+      attempts: [],
+      label: makeLabeler({}),
+      explorerUrl: null,
+      vault: VAULT,
+    });
+    const ids = e.filter((x) => x.type === "annotation").map((x) => x.id);
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(2);
+  });
+  it("never attributes payments to the revoked session; separate sessions are not merged by agent", () => {
+    const e = run({ [OLD]: "Codex", [NEW]: "Codex", [OTHER]: "Codex" }, [...three, rc(OTHER, 1, 63)]);
+    const ann = e.filter((x) => x.type === "annotation");
+    expect(ann.map((x) => x.session)).toEqual([NEW, OTHER]);
+    expect(ann.every((x) => x.session !== OLD)).toBe(true);
+    expect(notes(e).every((t) => !/continued paying/.test(t))).toBe(true);
+    expect(notes(e)[1]).toContain("1 payment with a different session, 0x000000…0000d3");
   });
 });

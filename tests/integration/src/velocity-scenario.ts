@@ -38,7 +38,7 @@ const pay = (a: ProofMeterAgent) => a.payAndCall("/v1/market-data/ETH");
  *  T+600    Claude attempt -> VelocityCapExceeded (shared Owner-wide accumulator ~27,900 + 10,000 > 30,000)
  *  +retry   wait estimatedRetryAfterSec (from the MCP meter), Claude retries successfully
  *  then     Owner revokes Claude; Owner renews Codex (generation 2); Codex pays again after its own
- *           meter estimate -> "continued paying after Claude was revoked"
+ *           meter estimate -> "Codex session … made 1 payment after a different session, Claude session …, was revoked"
  * Real-clock duration to the spike: ~10 minutes.
  */
 export async function runVelocityScenario(c: ScenarioCtx) {

@@ -464,11 +464,19 @@ describe("compat manifest: the real ProofMeter manifest", () => {
     const read = Object.keys(dash?.fieldsUsed ?? {});
     expect(all.length).toBeGreaterThan(0);
     expect(read.every((f) => all.includes(f))).toBe(true);
-    // fields the Dashboard does not read, from the source of App.tsx / blocks.tsx
+    // fields the Dashboard does not read, from the source of dashboard.tsx / blocks.tsx (since #48)
     const ignored = all.filter((f) => !read.includes(f)).sort();
     expect(ignored).toEqual(
       [
         "overview.derived.receiptsLast60m",
+        "overview.network.name",
+        "overview.network.owner",
+        "overview.onchain.accumulatorRaw",
+        "overview.onchain.halfLifeSeconds",
+        "overview.onchain.velocityCapRaw",
+        "visuals.velocity.projection.label",
+        "visuals.velocity.projection.points[].accumulatorRaw",
+        "visuals.velocity.projection.points[].tSec",
         "overview.network.explorerUrl",
         "overview.network.registry",
         "overview.network.token",

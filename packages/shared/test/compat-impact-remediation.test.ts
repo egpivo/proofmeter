@@ -31,7 +31,7 @@ const real = () =>
 type M = any;
 const TEL = "proofmeter.telemetry.attempt";
 const OPS = "proofmeter.ops-api";
-const USED = "overview.network.name"; // used by dashboard
+const USED = "overview.network.chainId"; // used by dashboard
 const comp = (m: M, id: string) => m.components.find((c: M) => c.id === id);
 const iface = (m: M, id: string) => m.interfaces.find((i: M) => i.id === id);
 const emits = (m: M, c: string, i: string) => comp(m, c).emits.find((e: M) => e.interface === i);

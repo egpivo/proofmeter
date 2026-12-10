@@ -46227,6 +46227,8 @@ var init_outcome = __esm({
       "verification_unavailable",
       /** Another process of the same session holds the payment lease; nothing was quoted or signed. */
       "session_busy",
+      /** Hosted runtime: not enough outbound requests left in this invocation to sign and broadcast; nothing signed. */
+      "request_budget_exhausted",
       /** P1: the Owner has not approved this payment yet; the same quote is reused once approved. */
       "approval_required",
       /** P1: the approval service could not be read; nothing was signed. */
@@ -46852,9 +46854,11 @@ var init_journal = __esm({
       depth = 0;
       /**
        * Runs `fn` atomically. Top level: BEGIN IMMEDIATE (takes the write lock up front, so a read-then-write
-       * cannot be interleaved by another process). Nested: a SAVEPOINT.
+       * cannot be interleaved by another process). Nested: a SAVEPOINT. On a Durable Object: transactionSync().
        */
       tx(fn) {
+        const ts = this.db.transactionSync;
+        if (typeof ts === "function") return ts.call(this.db, fn);
         const top = this.depth === 0;
         const sp = `sp${this.depth}`;
         this.db.exec(top ? "BEGIN IMMEDIATE" : `SAVEPOINT ${sp}`);
@@ -47955,9 +47959,21 @@ var init_agent = __esm({
         ctx.stage = "signing";
         if (this.o.checkServerApproval) await this.consumeOwnerApproval(q, refuse);
         if (this.leaseLost) refuse("session_busy", "signing", "payment lease lost before signing");
+        if (this.o.requestBudget && this.o.requestBudget.remaining() < this.o.requestBudget.reserveForSigning)
+          refuse(
+            "request_budget_exhausted",
+            "signing",
+            `fewer than ${this.o.requestBudget.reserveForSigning} outbound requests left in this invocation; retry`
+          );
         if (this.o.maxSignatures !== void 0 && this.signatures >= this.o.maxSignatures)
           refuse("signature_budget_exhausted", "signing", `limit ${this.o.maxSignatures} per process`);
         this.signatures++;
+        if (this.o.signatureFuse && !this.o.signatureFuse.consume())
+          refuse(
+            "signature_budget_exhausted",
+            "signing",
+            `persistent limit ${this.o.signatureFuse.limit} signatures for this session`
+          );
         const wallet = createWalletClient({
           account: signer.account,
           chain: chainFor(cfg),
@@ -48047,7 +48063,7 @@ var init_agent = __esm({
           throw this.unresolvedError(this.journal.get(q.requestId));
         }
         ctx.stage = "confirmation";
-        const out = await this.advance(q.requestId, this.o.receiptTimeoutMs ?? 6e4);
+        const out = await this.advanceOrPending(q.requestId, this.o.receiptTimeoutMs ?? 6e4);
         if (out) return { ...out, recovered: ctx.retry === true };
         throw this.unresolvedError(this.journal.get(q.requestId));
       }
@@ -48094,7 +48110,7 @@ var init_agent = __esm({
               ...ids,
               transactionState: row.state
             });
-          const out = await this.advance(row.requestId, 0, true);
+          const out = await this.advanceOrPending(row.requestId, 0);
           if (out) return { ...out, recovered: true };
           throw this.unresolvedError(this.journal.get(row.requestId));
         });
@@ -48206,6 +48222,30 @@ var init_agent = __esm({
           row.state === "reconciliation_required" ? `held for reconciliation${row.reason ? ` (${row.reason})` : ""}; do not submit another payment` : "payment outcome not final; do not submit another payment",
           { requestId: row.requestId, txHash: row.txHash, transactionState: row.state }
         );
+      }
+      /**
+       * advance() for a row that is already signed: an RPC, explorer or request-budget failure while confirming,
+       * verifying or claiming never surfaces as a bare error. The journal row is left as it stands and the caller
+       * gets the structured pending outcome with the original requestId and txHash (recover, never re-pay).
+       */
+      async advanceOrPending(requestId, waitMs) {
+        try {
+          return await this.advance(requestId, waitMs, true);
+        } catch (e) {
+          if (e instanceof PaymentRefused) throw e;
+          const row = this.journal.get(requestId);
+          this.record({
+            stage: "confirmation",
+            outcome: "pending",
+            reason: "confirmation_interrupted",
+            detail: redact(safeMessage(e)),
+            txHash: row.txHash,
+            serviceId: row.serviceId,
+            requestId: row.requestId,
+            amountRaw: row.amountRaw
+          });
+          throw this.unresolvedError(row);
+        }
       }
       /** Drives one journal row forward until it is delivered, terminal, or cannot progress now. */
       async advance(requestId, waitMs, claim2 = true) {
@@ -65438,6 +65478,9 @@ function keystoreSessionSigner(o) {
   const password = readFileSync(o.passwordFile, "utf8").replace(/\r?\n$/, "");
   if (password.length === 0) throw new KeystoreError("password file is empty");
   const inner = privateKeyToAccount(decryptKeystore(readFileSync(o.keystorePath, "utf8"), password));
+  return boundedSessionSigner(inner, "keystore", o);
+}
+function boundedSessionSigner(inner, kind, o) {
   const address2 = getAddress(inner.address);
   if (o.forbiddenAddresses.some((f) => isAddressEqual(f, address2)))
     throw new KeystoreError("this keystore belongs to a forbidden address (Owner or funding wallet)");
@@ -65486,7 +65529,7 @@ function keystoreSessionSigner(o) {
       );
   }
   const signer = {
-    kind: "keystore",
+    kind,
     address: address2,
     account,
     assertChainAllowed

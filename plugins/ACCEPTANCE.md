@@ -25,7 +25,7 @@ The earlier in-thread spawn and get_budget check were not native Codex Desktop p
 - Pack from the Owner-approved commit using pnpm pack:plugins.
 - Install from the local proofmeter-local marketplace through the Desktop Plugins Directory.
 - Discover the actual cache directory; do not assume the version folder name.
-- Expected package inventory: plugin.json, mcp.json, server/launch.mjs, server/plugin-env.mjs, server/mcp-server.mjs and skills/proofmeter-usage/SKILL.md.
+- Expected package inventory: plugin.json, mcp.json, server/launch.mjs, server/plugin-env.mjs, server/mcp-server.mjs, server/THIRD_PARTY_LICENSES.txt (added 2026-12-10) and skills/proofmeter-usage/SKILL.md.
 - Compare the installed files with the output generated from the same approved commit. Do not use hashes from the older 0.3.0 / readonly build.
 
 ### C2. Installed Desktop launch checkpoint — deadline 2026-12-01

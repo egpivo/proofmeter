@@ -60,7 +60,7 @@ Limits of evidence (frozen decisions):
 
 ## 5. Application layer (Phase 3)
 
-Guiding principle: **show humans summaries and exceptions; give agents machine-verifiable payment evidence.** The diagram below is the target live-Aevum harness flow; the current PR #12 implementation is not yet complete at the signature boundary, ambiguous-broadcast recovery, or explorer cross-check.
+Guiding principle: **show humans summaries and exceptions; give agents machine-verifiable payment evidence.** The diagram below is the live-Aevum harness flow. The signature boundary (H2, #16), ambiguous-broadcast recovery (H3/H4, #14; H6, #22) and explorer cross-check (H5, #20) are implemented and merged; see [HARNESS_ENGINEERING §1](HARNESS_ENGINEERING.md) for what has been exercised live.
 
 ```text
  Agent Runtime (Claude / Codex)
@@ -122,6 +122,6 @@ The provider then adds requestId/quote binding and settlement idempotency. The c
 
 ## 6. Harness Engineering (required for live Aevum)
 
-The application layer is wrapped by a required harness: identity/signing gate, policy admission, durable transaction state, timeout reconciliation, Provider-owned settlement verification, cross-source evidence checks, structured denials, and a disagreement ledger. The current PR #12 code provides several foundations but is not yet complete for live payments: it checks chain identity before the signing path rather than freshly at the signature boundary, waits for a receipt without a durable ambiguous-broadcast recovery state, and verifies through RPC only.
+The application layer is wrapped by a required harness: identity/signing gate, policy admission, durable transaction state, timeout reconciliation, Provider-owned settlement verification, cross-source evidence checks, structured denials, and a disagreement ledger. Historical note: the original PR #12 code checked chain identity before the signing path rather than at the signature boundary, had no durable ambiguous-broadcast recovery state, and verified through RPC only. H1–H6 (#14, #16, #20, #22) have since closed those gaps; live-exercise status is tracked in HARNESS_ENGINEERING §1.
 
 See [HARNESS_ENGINEERING.md](HARNESS_ENGINEERING.md) for the target state machine, no-double-pay rules, exact evidence comparisons, loss bounds, fault-injection suite, and Owner approval boundary. The harness does not change Solidity and does not authorize Owner transactions.

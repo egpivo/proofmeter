@@ -320,7 +320,7 @@ describe("Execution Evidence: conformance runs never prove safe handling in M2",
 // ---------------------------------------------------------------- final review HIGH
 describe("A named FAIL is not masked by an untraceable change to the same interface", () => {
   const OPS = "proofmeter.ops-api";
-  const USED = "overview.network.name"; // used by dashboard, whose revoke-session is external_irreversible
+  const USED = "overview.network.chainId"; // used by dashboard, whose revoke-session is external_irreversible
   const removeUsed = (m: M) => {
     delete iface(m, OPS).fields[USED];
     const e = emits(m, "ops-indexer", OPS);

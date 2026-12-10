@@ -2,7 +2,7 @@
 
 Files: `contracts/test/PolicyVault.t.sol` (PV), `PolicyVaultInvariant.t.sol` (INV, fixture in `PolicyVaultInvariantFixture.sol`, handler in `test/handlers/PolicyVaultHandler.sol`), `PolicyVaultHarness.t.sol` (HAR), `ServiceRegistry.t.sol` (SR), `DeployPreflight.t.sol` (DP), `DecayDifferential.t.sol` (DD).
 
-Total: **95 tests** (6 suites), all passing locally on 2026-11-23 in both profiles. Invariant stability was stress-tested across 50 seeded campaigns (see "Invariant harness flake — fixed" below).
+Total at deployment (historical snapshot, 2026-11-23): **95 tests** (6 suites), all passing locally in both profiles. GitHub Actions now runs the `ci` profile on every push and pull request (`.github/workflows/contracts.yml`). Invariant stability was stress-tested across 50 seeded campaigns (see "Invariant harness flake — fixed" below).
 
 ## Mandatory
 

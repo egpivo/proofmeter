@@ -477,7 +477,6 @@ describe("compat manifest: the real ProofMeter manifest", () => {
         "visuals.velocity.projection.label",
         "visuals.velocity.projection.points[].accumulatorRaw",
         "visuals.velocity.projection.points[].tSec",
-        "overview.network.explorerUrl",
         "overview.network.registry",
         "overview.network.token",
         "receipts.receipts[].blockNumber",

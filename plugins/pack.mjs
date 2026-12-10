@@ -39,12 +39,14 @@ if (bundle.includes("createRequire") && bundle.includes("__pmCreateRequire")) {
 }
 
 const envSrc = join(root, "shared/plugin-env.mjs");
+const licensesSrc = join(root, "shared/THIRD_PARTY_LICENSES.txt");
 for (const dir of targets) {
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   cpSync(outfile, join(dir, "mcp-server.mjs"));
   cpSync(launchSrc, join(dir, "launch.mjs"));
   cpSync(envSrc, join(dir, "plugin-env.mjs"));
+  cpSync(licensesSrc, join(dir, "THIRD_PARTY_LICENSES.txt"));
 }
 
 for (const plugin of ["claude-code", "codex"]) {

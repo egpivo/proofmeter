@@ -3685,6 +3685,18 @@
                 }
               ]
             },
+            "overview.network.explorerUrl": {
+              "semantic": "network.explorer_url",
+              "meaning": 1,
+              "unit": "url",
+              "evidence": [
+                {
+                  "file": "apps/dashboard/src/dashboard.tsx",
+                  "symbol": "explorerUrl: o.network.explorerUrl ?? undefined",
+                  "role": "implementation"
+                }
+              ]
+            },
             "overview.network.vault": {
               "semantic": "deployment.vault",
               "meaning": 1,

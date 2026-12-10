@@ -24,7 +24,8 @@ corresponding portions of those files:
 - zod 4.6.7 — MIT; zod-to-json-schema 3.25.2 — ISC
 - ajv 8.20.0, ajv-formats 3.0.1, json-schema-traverse 1.0.0, fast-deep-equal 3.1.3 — MIT
 - fast-uri 3.1.9 — BSD-3-Clause
-Full license texts are in each package's LICENSE file in the npm registry tarball.
+The full license texts are reproduced in THIRD_PARTY_LICENSES.txt next to each
+bundle (plugins/codex/server/ and plugins/claude-code/server/).
 
 Design references (ideas only — NO source code copied):
 The following repositories by the same author were consulted for design concepts.

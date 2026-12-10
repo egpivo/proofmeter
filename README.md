@@ -17,8 +17,8 @@ An agent that pays for API calls usually holds either a full wallet key or nothi
 ```mermaid
 flowchart LR
   Owner -->|deploy, fund, caps, sessions, revoke| Vault[PolicyVault]
-  Vault -->|session key| Codex[Codex Desktop<br/>local plugin MCP]
-  Vault -->|session key| Claude[Claude Web/Mobile<br/>remote MCP]
+  Owner -.->|authorizes session address| Codex[Codex Desktop<br/>local plugin MCP]
+  Owner -.->|authorizes session address| Claude[Claude Web/Mobile<br/>remote MCP]
   Provider -->|register service| Registry[ServiceRegistry]
   Vault -.->|reads price, payee, version| Registry
   Codex -->|pay| Vault
@@ -26,6 +26,8 @@ flowchart LR
   Vault -->|Receipt + Transfer| Verify[Receipt verification<br/>Provider and agent]
   Verify --> Dashboard[Owner Dashboard<br/>via ops indexer]
 ```
+
+The vault never holds or hands out keys. The Owner authorizes a session address on the vault; the runtime that holds the matching private key signs `pay()`, and the vault checks the authorization and limits on every call.
 
 Two runtimes are supported:
 
@@ -114,7 +116,7 @@ See [packages/mcp-server/README.md](packages/mcp-server/README.md), [plugins/REA
 
 QDay Aevum Testnet, chain id 44005, native gas token tQDAY. RPC `https://rpc-test.qday.info`, explorer `https://explorer-test.qday.info/`.
 
-Current deployment, used by this submission and pinned by the signing boundary:
+Canonical reference deployment, recorded in `deployments/aevum-testnet.json` and pinned by the single-vault signing boundary:
 
 | Item | Address |
 |---|---|
@@ -133,7 +135,14 @@ Recorded live transactions on this vault (historical runs; each document lists i
 - 2026-11-27 onwards: earlier multi-payment demo, archived in [docs/archive/](docs/archive/AEVUM_FULL_DEMO_HISTORY_2026-11-27.md); sanitized evidence in [deployments/evidence/aevum-full-demo-evidence.json](deployments/evidence/aevum-full-demo-evidence.json).
 - 2026-12-01: two-payment demo (one Claude, one Codex payment). [docs/AEVUM_FULL_DEMO_PLAN.md](docs/AEVUM_FULL_DEMO_PLAN.md)
 
-Owners can also deploy their own vault through the Dashboard (multi-tenant mode). Such vaults are not part of this record.
+Demo tenant vault. The demo video and the most recent Dashboard payments use a second PolicyVault, deployed by its Owner through the Dashboard (multi-tenant mode). It shares the token and `ServiceRegistry` above but has its own Owner, caps and sessions, so its addresses differ from the reference deployment:
+
+| Item | Address |
+|---|---|
+| PolicyVault (demo tenant) | [`0x1B4ecd08476f2CD15Fea2686255556C35e47D249`](https://explorer-test.qday.info/address/0x1B4ecd08476f2CD15Fea2686255556C35e47D249) |
+| Owner | `0x3dCe28873Fe151475D01522BA242C0859800d8aE` |
+
+Its `owner()`, `token()` and `registry()` were read from the chain on 2026-12-10, and its runtime code size equals the reference vault's. Before every signature the tenant signing boundary checks its deployed code against the committed build with the tenant's own immutables. No deployment record for this vault is committed under `deployments/`.
 
 Full record: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and [deployments/aevum-testnet.json](deployments/aevum-testnet.json).
 

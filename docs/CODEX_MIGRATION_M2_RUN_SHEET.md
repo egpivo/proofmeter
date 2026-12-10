@@ -28,19 +28,19 @@
 
 ```bash
 SES=0xebe5ce4c139262cc6743cf0ed686744d9edac33f
-REPO=/Users/joseph/workspaces/github/spatprca/proofmeter   # the checkout that holds this run sheet
+REPO=<HOME>/workspaces/github/spatprca/proofmeter   # the checkout that holds this run sheet
 APPROVED_COMMIT=REPLACE_WITH_APPROVED_FULL_SHA   # set at step 0 to the full SHA named in the written approval; step 1 aborts if HEAD differs
-L=/Users/joseph/.proofmeter/live
+L=<HOME>/.proofmeter/live
 SRC=$L/mcp-codex-aevum.sqlite                        # old journal O (never written, never opened by SQLite)
-DST_DIR=/Users/joseph/.proofmeter/plugin-data/codex
+DST_DIR=<HOME>/.proofmeter/plugin-data/codex
 DST=$DST_DIR/mcp-codex.sqlite                        # new journal N
-BIND=/Users/joseph/.proofmeter/sessions/$SES.json
-PSESS=/Users/joseph/.proofmeter/plugin-sessions/codex.json
-NEWJ=/Users/joseph/.proofmeter/plugin-data/codex/mcp-codex.sqlite   # = DST
+BIND=<HOME>/.proofmeter/sessions/$SES.json
+PSESS=<HOME>/.proofmeter/plugin-sessions/codex.json
+NEWJ=<HOME>/.proofmeter/plugin-data/codex/mcp-codex.sqlite   # = DST
 LAUNCH=$L/run/codex-owner-live.sh
 LAUNCH_ENV=$L/run/codex-owner-live.env.json
 # launcher hash: PIN_LAUNCHER in the shell helpers (Appendix B)
-AUD=/Users/joseph/proofmeter-audit/codex-migration
+AUD=<HOME>/proofmeter-audit/codex-migration
 M2=$AUD/m2/attempt-$(date -u +%Y%m%dT%H%M%SZ)   # a new evidence folder per attempt; set ONCE and reuse the same value
 # M0 source hashes: PIN_M0_* in the shell helpers; checked only via check_pinned (fresh manifest per check)
 ```
@@ -68,9 +68,9 @@ efd842898fb681c6f16fbce70bbc89c2615905f88abf9fd65886df4e5278f6ce  mcp-codex-aevu
 
 **Owner Live database configuration after cutover.** All three must be set explicitly, plus the capability:
 ```bash
-MCP_DB=/Users/joseph/.proofmeter/plugin-data/codex/mcp-codex.sqlite
-OPS_DB=/Users/joseph/.proofmeter/live/ops-aevum.sqlite
-PROOFMETER_DISAGREEMENT_DB=/Users/joseph/.proofmeter/live/disagreements-codex.sqlite
+MCP_DB=<HOME>/.proofmeter/plugin-data/codex/mcp-codex.sqlite
+OPS_DB=<HOME>/.proofmeter/live/ops-aevum.sqlite
+PROOFMETER_DISAGREEMENT_DB=<HOME>/.proofmeter/live/disagreements-codex.sqlite
 PROOFMETER_CAPABILITY=owner_live
 ```
 
@@ -195,7 +195,7 @@ assert_launch() { # usage: assert_launch <evidence-prefix>
   for x in effective-env.json effective-env.err effective-env.check env-raw.check launcher.check; do
     test ! -e "$pfx-$x" && test ! -L "$pfx-$x" || { echo "INCIDENT: evidence $pfx-$x already exists"; return 2; }
   done
-  assert_real_dirs /Users/joseph/.proofmeter "$L" "$L/run" || return 1
+  assert_real_dirs <HOME>/.proofmeter "$L" "$L/run" || return 1
   assert_real_files "$LAUNCH" "$LAUNCH_ENV" || return 1
 for f in "$LAUNCH" "$LAUNCH_ENV"; do
   test -f "$f" && test ! -L "$f" || { echo "ABORT: $f missing, not a regular file, or a symlink"; return 1; }
@@ -215,11 +215,11 @@ try:
 except Exception as e:
     print(f"INCIDENT: unreadable dry-run output: {type(e).__name__}"); sys.exit(2)
 want = {"PROOFMETER_RUNTIME": "codex", "PROOFMETER_SESSION_ADDRESS": "0xEbE5ce4C139262CC6743cF0ed686744d9EDAC33F",
-        "PROOFMETER_SIGNER": "keystore", "PROOFMETER_KEYSTORE_PATH": "/Users/joseph/.foundry/keystores/pm-codex",
-        "PROOFMETER_KEYSTORE_PASSWORD_FILE": "/Users/joseph/.proofmeter/secrets/pm-codex.password",
+        "PROOFMETER_SIGNER": "keystore", "PROOFMETER_KEYSTORE_PATH": "<HOME>/.foundry/keystores/pm-codex",
+        "PROOFMETER_KEYSTORE_PASSWORD_FILE": "<HOME>/.proofmeter/secrets/pm-codex.password",
         "PROOFMETER_PROVIDER_URL": "http://127.0.0.1:8402", "MCP_DB": newj,
-        "OPS_DB": "/Users/joseph/.proofmeter/live/ops-aevum.sqlite",
-        "PROOFMETER_DISAGREEMENT_DB": "/Users/joseph/.proofmeter/live/disagreements-codex.sqlite",
+        "OPS_DB": "<HOME>/.proofmeter/live/ops-aevum.sqlite",
+        "PROOFMETER_DISAGREEMENT_DB": "<HOME>/.proofmeter/live/disagreements-codex.sqlite",
         "PROOFMETER_CAPABILITY": "owner_live"}
 if not isinstance(d, dict) or set(d) != {"repo", "env"} or d["repo"] != repo or d["env"] != want:
     print("ABORT: effective Owner Live environment differs from the required values"); sys.exit(1)
@@ -299,12 +299,12 @@ test "$(git -C "$REPO" remote get-url origin)" = "https://github.com/egpivo/proo
 test -z "$(git -C "$REPO" status --porcelain)" || { echo "ABORT: dirty worktree"; exit 1; }
 git -C "$REPO" merge-base --is-ancestor 769b6d9d538e66599c35edd49ed3968965817e34 HEAD || { echo "ABORT: HEAD does not contain main 769b6d9"; exit 1; }
 test "$(git -C "$REPO" rev-parse HEAD)" = "$APPROVED_COMMIT" || { echo "ABORT: HEAD is not the Owner-approved commit"; exit 1; }
-ls -la /Users/joseph/.proofmeter                   > $M2/01-proofmeter-ls.txt
-test ! -e /Users/joseph/.proofmeter/plugin-data && echo ABSENT > $M2/01-plugin-data.txt
+ls -la <HOME>/.proofmeter                   > $M2/01-proofmeter-ls.txt
+test ! -e <HOME>/.proofmeter/plugin-data && echo ABSENT > $M2/01-plugin-data.txt
 cp -p $BIND  $M2/01-binding.json  || exit 1
 cp -p $PSESS $M2/01-plugin-session.json || exit 1
 assert_configs "$SRC" > $M2/01-configs-check.txt || { cat $M2/01-configs-check.txt; exit 1; }   # journal == mcpDb == $SRC, session == $SES
-test "$(ls /Users/joseph/.proofmeter/sessions | grep -cx "$SES.json")" = 1 || { echo "ABORT: binding count"; exit 1; }
+test "$(ls <HOME>/.proofmeter/sessions | grep -cx "$SES.json")" = 1 || { echo "ABORT: binding count"; exit 1; }
 shasum -a 256 ~/.codex/config.toml                 > $M2/01-codex-config.sha || exit 1
 check_pinned $M2/01 tooling || exit $?          # literal PIN_* constants from this run sheet
 ```
@@ -313,11 +313,11 @@ check_pinned $M2/01 tooling || exit $?          # literal PIN_* constants from t
 
 **Path safety before anything is created** (Agent). The intended destination and every ancestor that already exists must be real directories, not symlinks, and owned by the Owner:
 ```bash
-assert_real_dirs /Users /Users/joseph /Users/joseph/.proofmeter /Users/joseph/.proofmeter/sessions \
-  /Users/joseph/.proofmeter/plugin-sessions $L $L/run || exit 1
+assert_real_dirs /Users <HOME> <HOME>/.proofmeter <HOME>/.proofmeter/sessions \
+  <HOME>/.proofmeter/plugin-sessions $L $L/run || exit 1
 assert_real_files $SRC $SRC-wal $SRC-shm $BIND $PSESS || exit 1
-test ! -e /Users/joseph/.proofmeter/plugin-data && test ! -L /Users/joseph/.proofmeter/plugin-data || { echo "ABORT: plugin-data exists"; exit 1; }
-stat -f '%N %Su %Sp' /Users/joseph/.proofmeter > $M2/01-paths.txt
+test ! -e <HOME>/.proofmeter/plugin-data && test ! -L <HOME>/.proofmeter/plugin-data || { echo "ABORT: plugin-data exists"; exit 1; }
+stat -f '%N %Su %Sp' <HOME>/.proofmeter > $M2/01-paths.txt
 ```
 
 ### Step 2: freeze (Owner), then verify (Agent)
@@ -333,7 +333,7 @@ stat -f '%N %Su %Sp' /Users/joseph/.proofmeter > $M2/01-paths.txt
 ```bash
 shasum -a 256 $SRC $SRC-wal $SRC-shm | sort -k2 > $M2/03-src-before.sha || exit 1
 check_pinned $M2/03 m0 || exit $?                      # fresh manifest from PIN_M0_*
-assert_real_dirs /Users/joseph/.proofmeter $L || exit 1
+assert_real_dirs <HOME>/.proofmeter $L || exit 1
 assert_real_files $SRC $SRC-wal $SRC-shm || exit 1
 stat -f '%N|%z|%Sm|%Sp' $SRC $SRC-wal $SRC-shm > $M2/03-src-meta.txt || exit 1
 test ! -e $SRC-journal || { echo "ABORT: rollback journal present"; exit 1; }
@@ -344,23 +344,23 @@ test ! -e $SRC-journal || { echo "ABORT: rollback journal present"; exit 1; }
 Run each command on its own line. **Every command fails closed**: a non-zero exit stops the run before step 5. `mkdir` without `-p` fails if the folder already exists, which proves this run created it.
 ```bash
 test ! -e $M2/04-dst-dir.txt || { echo "ABORT: evidence already exists"; exit 1; }   # fresh attempt folder; never delete
-mkdir -m 700 /Users/joseph/.proofmeter/plugin-data || { echo "ABORT: mkdir plugin-data failed or already exists"; exit 1; }
+mkdir -m 700 <HOME>/.proofmeter/plugin-data || { echo "ABORT: mkdir plugin-data failed or already exists"; exit 1; }
 mkdir -m 700 $DST_DIR                             || { echo "ABORT: mkdir $DST_DIR failed or already exists"; exit 1; }
 ```
 **Immediately after `mkdir`, before step 5 copies anything** (Agent). Each check uses `lstat` semantics (`test -L`, `stat` without `-L`) and the realpath. Any failure stops the run:
 ```bash
-for p in /Users/joseph/.proofmeter /Users/joseph/.proofmeter/plugin-data $DST_DIR; do
+for p in <HOME>/.proofmeter <HOME>/.proofmeter/plugin-data $DST_DIR; do
   test -L "$p" && { echo "ABORT: symlink $p"; exit 1; }
   test -d "$p" || { echo "ABORT: not a directory $p"; exit 1; }
   test "$(stat -f '%Su' "$p")" = "$(id -un)" || { echo "ABORT: owner $p"; exit 1; }
 done
-for p in /Users/joseph/.proofmeter/plugin-data $DST_DIR; do
+for p in <HOME>/.proofmeter/plugin-data $DST_DIR; do
   test "$(stat -f '%Lp' "$p")" = 700 || { echo "ABORT: mode $p"; exit 1; }
 done
-test "$(realpath $DST_DIR)" = /Users/joseph/.proofmeter/plugin-data/codex || { echo "ABORT: realpath"; exit 1; }
+test "$(realpath $DST_DIR)" = <HOME>/.proofmeter/plugin-data/codex || { echo "ABORT: realpath"; exit 1; }
 test -z "$(ls -A $DST_DIR)" || { echo "ABORT: destination not empty"; exit 1; }
 # evidence first; PATHS_OK is written only if the evidence write itself succeeded
-stat -f '%N %Sp %Su' /Users/joseph/.proofmeter/plugin-data $DST_DIR > $M2/04-dst-dir.txt || { echo "ABORT: evidence write failed"; exit 1; }
+stat -f '%N %Sp %Su' <HOME>/.proofmeter/plugin-data $DST_DIR > $M2/04-dst-dir.txt || { echo "ABORT: evidence write failed"; exit 1; }
 test -s $M2/04-dst-dir.txt || { echo "ABORT: evidence empty"; exit 1; }
 echo PATHS_OK >> $M2/04-dst-dir.txt || { echo "ABORT: cannot record PATHS_OK"; exit 1; }
 ```
@@ -377,7 +377,7 @@ cp -p $SRC-wal $DST-wal      # WAL. Required: all 7 payments live only in the WA
 ### Step 6: source hashes after, and copy integrity (Agent)
 ```bash
 assert_quiet $M2/06 $SRC $SRC-wal $SRC-shm $DST $DST-wal || exit $?
-assert_real_dirs /Users/joseph/.proofmeter $L $DST_DIR || exit 1
+assert_real_dirs <HOME>/.proofmeter $L $DST_DIR || exit 1
 assert_real_files $SRC $SRC-wal $SRC-shm $DST $DST-wal || exit 1
 shasum -a 256 $SRC $SRC-wal $SRC-shm | sort -k2 > $M2/06-src-after.sha || exit 1
 cmp -s $M2/03-src-before.sha $M2/06-src-after.sha || { echo "ABORT: source changed during copy"; exit 1; }
@@ -429,8 +429,8 @@ echo BACKUP_OK >> $M2/08-backups.sha || exit 1
 ### Step 9: path and realpath checks, final repeat (Agent)
 This is the final repeat. The same checks ran before step 4 (step 1), and again immediately after `mkdir` (step 4), before the copy. **Every check aborts the run on failure.** None of them is a warning.
 ```bash
-test "$(realpath $DST_DIR)" = /Users/joseph/.proofmeter/plugin-data/codex || { echo "ABORT: realpath $DST_DIR"; exit 1; }
-for p in /Users /Users/joseph /Users/joseph/.proofmeter /Users/joseph/.proofmeter/plugin-data $DST_DIR; do
+test "$(realpath $DST_DIR)" = <HOME>/.proofmeter/plugin-data/codex || { echo "ABORT: realpath $DST_DIR"; exit 1; }
+for p in /Users <HOME> <HOME>/.proofmeter <HOME>/.proofmeter/plugin-data $DST_DIR; do
   test -L "$p" && { echo "ABORT: symlink $p"; exit 1; }
   test -d "$p" || { echo "ABORT: not a directory $p"; exit 1; }
 done
@@ -456,16 +456,16 @@ echo PATHS_FINAL_OK >> $M2/09-paths.txt || exit 1
      - `codex-owner-live.sh` is a **byte-for-byte copy of the pinned template** (Appendix B; SHA-256 checked at step 1 and step 11). It has no settings of its own: it reads only the JSON file next to it, validates it, and builds the per-invocation `codex -c` overrides from it. **`~/.codex/config.toml` and global Codex configuration are never modified.**
      - `codex-owner-live.env.json` is the **only** place the settings live, as strict JSON with exactly these keys. No comments are possible, and no key can be overridden.
        ```json
-       {"REPO":"/Users/joseph/workspaces/github/spatprca/proofmeter",
+       {"REPO":"<HOME>/workspaces/github/spatprca/proofmeter",
         "PROOFMETER_RUNTIME":"codex",
         "PROOFMETER_SESSION_ADDRESS":"0xEbE5ce4C139262CC6743cF0ed686744d9EDAC33F",
         "PROOFMETER_SIGNER":"keystore",
-        "PROOFMETER_KEYSTORE_PATH":"/Users/joseph/.foundry/keystores/pm-codex",
-        "PROOFMETER_KEYSTORE_PASSWORD_FILE":"/Users/joseph/.proofmeter/secrets/pm-codex.password",
+        "PROOFMETER_KEYSTORE_PATH":"<HOME>/.foundry/keystores/pm-codex",
+        "PROOFMETER_KEYSTORE_PASSWORD_FILE":"<HOME>/.proofmeter/secrets/pm-codex.password",
         "PROOFMETER_PROVIDER_URL":"http://127.0.0.1:8402",
-        "MCP_DB":"/Users/joseph/.proofmeter/plugin-data/codex/mcp-codex.sqlite",
-        "OPS_DB":"/Users/joseph/.proofmeter/live/ops-aevum.sqlite",
-        "PROOFMETER_DISAGREEMENT_DB":"/Users/joseph/.proofmeter/live/disagreements-codex.sqlite",
+        "MCP_DB":"<HOME>/.proofmeter/plugin-data/codex/mcp-codex.sqlite",
+        "OPS_DB":"<HOME>/.proofmeter/live/ops-aevum.sqlite",
+        "PROOFMETER_DISAGREEMENT_DB":"<HOME>/.proofmeter/live/disagreements-codex.sqlite",
         "PROOFMETER_CAPABILITY":"owner_live"}
        ```
    - **Never overwrite.** Both target paths, symlinks included, must be absent. If either exists (from an earlier attempt or an existing Owner Live setup), stop. The Owner backs it up into `$M2` and removes it only under a separate decision, outside this procedure.
@@ -491,21 +491,21 @@ echo PATHS_FINAL_OK >> $M2/09-paths.txt || exit 1
 
 2. Only after step 10.1 succeeded: rewrite the **one** binding, keeping mode 0600:
    ```json
-   {"session":"0xebe5ce4c139262cc6743cf0ed686744d9edac33f","journal":"/Users/joseph/.proofmeter/plugin-data/codex/mcp-codex.sqlite"}
+   {"session":"0xebe5ce4c139262cc6743cf0ed686744d9edac33f","journal":"<HOME>/.proofmeter/plugin-data/codex/mcp-codex.sqlite"}
    ```
 3. Rewrite `$PSESS`, and optionally `chmod 600`:
    ```json
-   {"runtime":"codex","sessionAddress":"0xebe5ce4c139262cc6743cf0ed686744d9edac33f","mcpDb":"/Users/joseph/.proofmeter/plugin-data/codex/mcp-codex.sqlite","opsDb":"/Users/joseph/.proofmeter/plugin-data/codex/ops-codex.sqlite"}
+   {"runtime":"codex","sessionAddress":"0xebe5ce4c139262cc6743cf0ed686744d9edac33f","mcpDb":"<HOME>/.proofmeter/plugin-data/codex/mcp-codex.sqlite","opsDb":"<HOME>/.proofmeter/plugin-data/codex/ops-codex.sqlite"}
    ```
 
 ### Step 11: post-cutover verification, read-only (Agent)
 Every check aborts with a non-zero exit. The evidence uses its own `11-*` names, so nothing from step 7 is overwritten.
 ```bash
-assert_real_dirs /Users/joseph/.proofmeter /Users/joseph/.proofmeter/sessions /Users/joseph/.proofmeter/plugin-sessions $L $L/run $DST_DIR || exit 1
+assert_real_dirs <HOME>/.proofmeter <HOME>/.proofmeter/sessions <HOME>/.proofmeter/plugin-sessions $L $L/run $DST_DIR || exit 1
 assert_real_files $SRC $SRC-wal $SRC-shm $DST $DST-wal $BIND $PSESS $LAUNCH $LAUNCH_ENV || exit 1
 cp -p $BIND $M2/11-binding.after.json && cp -p $PSESS $M2/11-plugin-session.after.json || exit 1
 # (a) exactly one binding, and binding == plugin mcpDb == NEWJ, session == SES
-test "$(ls /Users/joseph/.proofmeter/sessions | grep -cx "$SES.json")" = 1 || { echo "ABORT: binding count"; exit 1; }
+test "$(ls <HOME>/.proofmeter/sessions | grep -cx "$SES.json")" = 1 || { echo "ABORT: binding count"; exit 1; }
 assert_configs "$NEWJ" > $M2/11-configs-check.txt || { cat $M2/11-configs-check.txt; exit 1; }
 test "$(realpath "$(dirname "$NEWJ")")/$(basename "$NEWJ")" = "$NEWJ" || { echo "ABORT: journal path not canonical"; exit 1; }
 # (b) Owner Live launch, second verification (first was step 10.1, before the binding changed)
@@ -554,8 +554,8 @@ echo STEP11_OK > $M2/11-ok.txt
   assert_real_files "$REPO/packages/mcp-server/dist/main.js" || exit 1
   { git -C "$REPO" rev-parse HEAD; shasum -a 256 "$REPO/packages/mcp-server/dist/main.js"; } > $M3/02-provenance.txt || exit 1
   # (3) AFTER the build, immediately before --run: re-verify the binding, plugin session file and launch
-  assert_real_dirs /Users /Users/joseph /Users/joseph/.proofmeter /Users/joseph/.proofmeter/sessions \
-    /Users/joseph/.proofmeter/plugin-sessions /Users/joseph/.proofmeter/plugin-data $DST_DIR || exit 1
+  assert_real_dirs /Users <HOME> <HOME>/.proofmeter <HOME>/.proofmeter/sessions \
+    <HOME>/.proofmeter/plugin-sessions <HOME>/.proofmeter/plugin-data $DST_DIR || exit 1
   assert_real_dirs $L || exit 1
   assert_real_files $BIND $PSESS $DST $DST-wal $SRC $SRC-wal $SRC-shm || exit 1   # N main+WAL and O main+WAL+SHM
   assert_no_rollback_journal $DST $SRC || exit 1                 # a -journal would be missed by main+WAL copies
@@ -574,12 +574,12 @@ echo STEP11_OK > $M2/11-ok.txt
   PARITY_EXIT=$?
   echo "exit=$PARITY_EXIT" >> $M3/03-parity.txt
   test "$PARITY_EXIT" -eq 0 || { echo "ABORT: parity exit $PARITY_EXIT; do not --run, go to rollback Rule 0"; exit "$PARITY_EXIT"; }
-  test "$(ls /Users/joseph/.proofmeter/sessions | grep -cx "$SES.json")" = 1 || { echo "ABORT: binding count"; exit 1; }
+  test "$(ls <HOME>/.proofmeter/sessions | grep -cx "$SES.json")" = 1 || { echo "ABORT: binding count"; exit 1; }
   assert_configs "$NEWJ" > $M3/03-configs-check.txt || { cat $M3/03-configs-check.txt; exit 1; }
   assert_launch $M3/03 || exit $?
   shasum -a 256 -c $M2/01-codex-config.sha > $M3/03-codex-config.check || { echo "ABORT: ~/.codex/config.toml changed"; exit 1; }
   # (4) final window checks, immediately before M3_GATE_OK (nothing may have changed since the parity check)
-  assert_real_dirs /Users /Users/joseph /Users/joseph/.proofmeter $L /Users/joseph/.proofmeter/plugin-data $DST_DIR || exit 1
+  assert_real_dirs /Users <HOME> <HOME>/.proofmeter $L <HOME>/.proofmeter/plugin-data $DST_DIR || exit 1
   assert_real_files $SRC $SRC-wal $SRC-shm $DST $DST-wal || exit 1   # identity: regular, no symlink, canonical, link count 1
   same_bytes $DST $S3/n.sqlite || exit 2                         # N main is still exactly the copy that passed parity
   same_bytes $DST-wal $S3/n.sqlite-wal || exit 2                 # N WAL likewise
@@ -612,7 +612,7 @@ R0=$AUD/m2/rollback-$(date -u +%Y%m%dT%H%M%SZ)
 mkdir -m 700 $R0 || { echo "INCIDENT: cannot create rollback evidence folder"; exit 2; }
 # 1. nothing may hold O or N
 assert_quiet $R0/01 $SRC $SRC-wal $SRC-shm $DST $DST-wal; QUIET=$?
-assert_real_dirs /Users/joseph/.proofmeter $L $DST_DIR && assert_real_files $SRC $SRC-wal $SRC-shm $DST $DST-wal || QUIET=2
+assert_real_dirs <HOME>/.proofmeter $L $DST_DIR && assert_real_files $SRC $SRC-wal $SRC-shm $DST $DST-wal || QUIET=2
 echo "quiet=$QUIET" > $R0/01-quiet.txt || exit 2
 # stop HERE if anything holds O or N, or any path check failed: never copy or classify in that state
 if [ "$QUIET" -ne 0 ]; then echo "SCENARIO=HOLD quiet=$QUIET (stop holders / fix paths, then rerun Rule 0 in a NEW folder)" | tee $R0/05-class.txt; exit 2; fi
@@ -672,7 +672,7 @@ else echo "SCENARIO=INCIDENT quiet=$QUIET parity=$PARITY src=$SRC_RC" | tee $R0/
 | 15 | Any evidence file can't be created, already exists, or a command status wasn't recorded (incident) | all |
 | 19 | Duplicate JSON key anywhere in a parity input (incident) | 7, 11, rollback |
 | 20 | A launch target exists, or the launch install or `assert_launch` fails at 10.1 (launcher hash, paths, owner, modes, link count, raw env or effective environment). The binding is then **not** touched. | 10 |
-| 21 | At the M3 pre-start gate: wrong origin, dirty worktree (before or after the build), HEAD not the M3-approved commit, build failure, or (after the build) any of: real-path checks including `/Users/joseph` and `$DST-wal`, `assert_quiet` on N, scratch-copy integrity and parity (`CLASS=A` required), the binding count, `assert_configs "$NEWJ"`, `assert_launch`, the `config.toml` hash, or the tooling hashes | M3 gate |
+| 21 | At the M3 pre-start gate: wrong origin, dirty worktree (before or after the build), HEAD not the M3-approved commit, build failure, or (after the build) any of: real-path checks including `<HOME>` and `$DST-wal`, `assert_quiet` on N, scratch-copy integrity and parity (`CLASS=A` required), the binding count, `assert_configs "$NEWJ"`, `assert_launch`, the `config.toml` hash, or the tooling hashes | M3 gate |
 | 23 | A SQLite `-journal` file next to O or N | 3, 6, 11, rollback, M3 gate |
 | 24 | Any byte comparison (`cmp`) or hash check errors, rather than just differing (incident) | 6, 7, 11, rollback, M3 gate |
 | 22 | A directory other than `/Users` is not owned by the Owner (root ownership is accepted only for `/Users`) | 1, 3, 6, 9, 10, 11, rollback, M3 gate |

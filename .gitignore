@@ -29,3 +29,8 @@ coverage/
 .playwright-mcp/
 
 # Demo evidence (apps/dashboard/public/demo/) is committed: Netlify serves it to the public ?view=demo page.
+# Local databases, key material and session bindings (never commit)
+*.db
+*.db-*
+*.pem
+session.json

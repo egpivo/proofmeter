@@ -5,7 +5,7 @@
 **Repository:** `egpivo/proofmeter`  
 **Canonical main (PR #28):** `769b6d9d538e66599c35edd49ed3968965817e34`  
 **Audit date:** 2026-11-28  
-**Machine:** Owner Mac (`/Users/joseph`)
+**Machine:** Owner Mac (`<HOME>`)
 
 > **Current procedure:** [CODEX_MIGRATION_M2_RUN_SHEET.md](CODEX_MIGRATION_M2_RUN_SHEET.md) is the only executable M2 procedure. §§4–5 below are superseded and kept as history. The SQLite findings in §2 are current.
 
@@ -19,20 +19,20 @@ Architecture after PR #28 already supports one session → one journal, `plugin_
 
 | Role | Current (verified) | Target (proposed; not applied) |
 |---|---|---|
-| Canonical session registry | `/Users/joseph/.proofmeter/sessions/` | **unchanged** (only registry) |
+| Canonical session registry | `<HOME>/.proofmeter/sessions/` | **unchanged** (only registry) |
 | Codex binding file | `sessions/0xebe5ce4c139262cc6743cf0ed686744d9edac33f.json` | **same file**, `journal` field updated after copy |
-| Bound journal today | `/Users/joseph/.proofmeter/live/mcp-codex-aevum.sqlite` | `/Users/joseph/.proofmeter/plugin-data/codex/mcp-codex.sqlite` |
+| Bound journal today | `<HOME>/.proofmeter/live/mcp-codex-aevum.sqlite` | `<HOME>/.proofmeter/plugin-data/codex/mcp-codex.sqlite` |
 | WAL / SHM today | `mcp-codex-aevum.sqlite-wal` (1 528 552 B), `-shm` (32 768 B) | `mcp-codex.sqlite-wal` / `-shm` as SQLite creates them |
-| Plugin session file | `/Users/joseph/.proofmeter/plugin-sessions/codex.json` (`mcpDb` = live journal) | **same file**, `mcpDb` updated to plugin-data path |
-| Plugin data dir | **absent** | `/Users/joseph/.proofmeter/plugin-data/codex/` mode `0700` |
+| Plugin session file | `<HOME>/.proofmeter/plugin-sessions/codex.json` (`mcpDb` = live journal) | **same file**, `mcpDb` updated to plugin-data path |
+| Plugin data dir | **absent** | `<HOME>/.proofmeter/plugin-data/codex/` mode `0700` |
 | Plugin unused OPS leaf | n/a (plugin currently fail-closes) | `plugin-data/codex/ops-codex.sqlite` (env path only; `plugin_readonly` does not open it) |
 | Plugin unused disagreement leaf | n/a | `plugin-data/codex/disagreements-codex.sqlite` (env path only) |
 | Owner Live MCP_DB | documented as live journal; **runtime script missing** | **same new canonical** `plugin-data/codex/mcp-codex.sqlite` |
-| Owner Live OPS_DB | `/Users/joseph/.proofmeter/live/ops-aevum.sqlite` (+ WAL 416 152 B) | **keep in `live/`** (shared telemetry; not the payment journal) |
-| Owner Live disagreement ledger | `/Users/joseph/.proofmeter/live/disagreements-codex.sqlite` (+ wal/shm) | **keep in `live/`** unless Owner separately approves moving it |
-| Indexer | `/Users/joseph/.proofmeter/live/indexer-aevum.sqlite` | **unchanged** |
+| Owner Live OPS_DB | `<HOME>/.proofmeter/live/ops-aevum.sqlite` (+ WAL 416 152 B) | **keep in `live/`** (shared telemetry; not the payment journal) |
+| Owner Live disagreement ledger | `<HOME>/.proofmeter/live/disagreements-codex.sqlite` (+ wal/shm) | **keep in `live/`** unless Owner separately approves moving it |
+| Indexer | `<HOME>/.proofmeter/live/indexer-aevum.sqlite` | **unchanged** |
 | Archived original (after verify) | n/a | e.g. `live/archive/mcp-codex-aevum.sqlite` (+ wal/shm as they were); never delete until rollback window closes |
-| Secrets | `/Users/joseph/.proofmeter/secrets/` (not read) | **unchanged; plugin must not write** |
+| Secrets | `<HOME>/.proofmeter/secrets/` (not read) | **unchanged; plugin must not write** |
 | Live run configs | `live/run/` has evidence JSON + `velocity-watch.sh` only | Owner recreates `codex-p2.sh` / mcp-config with new `MCP_DB` |
 
 **Which path is canonical today?**  
@@ -48,7 +48,7 @@ Inspected with `stat`/`ls`/`python` byte reads of WAL header. **SQLite was not o
 
 | Item | Result |
 |---|---|
-| Binding `journal` | `/Users/joseph/.proofmeter/live/mcp-codex-aevum.sqlite` |
+| Binding `journal` | `<HOME>/.proofmeter/live/mcp-codex-aevum.sqlite` |
 | Binding session | `0xebe5ce4c139262cc6743cf0ed686744d9edac33f` |
 | `plugin-sessions/codex.json` | Same `mcpDb` and session; file mode **0644** (weaker than secrets; public paths only) |
 | `plugin-data/codex/` | **Does not exist** |
@@ -184,7 +184,7 @@ Dashboard does not depend on MCP_DB path.
 
 
 1. Stop both MCP processes.
-2. Restore binding `journal` to `/Users/joseph/.proofmeter/live/mcp-codex-aevum.sqlite` (or `live/archive/…` if renamed; move archive back first).
+2. Restore binding `journal` to `<HOME>/.proofmeter/live/mcp-codex-aevum.sqlite` (or `live/archive/…` if renamed; move archive back first).
 3. Restore `plugin-sessions/codex.json` `mcpDb`.
 4. Restore Owner Live `MCP_DB`.
 5. Leave `plugin-data/codex/mcp-codex.sqlite*` in place as a discarded copy until Owner deletes it; do not automatically delete.

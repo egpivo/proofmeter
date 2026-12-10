@@ -135,7 +135,7 @@ Recorded live transactions on this vault (historical runs; each document lists i
 - 2026-11-27 onwards: earlier multi-payment demo, archived in [docs/archive/](docs/archive/AEVUM_FULL_DEMO_HISTORY_2026-11-27.md); sanitized evidence in [deployments/evidence/aevum-full-demo-evidence.json](deployments/evidence/aevum-full-demo-evidence.json).
 - 2026-12-01: two-payment demo (one Claude, one Codex payment). [docs/AEVUM_FULL_DEMO_PLAN.md](docs/AEVUM_FULL_DEMO_PLAN.md)
 
-Demo tenant vault. The demo video and the most recent Dashboard payments use a second PolicyVault, deployed by its Owner through the Dashboard (multi-tenant mode). It shares the token and `ServiceRegistry` above but has its own Owner, caps and sessions, so its addresses differ from the reference deployment:
+Demo tenant vault. The demo and the most recent Dashboard payments use a second PolicyVault, deployed by its Owner through the Dashboard (multi-tenant mode). It shares the token and `ServiceRegistry` above but has its own Owner, caps and sessions, so its addresses differ from the reference deployment:
 
 | Item | Address |
 |---|---|
@@ -173,9 +173,11 @@ Details: [docs/SECURITY_REVIEW.md](docs/SECURITY_REVIEW.md), [docs/HARNESS_ENGIN
 
 More: [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md), [docs/COMPAT_IMPACT_LIMITATIONS.md](docs/COMPAT_IMPACT_LIMITATIONS.md).
 
-## Demo
+## Demo data
 
-Demo video: _to be added by the Owner_
+The public demo view (`?view=demo`) shows three evidence fixtures committed under `apps/dashboard/public/demo/`: a replay of recorded Aevum transactions, an Aevum fork rehearsal and a local Anvil run. They are fixtures, not live feeds. Live payments can be checked independently on the Aevum explorer from the addresses above.
+
+Hosted Claude payment execution is disabled in the current deployment. Claude Web/Mobile connect through the remote MCP with read-only access to budgets and receipts; the hosted signer stays off unless `HOSTED_SIGNER_KEK` is configured.
 
 The demo scenario is described in [docs/DEMO_RUNBOOK.md](docs/DEMO_RUNBOOK.md) and [docs/AEVUM_FULL_DEMO_PLAN.md](docs/AEVUM_FULL_DEMO_PLAN.md).
 

@@ -41,7 +41,7 @@ Persistence across redeployments: `test/probe/` is a temporary probe Worker. It 
 - `vars` (in `wrangler.jsonc`, public): `SIWE_DOMAIN`, `SIWE_URI`, `TENANT_CORS_ORIGINS`, `SYNC_INTERVAL_SEC`.
 - Optional: `TENANT_VIEWERS`, `PROOFMETER_RPC_URL`.
 - Secrets: `wrangler secret put AUTH0_ISSUER` and `wrangler secret put AUTH0_AUDIENCE`. These are public Auth0 identifiers, kept out of the repository.
-- **No private keys exist in this Worker.** Owner transactions are signed in the browser; the agent session key stays in the Desktop plugin.
+- **No Owner key exists in this Worker.** Owner transactions are signed in the browser. The Codex session key stays in the Desktop plugin. The optional hosted Claude signer (off unless `HOSTED_SIGNER_KEK` is set) stores a Claude session key sealed with AES-256-GCM in the Durable Object; whoever controls the Worker code and that secret can use it, up to the session's on-chain caps.
 
 ## Deploy
 
